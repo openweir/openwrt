@@ -59,10 +59,10 @@ apk add --no-network --allow-untrusted ./luci-app-openweir-*.apk  # 25.12
 
 ```sh
 go test ./...
-OPENWEIR_FEED_MODE=test OPENWEIR_PACKAGE_ARCH=aarch64_generic packaging/openwrt/build.sh 24.10.8 aarch64_generic "$(cat VERSION)" dist/feed/aarch64_generic
+OPENWEIR_FEED_MODE=test OPENWEIR_PACKAGE_ARCH=aarch64_generic packaging/openwrt/build.sh 24.10.8 aarch64_generic "$(git describe --tags --abbrev=0 | cut -c2-)" dist/feed/aarch64_generic
 ```
 
-`VERSION` 是本地构建和第一个正式版的版本号。之后在 `main` 上，只要上次发布以来的约定式提交需要发版（`feat` 升次版本号，`fix` 升修订号），CI 就会自动发布新版本。打包细节见 [packaging/openwrt/README.md](packaging/openwrt/README.md)。
+上面的构建命令用最新的发布标签作版本号。在 `main` 上，只要上次发布以来的约定式提交需要发版（`feat` 升次版本号，`fix` 升修订号），CI 就会自动发布新版本。打包细节见 [packaging/openwrt/README.md](packaging/openwrt/README.md)。
 
 ## 许可证
 

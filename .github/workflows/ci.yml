@@ -53,7 +53,8 @@ jobs:
           tag="$(node scripts/release/version.mjs)"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      # Packages of a release carry its version; any other build the one in VERSION.
+      # Packages of a release carry its version. Any other build is one patch above the latest
+      # release, so its install test upgrades from that release.
       - name: Package version
         id: version
         env:
@@ -61,7 +62,11 @@ jobs:
         run: |
           case "$RELEASE_TAG" in
             v[0-9]*) version="${RELEASE_TAG#v}" ;;
-            *) version="$(cat VERSION)" ;;
+            *)
+              latest="$(git ls-remote --tags --refs origin 'v*' | sed -n 's#.*refs/tags/v\([0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)"
+              version=1.0.0
+              [ -z "$latest" ] || version="${latest%.*}.$((${latest##*.} + 1))"
+              ;;
           esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version $version" >> "$GITHUB_STEP_SUMMARY"

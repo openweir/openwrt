@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { analyzeCommits } from '@semantic-release/commit-analyzer';
 import semver from 'semver';
@@ -34,8 +33,8 @@ const releaseType = await analyzeCommits(
 );
 
 if (releaseType) {
-  const initial = readFileSync('VERSION', 'utf8').trim();
-  const version = previous ? semver.inc(previous, releaseType) : semver.valid(initial);
+  // The first release is 1.0.0.
+  const version = previous ? semver.inc(previous, releaseType) : '1.0.0';
   if (!version) throw new Error('Could not determine a valid OpenWrt package version');
   console.log(`v${version}`);
 }

@@ -61,10 +61,10 @@ If the start is refused, **Check environment** tells you why.
 
 ```sh
 go test ./...
-OPENWEIR_FEED_MODE=test OPENWEIR_PACKAGE_ARCH=aarch64_generic packaging/openwrt/build.sh 24.10.8 aarch64_generic "$(cat VERSION)" dist/feed/aarch64_generic
+OPENWEIR_FEED_MODE=test OPENWEIR_PACKAGE_ARCH=aarch64_generic packaging/openwrt/build.sh 24.10.8 aarch64_generic "$(git describe --tags --abbrev=0 | cut -c2-)" dist/feed/aarch64_generic
 ```
 
-`VERSION` is the version of local builds and of the first release. On `main`, CI releases a new version when the conventional commits since the last release call for one (`feat` the minor version, `fix` the patch). See [packaging/openwrt/README.md](packaging/openwrt/README.md).
+The build command above takes the latest release tag as its version. On `main`, CI releases a new version when the conventional commits since the last release call for one (`feat` the minor version, `fix` the patch). See [packaging/openwrt/README.md](packaging/openwrt/README.md).
 
 ## License
 
