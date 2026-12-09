@@ -45,7 +45,11 @@
 	font-size: 13px;
 }
 .ow .ow-records-filters > .ow-search {
-	flex: 0 1 260px;
+	flex: none;
+	width: 260px;
+}
+.ow .ow-records-page[data-page='logs'] .ow-records-filters > .ow-search {
+	width: 280px;
 }
 .ow .ow-records-body {
 	display: grid;
@@ -380,9 +384,6 @@
 	font-size: 12px;
 	overflow-wrap: anywhere;
 }
-.ow .ow-bad-text {
-	color: var(--ow-danger-text);
-}
 @container (min-width: 1700px) {
 	.ow .ow-connections [data-column] {
 		display: table-cell;
@@ -426,66 +427,11 @@
 		flex-wrap: wrap;
 	}
 }
-@container (max-width: 650px) {
-	.ow .ow-records-page {
-		gap: 12px;
-	}
-	.ow .ow-follow > span:not(.ow-switch) {
-		display: none;
-	}
-	.ow .ow-records-header .ow-page-title > .ow-segment > a {
-		height: 24px;
-		padding: 0 10px;
-		border-radius: 7px;
-		font-size: 12px;
-	}
-	.ow .ow-records-toolbar {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
-		align-items: start;
-		gap: 8px;
-	}
-	.ow .ow-records-toolbar > .ow-spacer {
-		display: none;
-	}
-	.ow .ow-records-toolbar > .ow-more {
-		margin-top: 4px;
-	}
-	.ow .ow-records-tools > button {
-		display: none;
-	}
-	.ow .ow-records-filters {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		gap: 8px;
-	}
-	.ow .ow-records-filters > .ow-segment {
-		display: flex;
-		width: 100%;
-	}
-	.ow .ow-records-filters > .ow-segment > button {
-		flex: 1 1 0;
-	}
-	.ow .ow-records-filters > select {
-		display: none;
-	}
-	.ow .ow-records-scroll {
+@container (max-width: 1000px) {
+	/* Too narrow for the columns, each connection is a card: label over value, three a row, two on a phone. */
+	.ow .ow-connections-page .ow-records-scroll {
 		max-height: none;
 	}
-	.ow .ow-records-page .ow-log > summary {
-		grid-template-columns: auto minmax(0, 1fr);
-		gap: 6px 10px;
-	}
-	.ow .ow-records-page .ow-log > summary > time {
-		grid-column: 1 / -1;
-	}
-	.ow .ow-log-source {
-		display: none;
-	}
-	.ow .ow-log-more {
-		padding: 0 16px 11px;
-	}
-	/* On a phone each connection is a card: label over value, two a row. */
 	.ow .ow-records {
 		background: transparent;
 		box-shadow: none;
@@ -507,7 +453,7 @@
 	}
 	.ow .ow-connections tr {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 10px 12px;
 		padding: 12px 14px;
 		border-radius: 14px;
@@ -558,6 +504,72 @@
 	.ow .ow-two > small {
 		display: none;
 	}
+}
+@container (max-width: 650px) {
+	.ow .ow-records-page {
+		gap: 12px;
+	}
+	.ow .ow-follow > span:not(.ow-switch) {
+		display: none;
+	}
+	.ow .ow-connections tr {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.ow .ow-records-header .ow-page-title > .ow-segment > a {
+		height: 24px;
+		padding: 0 10px;
+		border-radius: 7px;
+		font-size: 12px;
+	}
+	.ow .ow-records-toolbar {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: start;
+		gap: 8px;
+	}
+	.ow .ow-records-toolbar > .ow-spacer {
+		display: none;
+	}
+	.ow .ow-records-toolbar > .ow-more {
+		margin-top: 4px;
+	}
+	.ow .ow-records-tools > button {
+		display: none;
+	}
+	.ow .ow-records-filters {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 8px;
+	}
+	.ow .ow-records-page .ow-records-filters > .ow-search {
+		width: auto;
+	}
+	.ow .ow-records-filters > .ow-segment {
+		display: flex;
+		width: 100%;
+	}
+	.ow .ow-records-filters > .ow-segment > button {
+		flex: 1 1 0;
+	}
+	.ow .ow-records-filters > select {
+		display: none;
+	}
+	.ow .ow-records-scroll {
+		max-height: none;
+	}
+	.ow .ow-records-page .ow-log > summary {
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 6px 10px;
+	}
+	.ow .ow-records-page .ow-log > summary > time {
+		grid-column: 1 / -1;
+	}
+	.ow .ow-log-source {
+		display: none;
+	}
+	.ow .ow-log-more {
+		padding: 0 16px 11px;
+	}
 	.ow .ow-records-foot {
 		border-top: 0;
 		padding: 0 8px;
@@ -585,6 +597,7 @@
 	align-items: center;
 	gap: 8px;
 	min-width: 0;
+	max-width: 100%;
 }
 .ow .ow-exit > span:last-child {
 	min-width: 0;

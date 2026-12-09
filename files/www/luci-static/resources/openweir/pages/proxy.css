@@ -86,7 +86,6 @@
 	flex: 1;
 	min-height: 0;
 	margin: 0 -4px;
-	padding: 0 4px;
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
@@ -119,7 +118,7 @@
 	min-width: 0;
 }
 .ow button.ow-group-toggle {
-	flex: 1;
+	flex: 1 1 auto;
 	justify-content: flex-start;
 	gap: 8px;
 	min-width: 0;
@@ -134,17 +133,22 @@
 	background: none;
 	color: var(--ow-text);
 }
+/* The group's name keeps its place; the summary of its choice gives way first. */
 .ow .ow-group-toggle > strong {
+	flex: 0 1 auto;
+	min-width: 0;
 	color: var(--ow-strong);
 	font-size: 14px;
 	font-weight: 600;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+.ow .ow-group-toggle > .ow-tag {
 	flex: none;
-	max-width: 60%;
 }
 .ow .ow-group-choice {
+	flex: 0 1000 auto;
 	display: flex;
 	align-items: center;
 	gap: 6px;
@@ -173,7 +177,7 @@
 }
 .ow .ow-group-note {
 	margin: -4px 8px 6px 26px;
-	color: var(--ow-text);
+	color: var(--ow-subtle);
 	font-size: 12px;
 }
 .ow .ow-group > .ow-banner {
@@ -206,6 +210,13 @@
 .ow .ow-region-row > strong {
 	color: var(--ow-strong);
 	font-weight: 600;
+}
+.ow .ow-region-row > small {
+	font-size: 13px;
+}
+/* Rows reach the list's scrolling edge, so their focus ring sits inside them. */
+.ow .ow-group-list :focus-visible {
+	outline-offset: -2px;
 }
 .ow .ow-node-row,
 .ow button.ow-node-row {
@@ -318,13 +329,20 @@
 	gap: 1px;
 	min-width: 0;
 }
+.ow .ow-pick :is(strong, small) {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 .ow .ow-pick strong {
 	color: var(--ow-strong);
 	font-size: 14px;
 	font-weight: 500;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+}
+.ow .ow-region-picker > .ow-pick-more {
+	align-self: flex-start;
+	margin: 2px 0 8px 54px;
+	font-size: 12px;
 }
 .ow .ow-pick > .ow-region:empty,
 .ow .ow-pick > :nth-child(2):not(.ow-region) {

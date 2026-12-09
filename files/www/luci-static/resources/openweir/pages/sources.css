@@ -21,9 +21,11 @@
 	font-size: 13px;
 }
 .ow .ow-source-group-head > strong {
+	flex: none;
 	color: var(--ow-strong);
 	font-size: 14px;
 	font-weight: 600;
+	white-space: nowrap;
 }
 .ow .ow-source-group-head > small {
 	font-size: 13px;
@@ -65,13 +67,16 @@
 	gap: 4px;
 	min-width: 0;
 }
+/* A long name keeps its words: the state badge goes under it when both do not fit. */
 .ow .ow-source-title {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px;
+	gap: 4px 8px;
 	min-width: 0;
 }
 .ow .ow-source-title > strong {
+	min-width: 0;
 	color: var(--ow-strong);
 	font-size: 14px;
 	font-weight: 500;
@@ -290,6 +295,10 @@
 	flex-direction: column;
 	gap: 8px;
 }
+.ow .ow-options[aria-busy='true'] {
+	opacity: 0.45;
+	pointer-events: none;
+}
 .ow .ow-option {
 	display: flex;
 	align-items: flex-start;
@@ -395,11 +404,6 @@
 .ow .ow-setup-verdict {
 	align-items: center;
 }
-.ow .ow-onboarding .ow-environment {
-	padding: 0 14px;
-	border-radius: 12px;
-	box-shadow: inset 0 0 0 1px var(--ow-line);
-}
 .ow .ow-password {
 	position: relative;
 	display: block;
@@ -480,7 +484,9 @@
 	width: 16px;
 	color: var(--ow-success);
 }
-
+.ow .ow-step-mark[data-failed] {
+	color: var(--ow-danger-text);
+}
 
 @container (min-width: 1700px) {
 	.ow .ow-source-groups {

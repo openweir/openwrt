@@ -13,10 +13,6 @@
 	min-height: max(620px, calc(100vh - var(--ow-top)));
 	padding: 20px 24px 24px;
 }
-.ow .ow-phone-only {
-	display: none;
-}
-
 /* ---- The map card: the state over a map, the way out in a frosted panel ------------------------ */
 .ow .ow-map-card {
 	flex: 1;
@@ -278,7 +274,7 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-	min-height: 20px;
+	min-height: 24px;
 	height: auto;
 	padding: 0;
 	background: none;
@@ -299,7 +295,7 @@
 	white-space: nowrap;
 }
 .ow .ow-summary-head > button {
-	margin: -4px 0;
+	margin: -2px 0;
 }
 .ow .ow-summary-figure {
 	color: var(--ow-strong);
@@ -337,7 +333,13 @@
 	white-space: nowrap;
 	color: var(--ow-text);
 }
+.ow .ow-check-item > span:not(.ow-spinner) {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 .ow .ow-check-item > em {
+	flex: none;
 	margin-left: auto;
 	color: var(--ow-subtle);
 	font-style: normal;
@@ -385,6 +387,18 @@
 		order: 1;
 	}
 }
+/* Narrower, connectivity takes a row of its own, three checks a row. */
+@container (min-width: 651px) and (max-width: 1000px) {
+	.ow .ow-summary {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.ow .ow-summary-slot:has(> .ow-checks-card) {
+		grid-column: 1 / -1;
+	}
+	.ow .ow-checks {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
 /* ---- Phone width ------------------------------------------------------------------------------- */
 @container (max-width: 650px) {
 	.ow .ow-home {
@@ -429,11 +443,5 @@
 	}
 	.ow button.ow-map-action {
 		height: 38px;
-	}
-	.ow .ow-wide-only {
-		display: none;
-	}
-	.ow .ow-phone-only {
-		display: inline;
 	}
 }

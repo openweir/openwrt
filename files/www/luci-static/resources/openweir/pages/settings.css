@@ -10,6 +10,9 @@
 .ow .ow-list > .ow-kv {
 	min-height: 56px;
 }
+.ow .ow-settings .ow-list > .ow-kv {
+	padding: 11px 0;
+}
 .ow .ow-list > .ow-kv:first-child {
 	border-top: 0;
 }
@@ -95,7 +98,7 @@
 }
 .ow .ow-upstream {
 	display: grid;
-	grid-template-columns: 16px minmax(0, 1fr) 28px;
+	grid-template-columns: 20px 12px minmax(0, 1fr) 28px;
 	align-items: center;
 	gap: 10px;
 	min-height: 52px;
@@ -105,7 +108,19 @@
 .ow .ow-upstream:first-child {
 	border-top: 0;
 }
-.ow .ow-upstream > span:nth-child(2) {
+.ow .ow-upstream.is-dragging {
+	opacity: 0.45;
+}
+.ow button.ow-grip {
+	width: 20px;
+	height: 28px;
+	padding: 0;
+	background: none;
+	box-shadow: none;
+	color: var(--ow-subtle);
+	cursor: grab;
+}
+.ow .ow-upstream > span:nth-child(3) {
 	display: grid;
 	gap: 1px;
 	min-width: 0;
@@ -115,25 +130,66 @@
 	font-size: 13px;
 	overflow-wrap: anywhere;
 }
-.ow .ow-dns-presets {
+/* 添加服务器: the field, its arrow, and the common servers under it. */
+.ow .ow-combo {
+	position: relative;
 	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
+	flex-direction: column;
+	gap: 4px;
 }
-.ow button.ow-chip {
+.ow .ow-combo > input {
+	padding-right: 36px;
+}
+.ow button.ow-combo-toggle {
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	width: 30px;
 	height: 30px;
-	padding: 0 12px;
-	gap: 6px;
-	border-radius: 999px;
-	background: var(--ow-base);
-	box-shadow: inset 0 0 0 1px var(--ow-line);
+	padding: 0;
+	background: none;
+	box-shadow: none;
+	color: var(--ow-subtle);
+}
+.ow .ow-combo-list {
+	display: flex;
+	flex-direction: column;
+	max-height: 240px;
+	padding: 6px;
+	overflow: auto;
+	border-radius: 12px;
+	background: var(--ow-raise);
+	box-shadow: 0 0 0 1px var(--ow-line), var(--ow-shadow);
+}
+.ow .ow-combo-option {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 44px;
+	padding: 4px 10px;
+	border-radius: 8px;
+	cursor: pointer;
+}
+.ow .ow-combo-option:hover,
+.ow .ow-combo-option[data-active] {
+	background: var(--ow-recessed);
+}
+.ow .ow-combo-option > span {
+	display: grid;
+	flex: 1;
+	min-width: 0;
+}
+.ow .ow-combo-option strong {
 	color: var(--ow-strong);
 	font-size: 13px;
-	font-weight: 400;
+	font-weight: 500;
 }
-.ow button.ow-chip[aria-pressed='true'] {
-	background: var(--ow-brand-tint);
-	box-shadow: inset 0 0 0 1px var(--ow-brand);
+.ow .ow-combo-option small {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ow .ow-combo-option > .ow-icon {
 	color: var(--ow-link);
 }
 
@@ -189,6 +245,7 @@
 }
 .ow .ow-device-row > button {
 	grid-area: go;
+	color: var(--ow-subtle);
 }
 .ow button.ow-default-way {
 	gap: 4px;
