@@ -802,11 +802,16 @@
 	font-weight: 600;
 	line-height: 1;
 }
-.ow .ow-avatar img {
+/* A logo stands on its own; only a name's first character sits on the square. */
+.ow .ow-avatar:has(> img, > svg) {
+	background: none;
+	box-shadow: none;
+}
+.ow .ow-avatar > img,
+.ow .ow-avatar > svg.ow-icon {
 	width: 100%;
 	height: 100%;
 	object-fit: contain;
-	border-radius: 8px;
 }
 .ow .ow-meter {
 	height: 6px;
