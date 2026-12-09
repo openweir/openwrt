@@ -404,7 +404,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			}
 		}
 		for _, g := range status.Intent.Policy.Groups {
-			if g.ID == r.Group {
+			if g.ID == r.Group && (g.Kind == "" || g.Kind == "selector") {
 				for _, ref := range g.Members {
 					if ref.ID == r.Node {
 						valid = true

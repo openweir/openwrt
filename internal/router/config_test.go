@@ -727,3 +727,33 @@ func TestConfigWithALongKeyStaysReadable(t *testing.T) {
 		}
 	}
 }
+func TestLocalGroupPicksItsWay(t *testing.T) {
+	p := baseProfile(t, "alpha")
+	i := initial()
+	i.Source = p.Source
+	refs := []NodeRef{{p.Source, p.Nodes[0].ID}, {p.Source, p.Nodes[1].ID}}
+	i.Policy.Groups = []LocalGroup{
+		{ID: "local:hand", Name: "Hand", Members: refs},
+		{ID: "local:order", Name: "Order", Kind: "fallback", Members: refs},
+	}
+	if ValidatePolicy(i.Policy) != nil {
+		t.Fatal("valid kinds rejected")
+	}
+	bad := i.Policy
+	bad.Groups = []LocalGroup{{ID: "local:odd", Name: "Odd", Kind: "relay", Members: refs}}
+	if ValidatePolicy(bad) == nil {
+		t.Fatal("unknown kind accepted")
+	}
+	merged, e := LoadProfile(i, profiles{p.Source: p})
+	if e != nil {
+		t.Fatal(e)
+	}
+	types := map[string]map[string]any{}
+	for _, v := range configForTest(t, i, merged, Network{Method: "tproxy", Resolver: "192.0.2.53"})["proxy-groups"].([]any) {
+		x := v.(map[string]any)
+		types[x["name"].(string)] = x
+	}
+	if types["local:hand"]["type"] != "select" || types["local:order"]["type"] != "fallback" || types["local:order"]["url"] == nil || types["local:order"]["interval"] != 300 {
+		t.Fatal(types["local:hand"], types["local:order"])
+	}
+}

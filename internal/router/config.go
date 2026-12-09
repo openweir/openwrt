@@ -647,7 +647,14 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			for _, ref := range g.Members {
 				members = append(members, ref.ID)
 			}
-			if err := addGroup(g.ID, "selector", members, nil); err != nil {
+			kind, opts := g.Kind, obj(nil)
+			if kind == "" {
+				kind = "selector"
+			}
+			if kind != "selector" {
+				opts = obj{"url": "https://www.gstatic.com/generate_204", "interval": "300s"}
+			}
+			if err := addGroup(g.ID, kind, members, opts); err != nil {
 				return nil, err
 			}
 		}

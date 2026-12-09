@@ -5,6 +5,7 @@ import (
 	"github.com/openweir/openwrt/internal/subscription"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -15,8 +16,11 @@ type NodeRef struct {
 type LocalGroup struct {
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
+	Kind    string    `json:"kind,omitempty"`
 	Members []NodeRef `json:"members"`
 }
+
+var localKinds = []string{"", "selector", "urltest", "fallback", "loadbalance"}
 
 var localID = regexp.MustCompile("^local:[a-zA-Z0-9_-]{1,64}$")
 
@@ -90,7 +94,7 @@ func validateRefs(p Policy) error {
 	}
 	ids := map[string]bool{}
 	for _, g := range p.Groups {
-		if !localID.MatchString(g.ID) || ids[g.ID] || strings.TrimSpace(g.Name) == "" || len(g.Name) > 128 || len(g.Members) == 0 || len(g.Members) > 1024 {
+		if !localID.MatchString(g.ID) || ids[g.ID] || strings.TrimSpace(g.Name) == "" || len(g.Name) > 128 || len(g.Members) == 0 || len(g.Members) > 1024 || !slices.Contains(localKinds, g.Kind) {
 			return errors.New("invalid local group")
 		}
 		ids[g.ID] = true
