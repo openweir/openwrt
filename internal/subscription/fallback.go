@@ -221,6 +221,12 @@ func (r *route) client(c http.Client, embedded bool) *http.Client {
 	return &c
 }
 
+// ThroughCore is c sent through the running core's mixed port, as the routing rules send a
+// device's request; a port another program holds is refused. The core resolves host names.
+func ThroughCore(c http.Client) *http.Client {
+	return (&route{dial: dialMixed, byName: true}).client(c, false)
+}
+
 // egress is shared by the requests of one refresh or sign-in: once the other route worked
 // where the usual one failed, it goes first, and the remaining downloads do not wait for
 // the failing path.

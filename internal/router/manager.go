@@ -39,6 +39,16 @@ type Status struct {
 	Repair              []string `json:"repair,omitempty"`      // see Repairs
 	// When the China lists in use were downloaded; unset for the packaged copies.
 	ChinaLists int64 `json:"china_lists,omitempty"`
+	// Unset until a lookup made in the current connection state succeeded.
+	Exit *Exit `json:"exit,omitempty"`
+}
+
+// Exit is the public address and country the household's traffic leaves from; Via is "proxy"
+// through the core or "direct".
+type Exit struct {
+	IP      string `json:"ip"`
+	Country string `json:"country,omitempty"`
+	Via     string `json:"via"`
 }
 type Timing struct{ Start, Stop, Heartbeat, Retry time.Duration }
 

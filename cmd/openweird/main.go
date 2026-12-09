@@ -78,6 +78,7 @@ type app struct {
 	clockEvents     chan struct{}
 	refreshes       refreshWork
 	tests           probeSet
+	exits           exitCache
 	traces          sync.Mutex
 	m               *router.Manager
 	sys             *router.System
@@ -128,7 +129,7 @@ func serve(ctx context.Context) error {
 	m := router.New(router.Disk{Path: router.Root + "/private/intent.json"}, sys, router.DefaultTiming)
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	defer stopJobs()
-	s := &app{clockEvents: make(chan struct{}, 1), m: m, sys: sys, ctx: jobsCtx, stopJobs: stopJobs, busy: map[string]bool{}, jobs: map[string]job{}}
+	s := &app{clockEvents: make(chan struct{}, 1), m: m, sys: sys, ctx: jobsCtx, stopJobs: stopJobs, busy: map[string]bool{}, jobs: map[string]job{}, exits: exitCache{lookup: lookupExit}}
 	s.journalError = s.loadJobs()
 	// The capture method follows the firewall; store it before the first takeover.
 	router.EnsureMethod(ctx)
@@ -231,6 +232,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			}
 			status.Repair = router.Repairs(status, s.sys.AuditError())
 		}
+		status.Exit = s.exits.read(s.ctx, exitState(status, s.m), time.Now())
 		return status, nil
 	case "groups":
 		return s.m.GroupState(status.Intent.Source), nil

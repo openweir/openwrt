@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -240,6 +241,51 @@ func TestMixedPortTunnelsByNameOrCheckedAddress(t *testing.T) {
 			t.Fatal("sent to a foreign listener:", got)
 		case <-time.After(50 * time.Millisecond):
 		}
+	}
+}
+
+func TestThroughCoreTunnelsByName(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	previous := []string{mixedProxy, coreOwner, procTCP}
+	t.Cleanup(func() { mixedProxy, coreOwner, procTCP = previous[0], previous[1], previous[2]; ln.Close() })
+	mixedProxy, coreOwner, procTCP = addr, "0", filepath.Join(t.TempDir(), "tcp")
+	proc := procTCP
+	targets := make(chan string, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		// Root, the core's account, holds the accepted connection with a file.
+		line := fmt.Sprintf("   0: %s %s 01 00000000:00000000 00:00000000 00000000 0 0 4242 1\n",
+			procAddr(netip.MustParseAddrPort(addr)), procAddr(c.RemoteAddr().(*net.TCPAddr).AddrPort()))
+		if os.WriteFile(proc, []byte(line), 0o600) != nil {
+			return
+		}
+		br := bufio.NewReader(c)
+		req, err := http.ReadRequest(br)
+		if err != nil {
+			return
+		}
+		targets <- req.Method + " " + req.Host
+		io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
+		if _, err := http.ReadRequest(br); err == nil {
+			io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\ntunnel!")
+		}
+	}()
+	res, err := ThroughCore(http.Client{Timeout: 5 * time.Second}).Get("http://exit.test/cdn-cgi/trace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if got := <-targets; got != "CONNECT exit.test:80" || string(body) != "tunnel!" {
+		t.Fatal(got, string(body))
 	}
 }
 
