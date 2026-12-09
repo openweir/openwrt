@@ -40,6 +40,10 @@ func TestLinkOnlyAccountUsesFreshOwnerLinkWithoutSessionHeaders(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/api/auth/sign-in/email" && r.Method == http.MethodPost {
+			// The site lets its own clients sign in without a human check, which a router cannot show.
+			if r.Header.Get("X-OpenWeir-Client") != "openwrt" || r.Header.Get("Sec-Fetch-Site") != "" {
+				t.Error("sign-in did not name the router client")
+			}
 			w.Header().Set("Set-Auth-Token", "test-session")
 			fmt.Fprint(w, `{"user":{"id":"member"}}`)
 			return

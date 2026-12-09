@@ -352,6 +352,8 @@ type Account struct {
 
 func (f Fetcher) Login(ctx context.Context, origin, email, password string) (Account, error) {
 	f = f.withEgress()
+	// The site asks no human check of its own clients, which a router has no page to show.
+	f.header = http.Header{"X-Openweir-Client": {"openwrt"}}
 	site, e := f.Site(ctx, origin)
 	if e != nil {
 		return Account{}, e
