@@ -1,0 +1,276 @@
+/* Rules: the hit test across the page, the rule sets in the wide column and the custom rules
+   beside them; below 960px the columns stack. */
+.ow .ow-rules-page {
+	gap: 20px;
+}
+.ow .ow-rules > .ow-side-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	min-width: 0;
+}
+.ow .ow-rules > .ow-side-stack > .ow-card {
+	flex: 1 1 auto;
+}
+@container (min-width: 961px) {
+	.ow .ow-rules > .ow-rules-builtin {
+		grid-column: span 2;
+	}
+}
+@container (max-width: 960px) {
+	.ow .ow-rules > .ow-side-stack {
+		grid-column: 1 / -1;
+	}
+}
+.ow .ow-card-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.ow .ow-card-head .ow-actions > small {
+	white-space: nowrap;
+}
+
+/* ---- Hit test -------------------------------------------------------------------------------- */
+.ow .ow-hit .ow-card-head small {
+	text-align: right;
+}
+.ow .ow-hit-result {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 16px;
+	min-height: 24px;
+	font-size: 13px;
+}
+.ow .ow-hit-result:empty {
+	display: none;
+}
+.ow .ow-hit-chain {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.ow .ow-hit-chain > strong {
+	color: var(--ow-strong);
+	font-weight: 600;
+}
+.ow .ow-hit-arrow {
+	display: inline-flex;
+	color: var(--ow-subtle);
+}
+.ow .ow-hit-result > .ow-actions {
+	gap: 12px;
+	margin-left: auto;
+}
+
+/* ---- Rule sets: one card each, two a row ---------------------------------------------------- */
+.ow .ow-sets {
+	gap: 12px;
+}
+.ow .ow-set-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	align-content: start;
+	gap: 12px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.ow .ow-set-card {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: 12px;
+	min-width: 0;
+	margin: 0;
+	padding: 16px;
+	border-radius: 8px;
+	background: var(--ow-base);
+	box-shadow: inset 0 0 0 1px var(--ow-line);
+	list-style: none;
+}
+.ow .ow-set-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.ow .ow-set-title > h3 {
+	min-width: 0;
+	font-size: 14px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.ow .ow-set-stats {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+	margin: 0;
+}
+.ow .ow-set-stats > div {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+.ow .ow-set-stats dt {
+	color: var(--ow-subtle);
+	font-size: 12px;
+}
+.ow .ow-set-stats dd {
+	margin: 0;
+	color: var(--ow-strong);
+	font-size: 16px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
+}
+.ow .ow-set-stats .ow-set-text dd {
+	font-size: 14px;
+}
+.ow .ow-set-card > .ow-actions {
+	gap: 12px;
+}
+/* The set's details: its facts, a lookup, and the rules that use it. */
+.ow .ow-set-answer {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+	color: var(--ow-subtle);
+}
+.ow .ow-set-answer:empty {
+	display: none;
+}
+.ow .ow-set-answer[data-result='hit'] > .ow-icon {
+	color: var(--ow-success);
+}
+.ow .ow-set-answer[data-result='hit'] {
+	color: var(--ow-text);
+}
+.ow dialog .ow-rule-list {
+	display: flex;
+	flex-direction: column;
+	padding: 0 12px;
+	border-radius: 8px;
+	box-shadow: 0 0 0 1px var(--ow-line);
+}
+.ow dialog .ow-rule-list > .ow-rule-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 40px;
+	padding: 8px 0;
+	border-top: 1px solid var(--ow-hair);
+	font-size: 14px;
+}
+.ow dialog .ow-rule-list > .ow-rule-row:first-child {
+	border-top: 0;
+}
+.ow dialog .ow-rule-list > :is(.ow-empty, .ow-muted) {
+	padding: 12px 0;
+}
+
+/* ---- Custom rules ----------------------------------------------------------------------------- */
+.ow .ow-card.ow-custom {
+	padding: 0;
+	gap: 0;
+	overflow: hidden;
+}
+.ow .ow-custom > .ow-card-head {
+	padding: 20px 20px 12px;
+}
+.ow .ow-custom > .ow-hint {
+	padding: 0 20px 8px;
+}
+.ow .ow-custom > .ow-empty-state {
+	margin: 0 20px 20px;
+}
+.ow .ow-rules-custom .ow-rule-list {
+	display: flex;
+	flex-direction: column;
+}
+.ow .ow-rules-custom .ow-rule-row {
+	display: grid;
+	grid-template-columns: 28px minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 10px;
+	min-height: 56px;
+	padding: 8px 16px;
+	border-top: 1px solid var(--ow-hair);
+}
+.ow .ow-rule-grip {
+	display: grid;
+	place-items: center;
+	color: var(--ow-subtle);
+	cursor: grab;
+}
+.ow .ow-rule-match {
+	display: grid;
+	gap: 1px;
+	min-width: 0;
+}
+.ow .ow-rule-name {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+.ow .ow-rule-name > strong {
+	min-width: 0;
+	color: var(--ow-strong);
+	font-size: 14px;
+	font-weight: 500;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ow .ow-rule-match > small {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ow .ow-rules-custom .ow-rule-row > .ow-actions {
+	gap: 4px;
+	flex-wrap: nowrap;
+}
+.ow .ow-rules-custom .ow-rule-row > .ow-actions > .ow-link {
+	margin-left: 6px;
+}
+.ow .ow-rules-custom .ow-rule-row > .ow-feedback:not(:empty) {
+	grid-column: 2 / -1;
+}
+
+@container (max-width: 650px) {
+	.ow .ow-rules-page {
+		gap: 12px;
+	}
+	.ow .ow-hit .ow-card-head {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 2px;
+	}
+	.ow .ow-hit .ow-card-head small {
+		text-align: left;
+	}
+	.ow .ow-set-grid {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 10px;
+	}
+	.ow .ow-sets > .ow-card-head {
+		flex-wrap: wrap;
+	}
+	.ow .ow-rules-custom .ow-rule-row {
+		padding: 8px 12px;
+	}
+	.ow .ow-custom > .ow-card-head {
+		padding: 16px 16px 12px;
+	}
+	.ow .ow-custom > .ow-hint {
+		padding: 0 16px 8px;
+	}
+}

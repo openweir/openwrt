@@ -1,0 +1,562 @@
+import { h, select, segment, clock, download, resultName, eventMessage, datetime, attach, hush, setLabel, setRefs, icon, badge, tag, emptyState, say } from '../dom.js';
+import { ruleTargets } from './rules.js';
+
+const levels = { info: '信息', warn: '警告', error: '错误' };
+const levelKinds = { info: 'neutral', warn: 'warning', error: 'error' };
+const sources = {
+	service: '服务',
+	core: '代理内核',
+	task: '后台任务',
+	subscription: '订阅',
+	dns: 'DNS',
+	firewall: '防火墙',
+	kernel: '内核',
+};
+const outcome = (v) => (v === 'traffic_observed' ? '已建立' : resultName[v] || v || '—');
+// The router's QUIC rules, as the core reports them (router config.go): QUIC the proxy would carry
+// is refused so that browsers fall back to TCP. Mainland names the proxy must carry count as foreign.
+// With the overseas bypass the proxy carries the mainland alone, so QUIC to it is refused instead.
+const routerRules = {
+	'AND,((NETWORK,UDP),(DST-PORT,443),(RULE-SET,openweir-cn-proxied))': '拦截 QUIC · 需代理的大陆域名',
+	'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((RULE-SET,openweir-dns-cn))),(NOT,((RULE-SET,openweir-ip-cn,no-resolve))))':
+		'拦截境外 QUIC',
+	'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((RULE-SET,openweir-cn-proxied))),(OR,((RULE-SET,openweir-dns-cn),(RULE-SET,openweir-ip-cn,no-resolve))))':
+		'拦截大陆 QUIC · 绕过海外',
+};
+// A connection's result: a dot by how it went.
+const resultDot = (c) => (c.result === 'failed' ? 'bad' : c.outbound === '@reject' ? '' : c.result === 'traffic_observed' ? 'good' : '');
+// The time of a log entry: month, day and time.
+const stamp = (t) => datetime(t).slice(5);
+export async function records(ui) {
+	const logs = ui.page === 'logs',
+		title = logs ? '日志' : '连接记录';
+	const state = (ui.memory[ui.page] ||= {
+		follow: true,
+		category: '',
+		source: '',
+		query: ui.detail || '',
+		limit: 40,
+		device: '',
+		rule: '',
+	});
+	if (ui.detail && state.detail !== ui.detail) {
+		const rule = !logs && ui.detail.startsWith('rule:') ? ui.detail.slice(5) : '';
+		const device = !logs && ui.detail.startsWith('device:') ? ui.detail.slice(7) : '';
+		state.query = rule || device ? '' : ui.detail;
+		state.rule = rule;
+		state.device = device;
+		state.detail = ui.detail;
+	}
+	const ruleSetOf = (rule) => /^RuleSet,(.+)$/.exec(rule || '')?.[1] || '';
+	const ruleLabel = (rule) => {
+		if (!rule) return '—';
+		if (Object.hasOwn(routerRules, rule)) return routerRules[rule];
+		const set = ruleSetOf(rule);
+		if (set) return '规则集 ' + setLabel(set);
+		// A logical rule names its rule sets inside its conditions.
+		const [type, ...payload] = rule.split(',');
+		return type === 'Match' ? '兜底' : type + (payload.length ? ' ' + setRefs(payload.join(',')) : '');
+	};
+	const deviceNames = new Map();
+	let catalog = null;
+	if (!logs) {
+		const [cat, devices] = await Promise.all([ui.catalog(), ui.rpc('devices').catch(() => ({ items: [] }))]);
+		catalog = cat;
+		for (const device of devices.items || [])
+			for (const address of device.addresses || [])
+				if (device.name && device.name !== address) deviceNames.set(address, device.name);
+	}
+	const deviceLabel = (address) =>
+		deviceNames.has(address) ? deviceNames.get(address) + ' · ' + address : address;
+	const search = h('input', {
+		type: 'search',
+		class: 'ow-sm ow-records-filter',
+		'aria-label': '搜索' + title,
+		placeholder: logs ? '筛选消息、来源或任务 ID' : '搜索目标、设备、策略组或节点',
+		value: state.query,
+	});
+	const categories = logs
+		? [
+				['', '全部'],
+				['warn', '警告及以上'],
+				['error', '仅错误'],
+			]
+		: [
+				['', '全部'],
+				['proxy', '代理'],
+				['direct', '直连'],
+				['reject', '拦截'],
+				['failed', '失败'],
+			];
+	const category = segment(ui, logs ? '日志级别' : '连接类型', categories, state.category, (value) => {
+		state.category = value;
+		for (const [i, option] of categories.entries())
+			category.children[i].setAttribute('aria-pressed', String(option[0] === value));
+		draw();
+	}, { size: 'sm' });
+	const source = select('日志来源', [['', '全部来源'], ...Object.entries(sources)], state.source, (v) => {
+		state.source = v;
+		draw();
+	});
+	source.classList.add('ow-sm');
+	const device = h('select', { 'aria-label': '设备', class: 'ow-sm' });
+	device.addEventListener('change', () => {
+		state.device = device.value;
+		draw();
+	});
+	const ruleFilter = h('select', { 'aria-label': '命中规则集', class: 'ow-sm' });
+	ruleFilter.addEventListener('change', () => {
+		state.rule = ruleFilter.value;
+		draw();
+	});
+	let requestId = 0;
+	// 实时跟随: on, the list keeps to the newest records. Looking back down the list turns it off;
+	// what arrives meanwhile is counted, and 回到最新 goes back and follows again.
+	const follow = ui.button('', () => setFollow(!state.follow, true), 'ow-switch');
+	follow.setAttribute('role', 'switch');
+	follow.setAttribute('aria-label', '实时跟随');
+	const paused = h('small', { class: 'ow-follow-note' });
+	const latest = ui.button('', () => {
+		scroller.scrollTop = 0;
+		setFollow(true, true);
+	}, 'ow-latest');
+	let unseen = 0;
+	function setFollow(on, fetch) {
+		state.follow = on;
+		follow.setAttribute('aria-checked', String(on));
+		paused.textContent = on ? '' : '已暂停';
+		if (on) {
+			unseen = 0;
+			requestId++;
+			if (fetch) update().catch((e) => ui.report(follow, e));
+		}
+		showLatest();
+	}
+	function showLatest() {
+		latest.hidden = state.follow || !unseen;
+		latest.textContent = '回到最新 · ' + unseen + ' 条新记录';
+	}
+	const scroller = h('div', { class: 'ow-records-scroll' });
+	scroller.addEventListener('scroll', () => {
+		if (state.follow && scroller.scrollTop > 24) setFollow(false);
+	}, { passive: true });
+	const display = h('div', {}),
+		footer = h('div', { class: 'ow-records-foot' });
+	scroller.append(display);
+	let entries = [],
+		shown = [];
+	const columns = ['时间', '设备', '目标', '策略组', '出口', '命中规则', '结果'];
+	const groupOf = (c) =>
+		c.chain
+			?.slice()
+			.reverse()
+			.filter((x) => x.startsWith('group:') || x.startsWith('local:') || ['@global', '@default'].includes(x))
+			.map(ui.name)
+			.join(' → ') || (c.outbound === '@direct' || c.outbound === '@reject' ? ui.name(c.outbound) : '—');
+	const rowValues = (c) => [
+		clock(c.created_at),
+		deviceLabel(c.device) || '—',
+		c.destination || '—',
+		groupOf(c),
+		c.outbound === '@reject' ? '—' : ui.name(c.outbound),
+		ruleLabel(c.rule),
+		outcome(c.result),
+	];
+	const typeOf = (v) => (v.result === 'failed' ? 'failed' : v.outbound === '@direct' ? 'direct' : v.outbound === '@reject' ? 'reject' : 'proxy');
+	let selected = '';
+	function draw() {
+		const q = state.query.trim().toLocaleLowerCase();
+		shown = entries.filter((v) => {
+			if (logs)
+				return (
+					(!state.category ||
+						(state.category === 'warn' ? ['warn', 'error'].includes(v.level) : v.level === state.category)) &&
+					(!state.source || v.source === state.source) &&
+					(!q || (v.message + ' ' + eventMessage(v) + ' ' + v.source + ' ' + (sources[v.source] || '')).toLocaleLowerCase().includes(q))
+				);
+			return (
+				(!state.category || state.category === typeOf(v)) &&
+				(!state.device || state.device === v.device) &&
+				(!state.rule || ruleSetOf(v.rule) === state.rule) &&
+				(!q || rowValues(v).join(' ').toLocaleLowerCase().includes(q))
+			);
+		});
+		if (!logs) {
+			const values = [...new Set(entries.map((c) => c.device).filter(Boolean))];
+			if (state.device && !values.includes(state.device)) values.push(state.device);
+			device.replaceChildren(
+				h('option', { value: '' }, '全部设备'),
+				...values.map((x) => h('option', { value: x }, deviceLabel(x))),
+			);
+			device.value = state.device;
+			const sets = [...new Set(entries.map((c) => ruleSetOf(c.rule)).filter(Boolean))].sort();
+			if (state.rule && !sets.includes(state.rule)) sets.unshift(state.rule);
+			ruleFilter.replaceChildren(
+				h('option', { value: '' }, '全部规则集'),
+				...sets.map((x) => h('option', { value: x }, setLabel(x))),
+			);
+			ruleFilter.value = state.rule;
+			// A device or rule set another page opened the records for shows as a filter a press clears.
+			const filterChip = (text, label, reset) => {
+				const clear = ui.button('', () => {
+					reset();
+					draw();
+				}, 'ow-chip-x');
+				clear.append(icon('x', 12, 2));
+				clear.setAttribute('aria-label', label);
+				return h('span', { class: 'ow-filter-chip' }, text, clear);
+			};
+			chip.replaceChildren(
+				...(state.device ? [filterChip('设备：' + (deviceNames.get(state.device) || state.device), '清除设备筛选', () => { state.device = ''; })] : []),
+				...(state.rule ? [filterChip('规则集：' + setLabel(state.rule), '清除规则集筛选', () => { state.rule = ''; })] : []),
+				h('small', { class: 'ow-num' }, shown.length + ' 条'),
+			);
+			chip.hidden = !state.device && !state.rule;
+		}
+		const filtered = state.category || state.source || q || (!logs && (state.device || state.rule));
+		if (!shown.length)
+			display.replaceChildren(entries.length || state.serverQuery || filtered
+				? emptyState({ icon: 'search', title: '没有匹配的记录', text: logs ? '换个级别、来源或关键词再试' : '换个类型、设备或关键词再试', action: ui.button('清除筛选', clearFilters, 'ow-primary'), flat: true })
+				: emptyState({ icon: 'fileX', title: '暂无' + title, text: logs ? '服务、内核和后台任务的记录会显示在这里' : '设备的每条连接会显示在这里', flat: true }));
+		else if (logs)
+			display.replaceChildren(
+				...shown.slice(0, state.limit).map((v) => {
+					const row = h('details', { class: 'ow-log', 'data-level': v.level });
+					const message = eventMessage(v);
+					row.append(
+						h(
+							'summary',
+							{},
+							h('time', {}, stamp(v.time)),
+							badge(levels[v.level] || v.level, levelKinds[v.level] || 'neutral'),
+							h('span', { class: 'ow-log-message' }, message, v.count > 1 ? [' ', tag('×' + v.count)] : null),
+							h('small', { class: 'ow-log-source' }, sources[v.source] || v.source),
+						),
+						h(
+							'div',
+							{ class: 'ow-log-more' },
+							h('small', {}, (sources[v.source] || v.source) + ' · ' + datetime(v.time) + ' · ' + v.message),
+							// A detail the sentence above quotes as it is, such as the core's words, shows once.
+							...(v.detail && !message.includes(v.detail) ? [h('code', { class: 'ow-log-detail' }, v.detail)] : []),
+						),
+					);
+					return row;
+				}),
+			);
+		else
+			display.replaceChildren(
+				h(
+					'table',
+					{ class: 'ow-table ow-connections' },
+					h('thead', {}, h('tr', {}, columns.map((x) => h('th', { scope: 'col' }, x)))),
+					h(
+						'tbody',
+						{},
+						shown.slice(0, state.limit).map((c) => {
+							const v = rowValues(c),
+								name = deviceNames.get(c.device);
+							const cells = [
+								h('span', { class: 'ow-mono' }, v[0]),
+								name ? h('span', { class: 'ow-two' }, h('strong', {}, name), h('small', { class: 'ow-mono' }, c.device)) : h('span', { class: 'ow-mono' }, v[1]),
+								h('span', { class: 'ow-target' }, h('span', { class: 'ow-mono' }, v[2]), c.network ? tag(c.network.toUpperCase()) : null),
+								v[3] !== '—' ? h('strong', {}, v[3]) : v[3],
+								v[4],
+								v[5],
+								h('span', { class: 'ow-latency' }, h('i', { class: 'ow-dot ' + resultDot(c) }), c.outbound === '@reject' && c.result !== 'failed' ? '已拦截' : v[6]),
+							];
+							const row = h('tr', { tabindex: '0', 'aria-selected': String(selected === c.id), 'data-id': c.id || null },
+								cells.map((cell, j) => h('td', { 'data-label': columns[j], 'data-result': j === 6 ? c.result : null }, cell)));
+							const open = () => detail(c, row);
+							row.addEventListener('click', (e) => !e.target.closest('button,a') && open());
+							row.addEventListener('keydown', (e) => {
+								if (e.key === 'Enter' || e.key === ' ') {
+									e.preventDefault();
+									open();
+								}
+							});
+							return row;
+						}),
+					),
+				),
+			);
+		footer.replaceChildren(
+			shown.length > state.limit
+				? ui.button(
+						'加载更早记录',
+						() => {
+							state.limit += 40;
+							draw();
+						},
+						'ow-ghost ow-sm',
+					)
+				: h('span'),
+			h('small', { class: 'ow-num' }, shown.length.toLocaleString('en-US') + ' 条记录'),
+		);
+	}
+	function clearFilters() {
+		state.category = state.source = state.query = state.rule = state.device = '';
+		search.value = '';
+		for (const b of category.children) b.setAttribute('aria-pressed', String(b === category.firstElementChild));
+		source.value = '';
+		if (remoteSearch && state.serverQuery) {
+			remoteSearch.value = state.serverQuery = '';
+			update().catch(() => {});
+		}
+		draw();
+	}
+	// A connection's details, beside the list, with a rule for its target in one step.
+	const drawer = h('aside', { class: 'ow-drawer', role: 'dialog', 'aria-label': '连接详情', hidden: true, tabindex: '-1' });
+	let opener = null;
+	function closeDetail() {
+		drawer.hidden = true;
+		selected = '';
+		for (const r of display.querySelectorAll('tr[aria-selected="true"]')) r.setAttribute('aria-selected', 'false');
+		opener?.focus({ preventScroll: true });
+	}
+	drawer.addEventListener('keydown', (e) => {
+		if (e.key === 'Escape') closeDetail();
+	});
+	async function detail(c, row) {
+		opener = row;
+		selected = c.id;
+		for (const r of display.querySelectorAll('tr')) r.setAttribute('aria-selected', String(r === row));
+		const [hostPart, port] = splitTarget(c.destination || '');
+		const ip = /^[\d.]+$/.test(hostPart) || hostPart.includes(':');
+		const name = deviceNames.get(c.device);
+		const close = ui.button('', closeDetail, 'ow-close');
+		close.append(icon('x', 16, 2));
+		close.setAttribute('aria-label', '关闭');
+		const kind = c.result === 'failed' ? ['失败', 'error'] : c.outbound === '@reject' ? ['已拦截', 'neutral'] : c.result === 'traffic_observed' ? ['已建立', 'success'] : [outcome(c.result), 'info'];
+		const fact = (label, ...value) => h('div', { class: 'ow-kv' }, h('span', { class: 'ow-muted' }, label), h('span', { class: 'ow-kv-value' }, ...value));
+		// The rule: what it matches, where it sends, and for whom.
+		let match = ip ? 'ip' : 'domain', to = '@direct';
+		const matches = [[ip ? 'ip' : 'domain', (ip ? '目标 IP ' : '域名 ') + hostPart], ...(port ? [['port', '目标端口 ' + port]] : [])];
+		const matchPick = segment(ui, '匹配', matches, match, (v) => {
+			match = v;
+			for (const b of matchPick.children) b.setAttribute('aria-pressed', String(b === matchPick.children[matches.findIndex(([id]) => id === v)]));
+		}, { full: true });
+		const groups = (await ruleTargets(ui, ui.status.intent?.source, catalog?.primary?.local)).filter(([id]) => id !== '@direct' && id !== '@reject');
+		const groupPick = select('代理策略组', groups, groups[0]?.[0] || '');
+		const groupField = h('div', { class: 'ow-field', hidden: true }, groupPick);
+		const targets = [['@direct', '直连'], ['proxy', '代理'], ['@reject', '拦截']];
+		const toPick = segment(ui, '去向', groups.length ? targets : targets.filter(([id]) => id !== 'proxy'), to, (v) => {
+			to = v;
+			for (const b of toPick.children) b.setAttribute('aria-pressed', String(b.textContent === targets.find(([id]) => id === v)[1]));
+			groupField.hidden = v !== 'proxy';
+		}, { full: true });
+		const onlyDevice = h('input', { type: 'checkbox' });
+		const line = ui.feedback();
+		const add = ui.button('添加规则', async () => {
+			const rule = {
+				id: 'rule-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join(''),
+				match: match === 'port' ? { port: [Number(port)] } : match === 'ip' ? { ip_cidr: [hostPart + (hostPart.includes(':') ? '/128' : '/32')] } : { domain: [hostPart] },
+				target: to === 'proxy' ? groupPick.value : to,
+				enabled: true,
+			};
+			if (onlyDevice.checked && c.device) rule.match.source_ip_cidr = [c.device + (c.device.includes(':') ? '/128' : '/32')];
+			const { saved } = await ui.rpc('status');
+			const current = (await ui.rpc('custom_rules')).items || [];
+			await ui.run('save_rules', { args: [rule, ...current], revision: saved.revision });
+			ui.status.intent.revision = (await ui.rpc('status')).saved.revision;
+			say(line, ['已加在自定义规则第 1 条 ', ui.button('查看规则', () => ui.go('rules'), 'ow-link')], { tone: 'done', control: add });
+		}, 'ow-primary');
+		attach(add, line);
+		drawer.replaceChildren(
+			h('div', { class: 'ow-drawer-head' }, h('div', {}, h('small', {}, '连接详情'), h('h2', { class: 'ow-mono' }, c.destination || '—')), close),
+			h('div', { class: 'ow-actions' }, badge(...kind), c.network ? tag(c.network.toUpperCase()) : null, h('small', { class: 'ow-num' }, clock(c.created_at))),
+			h('div', { class: 'ow-kv-list ow-facts-list' },
+				fact('设备', name || c.device || '—', name ? h('small', { class: 'ow-mono' }, c.device) : null),
+				fact('命中规则', ruleLabel(c.rule), c.rule?.startsWith('Match') ? h('small', {}, '没有规则匹配') : null),
+				fact('策略组', groupOf(c)),
+				fact('出口', c.outbound === '@reject' ? '—' : ui.name(c.outbound)),
+			),
+			h('section', { class: 'ow-drawer-rule' },
+				h('h3', {}, '为这个目标添加规则'),
+				h('div', { class: 'ow-field' }, h('span', {}, '匹配'), matchPick),
+				h('div', { class: 'ow-field' }, h('span', {}, '去向'), toPick, h('small', {}, '选「代理」时再选策略组')),
+				groupField,
+				c.device ? h('label', { class: 'ow-check' }, onlyDevice, '只对' + (name || c.device) + '生效') : null,
+				add,
+				line,
+				h('p', { class: 'ow-hint' }, '加在自定义规则最前面，立即生效；之后可以在规则页调整顺序或删除。'),
+			),
+		);
+		drawer.hidden = false;
+		drawer.focus({ preventScroll: true });
+	}
+	async function readRows(query, current = () => true) {
+		const rows = [];
+		for (let offset = 0; offset < 512 && current(); offset += 100) {
+			const data = await ui.rpc(ui.page, {
+				offset,
+				limit: Math.min(100, 512 - offset),
+				...(query ? { query } : {}),
+			});
+			if (ui.signal.aborted || !current()) return [];
+			rows.push(...(data.items || []));
+			if ((data.items || []).length < 100) break;
+		}
+		return rows;
+	}
+	const timeOf = (v) => v.time ?? v.created_at ?? 0;
+	async function update() {
+		const id = ++requestId;
+		const rows = await readRows(state.serverQuery, () => id === requestId);
+		if (ui.signal.aborted || id !== requestId) return;
+		// Paused, what arrived is only counted.
+		if (!state.follow && entries.length) {
+			const newest = Math.max(...entries.map(timeOf));
+			unseen = rows.filter((v) => timeOf(v) > newest).length;
+			showLatest();
+			return;
+		}
+		if (JSON.stringify(rows) !== JSON.stringify(entries)) {
+			entries = rows;
+			draw();
+		}
+	}
+	search.addEventListener('input', () => {
+		state.query = search.value;
+		state.limit = 40;
+		draw();
+	});
+	const remoteSearch =
+		logs &&
+		h('input', {
+			type: 'search',
+			class: 'ow-sm ow-records-remote',
+			'aria-label': '搜索路由器日志',
+			placeholder: '搜索路由器日志',
+			value: state.serverQuery || '',
+		});
+	// What the toolbar's search and actions report sits under the toolbar.
+	const line = ui.feedback();
+	if (remoteSearch) {
+		let timer;
+		remoteSearch.setAttribute('aria-describedby', line.id);
+		remoteSearch.addEventListener('input', () => {
+			requestId++;
+			state.serverQuery = remoteSearch.value.trim();
+			state.limit = 40;
+			clearTimeout(timer);
+			hush(line);
+			timer = setTimeout(() => update().catch((e) => {
+				if (e.name !== 'AbortError') ui.report(remoteSearch, e);
+			}), 250);
+		});
+		ui.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+	}
+	const text = () => JSON.stringify(shown, null, 2);
+	const filters = h('div', { class: 'ow-records-filters' }, category, logs ? source : [device, ruleFilter], search, remoteSearch);
+	const toolbar = h('div', { class: 'ow-toolbar ow-records-toolbar' }, filters);
+	attach(toolbar, line);
+	const tools = h('div', { class: 'ow-actions ow-records-tools' }, h('span', { class: 'ow-follow' }, follow, h('span', {}, '实时跟随'), paused));
+	const header = h('div', { class: 'ow-toolbar ow-page-head ow-records-header' },
+		h('div', { class: 'ow-page-title' }, h('h2', {}, title), h('p', {}, logs
+			? '服务、内核和后台任务的记录；提交问题时用「导出诊断」，敏感信息会被隐去'
+			: '每条连接走了哪个策略组和出口、命中哪条规则；在故障与恢复卡里可以关掉记录')),
+		tools);
+	// 实时跟随 and 导出诊断 report on the line under the header.
+	const headerLine = ui.feedback(header);
+	if (logs) {
+		const exporter = ui.button('导出诊断', async () => {
+			const [status, kernel, env, events] = await Promise.all([
+				ui.rpc('status'),
+				ui.rpc('kernel_read', { action: 'status' }),
+				ui.rpc('environment'),
+				state.serverQuery ? readRows('') : entries,
+			]);
+			const report = {
+				schema_version: 1,
+				exported_at: new Date().toISOString(),
+				phase: status.phase,
+				mode: status.saved.mode,
+				fail_open: status.fail_open,
+				core: {
+					target: kernel.target,
+					active: kernel.active,
+					selected: kernel.selected,
+					trust_ready: kernel.trust_ready,
+				},
+				environment: env,
+				// Codes, counts and settings only: no names, links, servers or notice details.
+				sources: ui.sources.map((s) => {
+					const t = s.template;
+					return {
+						kind: s.kind,
+						ready: s.ready,
+						format: s.format || null,
+						node_count: s.node_count,
+						rule_count: s.rule_count,
+						// The 分流规则 setting (unset: the subscription's own rules, or the built-in
+						// template when they are missing or too lossy) and what the current profile
+						// routes by: its own rules, the template, or the router's local default.
+						routing: s.rules || 'auto',
+						routing_in_effect: !s.ready ? null : s.local ? 'local' : t ? 'template' : 'subscription',
+						local: !!s.local,
+						local_fallback: !!s.local_fallback,
+						template: t
+							? { version: t.version, reason: t.reason, cached: !!t.cached, dropped: t.dropped || 0, total: t.total || 0 }
+							: null,
+						last_failure: s.last_failure || null,
+						notices: [...new Set((s.notices || []).map((n) => n.code))],
+					};
+				}),
+				events: events.map(({ time, source, level, message, detail }) => ({ time, source, level, message, detail })),
+			};
+			download('openweir-diagnostics.json', JSON.stringify(report, null, 2));
+		});
+		exporter.prepend(icon('download', 16));
+		tools.append(exporter);
+	}
+	const actions = h(
+		'div',
+		{ class: 'ow-actions ow-records-actions' },
+		ui.button(
+			'复制',
+			async () => {
+				if (navigator.clipboard?.writeText) {
+					await navigator.clipboard.writeText(text());
+					return;
+				}
+				const area = h('textarea', { 'aria-label': '复制筛选结果', readonly: true }, text());
+				ui.dialog('复制筛选结果', area);
+				area.select();
+			},
+			'ow-link',
+		),
+		ui.button('导出筛选结果', () => download('openweir-' + ui.page + '.json', text()), 'ow-link'),
+		ui.button(
+			'清空',
+			() => ui.confirm(
+				'清空' + title,
+				logs ? '清空此页的所有记录，清空后无法找回。' : '清空此页的所有记录，规则集的命中次数也会归零。',
+				'清空' + title,
+				async () => {
+					await ui.rpc('clear', { page: ui.page });
+					entries = [];
+					draw();
+					await update();
+				},
+			),
+			'ow-link',
+		),
+	);
+	toolbar.append(actions);
+	const chip = h('div', { class: 'ow-records-chip', hidden: true });
+	setFollow(state.follow, false);
+	draw();
+	await update();
+	ui.poll(async () => {
+		if (!display.querySelector('details[open]') || !state.follow) await update();
+	});
+	return h('div', { class: 'ow-records-page' + (logs ? '' : ' ow-connections-page'), 'data-page': ui.page }, header, headerLine, toolbar, line,
+		h('section', { class: 'ow-card ow-records' }, chip, scroller, footer, latest), drawer);
+}
+// A destination's host and port: host:port, or [v6]:port.
+function splitTarget(target) {
+	const v6 = /^\[(.+)\]:(\d+)$/.exec(target);
+	if (v6) return [v6[1], v6[2]];
+	const i = target.lastIndexOf(':');
+	return i > 0 && /^\d+$/.test(target.slice(i + 1)) ? [target.slice(0, i), target.slice(i + 1)] : [target, ''];
+}

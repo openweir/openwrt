@@ -1,0 +1,454 @@
+name: CI
+
+# Build and test the OpenWrt packages. Release on qualifying main commits or v* tags.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# main runs one at a time and always to the end; any other run stands alone.
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'openwrt-main' || format('ci-{0}', github.run_id) }}
+
+# Every job has a timeout of two to three times its usual length, or more where a retried
+# download needs room for its attempts, so a hang fails in minutes instead of GitHub's six hours.
+jobs:
+  test:
+    name: Tests (openweird, scripts, core on loopback)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      release_tag: ${{ steps.release-version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.ref == 'refs/heads/main' && '0' || '1' }}
+          persist-credentials: false
+
+      - name: Validate the release tag
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: sh scripts/release/validate-tag.sh "$RELEASE_TAG"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: scripts/release/package-lock.json
+
+      - name: Determine the next release from commit messages
+        id: release-version
+        if: github.ref == 'refs/heads/main'
+        run: |
+          npm --prefix scripts/release ci --ignore-scripts
+          tag="$(node scripts/release/version.mjs)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # Packages of a release carry its version; any other build the one in VERSION.
+      - name: Package version
+        id: version
+        env:
+          RELEASE_TAG: ${{ steps.release-version.outputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          case "$RELEASE_TAG" in
+            v[0-9]*) version="${RELEASE_TAG#v}" ;;
+            *) version="$(cat VERSION)" ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # One install job per firmware release and architecture, each with its package format.
+      - name: Installation matrix
+        id: matrix
+        run: echo "matrix=$(go run ./cmd/openweir-release matrix)" >> "$GITHUB_OUTPUT"
+
+      - name: openweird tests
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          go run ./cmd/openweir-release version "$VERSION"
+          test -z "$(gofmt -l cmd internal scripts)"
+          go vet ./...
+          go test -race ./...
+
+      - name: Router shell scripts
+        run: |
+          set -eu
+          curl -fsSL -o "$RUNNER_TEMP/shellcheck.tar.xz" \
+            https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum --check -
+          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" --shell=busybox --severity=warning --external-sources --check-sourced \
+            --source-path=SCRIPTDIR files/usr/libexec/openweir/network \
+            files/usr/libexec/openweir/procd-delete files/usr/libexec/rpcd/openweir \
+            files/etc/init.d/openweir files/etc/hotplug.d/*/*-openweir \
+            packaging/openwrt/{activate-runtime,runtime-abi,package-update,package-recovery}
+          for script in packaging/openwrt/*.sh scripts/kernel/*.sh scripts/release/*.sh; do sh -n "$script"; done
+
+      # The core pinned in scripts/core.lock, on loopback: its controller contract and the
+      # router's use of it, every configuration the router writes, then, as real root, its
+      # launch with every capability. The runner's root holds every capability, as procd's does
+      # on a router: OPENWEIR_CORE_FIXTURE=1 makes the launch test require the core's open-file
+      # limit instead of tolerating a container that lacks CAP_SYS_RESOURCE. The launch and
+      # reclaim tests must pass, not skip; the nft check skips where the runner has no nft.
+      - name: The core on loopback
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/core"
+          sh packaging/openwrt/fetch-core.sh amd64 "$RUNNER_TEMP/core"
+          gzip -dc "$RUNNER_TEMP"/core/*.gz > "$RUNNER_TEMP/mihomo"
+          chmod 755 "$RUNNER_TEMP/mihomo"
+          "$RUNNER_TEMP/mihomo" -v
+          (cd internal/router && OPENWEIR_DIAGNOSTIC_CORE="$RUNNER_TEMP/mihomo" go test -count=1 -v -run '^TestMihomoChecksManagedModes$' .)
+          go test -c -o "$RUNNER_TEMP/router.test" ./internal/router
+          go test -c -o "$RUNNER_TEMP/control.test" ./internal/control
+          sudo unshare --net sh -ec '
+            ip link set lo up
+            export OPENWEIR_MIHOMO_TEST_CORE="$1/mihomo" OPENWEIR_DIAGNOSTIC_CORE="$1/mihomo" OPENWEIR_TEST_CORE="$1/mihomo"
+            "$1/control.test" -test.v -test.run "^TestMihomoController$"
+            "$1/router.test" -test.v -test.run "^Test(UpstreamCoreControl|WireSharedOutbound)$"
+            OPENWEIR_CORE_FIXTURE=1 "$1/router.test" -test.v \
+              -test.run "^Test(CoreLaunchHoldsEveryCapability|ReclaimDirKeepsOwnStateAndDropsForeign|NFTableGoneAnswersOnlyForACertainlyMissingTable)$" \
+              > "$1/root.log" || { cat "$1/root.log"; exit 1; }
+            cat "$1/root.log"
+            for test in CoreLaunchHoldsEveryCapability ReclaimDirKeepsOwnStateAndDropsForeign; do
+              grep -q "^--- PASS: Test$test " "$1/root.log" || { echo "::error::Test$test did not run as root"; exit 1; }
+            done
+          ' sh "$RUNNER_TEMP"
+
+  # What a router installs: the newest stable core openweir/mihomo publishes, checked against the
+  # release's own digest, on an ARM64 runner so the installed core answers its capabilities.
+  published-core:
+    name: The publisher's latest stable ARM64 core
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install the latest stable ARM64 asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          . packaging/openwrt/retry.sh
+          # openweir/mihomo releases stable cores as openweir-vX.Y.Z from its Alpha branch
+          # (upstream Alpha plus OpenWeir's commits); upstream's own Build workflow there also
+          # publishes a Prerelease-Alpha, which is not an openweir-v tag and is never latest.
+          # Each attempt rewrites the file, so it never keeps a failed attempt's error body.
+          latest() { bounded 120 gh api repos/openweir/mihomo/releases/latest > "$RUNNER_TEMP/release.json"; }
+          retry latest
+          tag=$(jq -er '.tag_name | select(test("^openweir-v[0-9]+\\.[0-9]+\\.[0-9]+$"))' "$RUNNER_TEMP/release.json")
+          name="mihomo-linux-arm64-$tag.gz"
+          digest=$(jq -er --arg name "$name" '
+            [.assets[] | select(.name == $name)] | select(length == 1) | .[0].digest |
+            capture("^sha256:(?<hash>[0-9a-f]{64})$").hash
+          ' "$RUNNER_TEMP/release.json")
+          # --clobber: a retry replaces what a failed attempt left; the test checks the digest.
+          retry bounded 120 gh release download "$tag" --repo openweir/mihomo --pattern "$name" --dir "$RUNNER_TEMP" --clobber
+          export OPENWEIR_RELEASE_TEST_ARCHIVE="$RUNNER_TEMP/$name"
+          export OPENWEIR_RELEASE_TEST_TAG="$tag" OPENWEIR_RELEASE_TEST_SHA256="$digest"
+          go test -count=1 -run '^TestPublishedARM64Archive$' ./internal/kernel
+
+  web:
+    name: LuCI pages
+    runs-on: ubuntu-24.04
+    # Mostly installing Chromium's system libraries; the checks themselves take a few minutes.
+    timeout-minutes: 20
+    env:
+      PLAYWRIGHT_VERSION: 1.62.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      # The pages are LuCI's own JavaScript, shipped as written: no build step.
+      - name: LuCI pages parse and their imports exist
+        run: node scripts/check-luci.mjs
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Every failure code the daemon reports has its words on the pages.
+      - name: Page texts
+        run: go test -run 'ReadInChinese' ./cmd/openweird
+
+      # The browser download is reused; its system libraries are still installed every run.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+
+      # Every page in a browser against a fixture router.
+      - name: Pages in a browser
+        run: |
+          . packaging/openwrt/retry.sh
+          retry npm install --prefix "$RUNNER_TEMP/ui" --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+          retry "$RUNNER_TEMP/ui/node_modules/.bin/playwright" install --with-deps chromium
+          OPENWEIR_PLAYWRIGHT="$RUNNER_TEMP/ui/node_modules/playwright/index.mjs" OPENWEIR_UI_OUTPUT="$RUNNER_TEMP/ui-check" \
+            node scripts/qualification/ui/check.mjs
+
+      # The screenshots only help to read a failure; storage running out must not fail the pages.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        continue-on-error: true
+        with:
+          name: ui-screenshots
+          path: ${{ runner.temp }}/ui-check/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  runtime:
+    name: Runtime ${{ matrix.abi }}
+    needs: test
+    runs-on: ubuntu-24.04
+    # One cross-compiled Go program per ABI.
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # packaging/openwrt/runtime-abi: the CPU profiles every package architecture maps to.
+        abi: [amd64, '386', arm64, arm5, arm6, arm7, mips, mipsle, riscv64, loong64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build openweird
+        env:
+          OPENWEIR_MIHOMO_PUBLIC_KEY: ${{ vars.MIHOMO_PUBLISHER_KEY }}
+          ABI: ${{ matrix.abi }}
+          VERSION: ${{ needs.test.outputs.version }}
+        run: packaging/openwrt/build-runtime.sh "$ABI" "$VERSION" dist/runtime
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-${{ matrix.abi }}
+          path: dist/runtime/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Packaging needs only the runtimes, so it runs beside the tests; nothing is published until
+  # every check has passed.
+  build:
+    name: Build ${{ matrix.family }}
+    needs: [test, runtime]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # One installer per OpenWrt architecture and format: the 24.10 SDK packs the
+        # 23.05-24.10 .ipk, the 25.12 SDK the 25.12+ .apk. The packages carry prebuilt
+        # programs, so one SDK of each release packs every architecture.
+        include:
+          - { format: ipk, family: 23.05-24.10, sdk: 24.10.8 }
+          - { format: apk, family: '25.12+', sdk: 25.12.6 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: runtime-*
+          merge-multiple: true
+          path: dist/runtime
+
+      # Each installer with its upgrade fixture for the install tests.
+      - name: Package every architecture
+        env:
+          FORMAT: ${{ matrix.format }}
+          SDK: ${{ matrix.sdk }}
+          VERSION: ${{ needs.test.outputs.version }}
+          OPENWEIR_FEED_MODE: test
+          OPENWEIR_RUNTIME_DIR: dist/runtime
+          OPENWEIR_MIHOMO_PUBLIC_KEY: ${{ vars.MIHOMO_PUBLISHER_KEY }}
+        run: |
+          arches=$(go run ./cmd/openweir-release arches "$FORMAT")
+          . packaging/openwrt/retry.sh
+          retry bounded 180 docker pull --quiet "ghcr.io/openwrt/sdk:x86_64-$SDK"
+          logs=$RUNNER_TEMP/package-logs
+          mkdir -p "$logs"
+          status=0
+          printf '%s\n' $arches | xargs -P 4 -I '{}' sh -c \
+            'OPENWEIR_PACKAGE_ARCH=$1 packaging/openwrt/build.sh "$2" x86_64 "$3" "dist/feed/$1" >"$4/$1.log" 2>&1 || { echo "::error::$1 package build failed"; exit 1; }' \
+            sh '{}' "$SDK" "$VERSION" "$logs" || status=$?
+          for arch in $arches; do
+            echo "::group::$arch"
+            cat "$logs/$arch.log" 2>/dev/null || echo "no log"
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-feed-${{ matrix.format }}
+          path: dist/feed/
+          if-no-files-found: error
+          retention-days: 3
+
+      # Exactly the installers the install tests take, under the names the routers' updater
+      # looks for (packaging/openwrt/package-update).
+      - name: Isolate the tested installers for publication
+        env:
+          FORMAT: ${{ matrix.format }}
+          VERSION: ${{ needs.test.outputs.version }}
+        run: |
+          set -eu
+          mkdir -p dist/release
+          version=$VERSION-r1
+          for arch in $(go run ./cmd/openweir-release arches "$FORMAT"); do
+            name=$(go run ./cmd/openweir-release package-name "$version" "$FORMAT" "$arch")
+            (cd "dist/feed/$arch" && grep -F "  $name" SHA256SUMS | sha256sum --check -)
+            cp "dist/feed/$arch/$name" dist/release/
+          done
+          (cd dist/release && sha256sum -- * > ../release-sums && mv ../release-sums SHA256SUMS)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-installer-${{ matrix.format }}
+          path: dist/release/
+          if-no-files-found: error
+          retention-days: 14
+
+  # Install each package offline in the firmware's own userland (official rootfs images, other
+  # CPUs through QEMU), serve LuCI and its RPC, update through the router's updater with every
+  # release check, upgrade from the latest published release and remove it again.
+  install:
+    name: Install ${{ matrix.arch }} / ${{ matrix.firmware }}
+    needs: [test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.test.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-feed-${{ matrix.format }}
+          path: dist/feed
+
+      # Static QEMU registered with the F flag: the kernel opens the interpreter when it is
+      # registered, so programs inside the router's container run without it.
+      - name: Run other CPUs' programs, MIPS32 and LoongArch included
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          . packaging/openwrt/retry.sh
+          apt_install() { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qemu-user-static; }
+          retry apt_install
+          sudo systemctl restart systemd-binfmt || :
+          arches='aarch64 arm mips mipsel riscv64 loongarch64'
+          # The host runs i386 itself, so Ubuntu leaves it unregistered; the package ships the entry.
+          if [ "$ARCH" = i386_pentium4 ]; then
+            sudo /usr/lib/systemd/systemd-binfmt /usr/share/doc/qemu-user-static/qemu-i386.conf
+            arches="$arches i386"
+          fi
+          for arch in $arches; do
+            entry=/proc/sys/fs/binfmt_misc/qemu-$arch
+            grep -Eq '^flags: [A-Z]*F' "$entry" ||
+              { echo "::error::qemu-$arch is not registered with the F flag: $(tr '\n' ' ' < "$entry" 2>&1)"; exit 1; }
+          done
+
+      - name: Install offline, update, upgrade and remove
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FIRMWARE: ${{ matrix.firmware }}
+          ARCH: ${{ matrix.arch }}
+        run: packaging/openwrt/install-test.sh "$FIRMWARE" "$ARCH" "dist/feed/$ARCH"
+
+  release:
+    name: GitHub Release
+    if: needs.test.outputs.release_tag != '' || startsWith(github.ref, 'refs/tags/v')
+    needs: [test, published-core, web, build, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency:
+      group: openwrt-release-${{ needs.test.outputs.release_tag || github.ref_name }}
+    env:
+      RELEASE_TAG: ${{ needs.test.outputs.release_tag || github.ref_name }}
+    steps:
+      # The release target is read from the public repository; the token stays with the steps
+      # that publish.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the release target
+        id: release-target
+        run: sh scripts/release/check-target.sh
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.release-target.outputs.publish == 'true'
+        with:
+          pattern: release-installer-*
+          path: dist/tested
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.release-target.outputs.publish == 'true'
+        with:
+          go-version-file: go.mod
+
+      # Exactly the release's names, which the routers' updater checks one by one.
+      - name: Verify both tested installers and render installation notes
+        if: steps.release-target.outputs.publish == 'true'
+        run: |
+          set -eu
+          version="${RELEASE_TAG#v}"
+          go run ./cmd/openweir-release assets "$version-r1" dist/tested dist/assets
+          (cd dist/assets && sha256sum --check ../SHA256SUMS)
+          go run ./cmd/openweir-release notes "$GITHUB_REPOSITORY" "$version" dist/assets > dist/notes.md
+
+      - name: Recheck main before publishing
+        id: publish-target
+        if: steps.release-target.outputs.publish == 'true'
+        run: sh scripts/release/check-target.sh
+
+      - name: Publish the verified release
+        if: steps.publish-target.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.publish-target.outputs.commit }}
+        run: go run ./cmd/openweir-release publish --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --commit "$COMMIT" --assets dist/assets --notes dist/notes.md
