@@ -9,6 +9,24 @@ function since(t) {
 	if (!(t > 0) || minutes < 0 || minutes >= 1440) return '';
 	return minutes < 1 ? '刚刚测速' : minutes < 60 ? minutes + ' 分钟前测速' : Math.floor(minutes / 60) + ' 小时前测速';
 }
+// Where a choice leads: each group's running choice, else its saved one, else what a hand-picked group
+// starts with, followed to a node or to 直连 and 拦截. The panel and the map follow the same way.
+export function router(cat, net, running) {
+	const groups = new Map(cat.groups.map((g) => [g.id, g]));
+	const next = (id) => {
+		const g = groups.get(id);
+		return (running && (net.live.get(id) || net.picks[id]?.applied)) || net.picks[id]?.saved ||
+			(id === '@global' ? cat.nodes[0]?.id : g?.kind === 'selector' ? g.default || g.members[0] : '') || '';
+	};
+	return (id) => {
+		const chain = [];
+		for (const seen = new Set(); id && !seen.has(id); id = next(id)) {
+			seen.add(id);
+			chain.push(id);
+		}
+		return chain;
+	};
+}
 // The home page's panel of policy groups: each opens to its nodes under their regions, the chosen
 // one ticked. net holds what the router said about choices, latencies and the running groups;
 // changed() tells the home page a choice moved, so the map follows.
@@ -23,33 +41,36 @@ export function groupPanel(ui, cat, net, changed) {
 	const data = new Map([...nodes, ...allGroups].map((x) => [x.id, x]));
 	const label = (id) => (id === '@direct' ? '直连' : id === '@reject' ? '拦截' : data.get(id)?.name || ui.name(id));
 	const matches = (s) => String(s).toLocaleLowerCase().includes(state.query.trim().toLocaleLowerCase());
-	const preferred = (id) => (ui.status.phase === 'running' ? net.live.get(id) || net.picks[id]?.applied : '');
-	const place = (id) => (id?.startsWith('node:') ? regionOf(label(id)) : null);
+	const running = ui.status.phase === 'running';
+	const preferred = (id) => (running ? net.live.get(id) || net.picks[id]?.applied : '');
+	// A node's region comes from its name, which does not change; routes are worked out once a draw.
+	const places = new Map();
+	const place = (id) => {
+		if (!id?.startsWith('node:')) return null;
+		if (!places.has(id)) places.set(id, regionOf(label(id)));
+		return places.get(id);
+	};
+	let routes = new Map();
+	const follow = router(cat, net, running);
+	const route = (id) => {
+		if (!routes.has(id)) routes.set(id, follow(id));
+		return routes.get(id);
+	};
 	const revisions = new Map();
+	const limits = new Map();
+	const compact = matchMedia('(max-width: 640px)').matches;
+	const initialLimit = compact ? 6 : global ? 16 : 9;
 	let probeJob = null;
-	function route(id) {
-		const chain = [],
-			seen = new Set();
-		while (id && !seen.has(id)) {
-			seen.add(id);
-			chain.push(id);
-			id = preferred(id);
-		}
-		return chain;
-	}
 	const chosenOf = (g) => net.picks[g.id]?.saved || preferred(g.id) || (g.kind === 'selector' ? g.default || g.members[0] : '');
 	// A group's way out: the node its choice leads to, or 直连 and 拦截.
-	const endOf = (g) => {
-		const first = preferred(g.id) || net.picks[g.id]?.saved || (g.kind === 'selector' ? g.default || g.members[0] : '');
-		return first ? route(first).at(-1) || first : '';
-	};
+	const endOf = (g) => route(g.id).slice(1).at(-1) || '';
 	const sample = (id) => net.speeds[id];
 	const pending = (id) => probeJob?.candidates.has(id) && JSON.stringify(sample(id) ?? null) === probeJob.before.get(id);
 	// A latency in its colour; 测速中 while a batch has yet to reach it; 未响应 without an answer.
 	function latency(id, { dash = true } = {}) {
 		if (method === 'tcp' && id?.startsWith('node:') && (data.get(id)?.tcp_probe === false || sample(id)?.error === 'not_applicable'))
 			return h('span', { class: 'ow-latency ow-muted' }, '不支持');
-		if (pending(id)) return h('span', { class: 'ow-latency ow-muted' }, h('span', { class: 'ow-spinner', 'aria-hidden': 'true' }), '测速中');
+		if (pending(id)) return h('span', { class: 'ow-latency ow-muted' }, h('span', { class: 'ow-spinner ow-sm', 'aria-hidden': 'true' }), '测速中');
 		const s = sample(id);
 		if (s?.latency) return h('span', { class: 'ow-latency', 'data-tone': latencyTone(s) }, s.latency.delay_ms + ' ms');
 		if (s?.error) return h('span', { class: 'ow-latency', 'data-tone': 'bad' }, '未响应');
@@ -74,7 +95,14 @@ export function groupPanel(ui, cat, net, changed) {
 		const job = { candidates, before: new Map([...candidates].map((id) => [id, JSON.stringify(sample(id) ?? null)])) };
 		probeJob = job;
 		draw();
-		const tick = setInterval(() => probeJob === job && net.update().catch(() => {}), 1000);
+		// The results count up while the batch runs: a read a second, each after the last one ends.
+		let tick;
+		const progress = async () => {
+			if (probeJob !== job || ui.signal.aborted) return;
+			await net.update().catch(() => {});
+			if (probeJob === job && !ui.signal.aborted) tick = setTimeout(progress, 1000);
+		};
+		tick = setTimeout(progress, 1000);
 		let cancelled = false;
 		try {
 			await ui.run('test_nodes', { source: intent.source, method, args: { nodes: [...candidates] } });
@@ -83,7 +111,7 @@ export function groupPanel(ui, cat, net, changed) {
 			if (err.message !== 'context canceled') throw err;
 			cancelled = true;
 		} finally {
-			clearInterval(tick);
+			clearTimeout(tick);
 			if (probeJob === job) {
 				probeJob = null;
 				if (!ui.signal.aborted) await net.update();
@@ -93,8 +121,20 @@ export function groupPanel(ui, cat, net, changed) {
 		if (cancelled || ui.signal.aborted) return;
 		const best = fastest([...candidates]);
 		const silent = [...candidates].filter((id) => sample(id)?.error).length;
-		ui.toast('测速完成', [best && '最快 ' + label(best.id) + ' ' + best.ms + ' ms', silent && silent + ' 个节点超时'].filter(Boolean).join(' · '));
+		tell('测速完成', [best && '最快 ' + label(best.id) + ' ' + best.ms + ' ms', silent && silent + ' 个节点超时'].filter(Boolean).join(' · '));
 	}
+	// How a batch went, under the panel's head for a few seconds; the × puts it away sooner.
+	const notice = h('div', { class: 'ow-panel-notice', role: 'status', hidden: true });
+	let noticeTimer;
+	function tell(title, text) {
+		const close = h('button', { type: 'button', class: 'ow-icon-button ow-ghost ow-sm', 'aria-label': '关闭' }, icon('x', 14, 2));
+		close.addEventListener('click', () => (notice.hidden = true));
+		notice.replaceChildren(h('span', { class: 'ow-toast-icon' }, icon('check', 14, 2.4)), h('span', {}, h('strong', {}, title), text && h('small', {}, text)), close);
+		notice.hidden = false;
+		clearTimeout(noticeTimer);
+		noticeTimer = setTimeout(() => (notice.hidden = true), 8000);
+	}
+	ui.signal.addEventListener('abort', () => clearTimeout(noticeTimer), { once: true });
 	const visibleIds = () => (global ? nodes.map((n) => n.id) : groups.flatMap((g) => g.members)).filter((id) => matches(label(id)));
 	// The head: the subscription, its node count and when it was measured, and 测速 or its progress.
 	const head = h('div', { class: 'ow-panel-head' });
@@ -123,10 +163,16 @@ export function groupPanel(ui, cat, net, changed) {
 		}
 	}
 	const search = h('input', { type: 'search', placeholder: '搜索节点或策略组', 'aria-label': '搜索节点或策略组', value: state.query });
+	let typing;
 	search.addEventListener('input', () => {
 		state.query = search.value;
-		draw();
+		clearTimeout(typing);
+		typing = setTimeout(() => {
+			limits.clear();
+			draw();
+		}, 150);
 	});
+	ui.signal.addEventListener('abort', () => clearTimeout(typing), { once: true });
 	const sortButton = ui.menu('节点排序', () => sorts.map(([id, text]) => [text, () => {
 		state.sort = id;
 		draw();
@@ -204,6 +250,9 @@ export function groupPanel(ui, cat, net, changed) {
 		const opened = state.regions.get(g.id) || new Map();
 		const chosenRegion = place(chosen)?.code;
 		const out = [];
+		// A long group shows its first nodes; 显示更多 adds the next ones.
+		const limit = limits.get(g.id) || initialLimit;
+		let shown = 0, hidden = 0;
 		blocks.forEach((r, i) => {
 			const open = state.query.trim() !== '' || blocks.length === 1 ||
 				(opened.has(r.key) ? opened.get(r.key) : r.key === chosenRegion || i < (chosenRegion && blocks[0]?.key !== chosenRegion ? 1 : 2));
@@ -219,8 +268,22 @@ export function groupPanel(ui, cat, net, changed) {
 				draw();
 			});
 			out.push(toggle);
-			if (open) for (const id of r.ids) out.push(nodeRow(g, id, chosen));
+			if (!open) return;
+			for (const id of r.ids) {
+				if (shown < limit) {
+					out.push(nodeRow(g, id, chosen));
+					shown++;
+				} else hidden++;
+			}
 		});
+		if (hidden) {
+			const more = ui.button('显示更多节点（' + hidden + '）', () => {
+				limits.set(g.id, limit + 96);
+				draw();
+			}, 'ow-link ow-node-more');
+			more.dataset.focusKey = 'more-nodes:' + g.id;
+			out.push(more);
+		}
 		return out;
 	}
 	// A switch that failed shows over the group's nodes, which keep the old choice.
@@ -232,7 +295,6 @@ export function groupPanel(ui, cat, net, changed) {
 			ui.button('重试', async () => {
 				await ui.run('select_node', { source: intent.source, group: g.id, node: saved.saved });
 				await net.update();
-				draw();
 			}));
 	}
 	function testButton(g, name) {
@@ -288,6 +350,7 @@ export function groupPanel(ui, cat, net, changed) {
 		return block;
 	}
 	function draw() {
+		routes = new Map();
 		const active = document.activeElement,
 			focusKey = list.contains(active) || head.contains(active) || tools.contains(active) ? active.dataset.focusKey : '';
 		drawHead();
@@ -313,7 +376,7 @@ export function groupPanel(ui, cat, net, changed) {
 		if (focusKey && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected))
 			panel.querySelector('[data-focus-key="' + CSS.escape(focusKey) + '"]')?.focus({ preventScroll: true });
 	}
-	const panel = h('aside', { class: 'ow-panel', 'aria-label': '策略组与节点' }, h('div', { class: 'ow-panel-inner' }, head, progress, tools, list));
+	const panel = h('aside', { class: 'ow-panel', 'aria-label': '策略组与节点' }, h('div', { class: 'ow-panel-inner' }, head, progress, notice, tools, list));
 	panel.redraw = draw;
 	draw();
 	return panel;
@@ -425,7 +488,7 @@ export async function localGroupDialog(ui, id = '') {
 	const form = h('div', { class: 'ow-stack' },
 		h('div', { class: 'ow-field-pair' }, field('名称', title), field('类型', kind)),
 		hint,
-		h('div', { class: 'ow-field' }, h('span', { class: 'ow-row' }, '节点', count), query, picker),
+		h('div', { class: 'ow-field' }, h('span', { class: 'ow-row' }, '节点', count), h('label', { class: 'ow-search ow-search-lg' }, icon('search', 14), query), picker),
 		ui.foot(g && ui.button('删除', () => removeLocal(ui, g.id, d), 'ow-text ow-quiet-danger'), ui.button('取消', () => d.close()), save));
 	counted();
 	draw();

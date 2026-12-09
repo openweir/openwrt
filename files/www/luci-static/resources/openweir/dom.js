@@ -108,12 +108,6 @@ export const protocolNames = {
 	mieru: 'Mieru',
 	nowhere: 'Nowhere',
 };
-export function card(title, ...children) {
-	return h('section', { class: 'ow-card' }, title && h('div', { class: 'ow-card-head' }, h('h2', {}, title)), ...children);
-}
-// A card's title row: the title, then what sits at its right end.
-export const cardHead = (title, ...right) =>
-	h('div', { class: 'ow-card-head' }, typeof title === 'string' ? h('h2', {}, title) : title, right.length ? h('div', { class: 'ow-actions' }, ...right) : null);
 // A setting: its title with a note under it on the left, the control on the right.
 export const kv = (title, note, ...controls) =>
 	h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, title), note == null ? null : typeof note === 'string' ? h('small', {}, note) : note), ...controls);
@@ -141,18 +135,30 @@ export function select(label, options, value, change) {
 	return el;
 }
 // Two or three peer options: a segmented control. size 'sm' is the compact one; full spreads
-// the options over the width.
-export const segment = (ui, label, options, value, change, { size = '', full = false } = {}) =>
-	h(
-		'div',
-		{ class: 'ow-segment' + (size ? ' ow-' + size : '') + (full ? ' ow-full' : ''), role: 'group', 'aria-label': label },
-		options.map(([id, text]) => {
-			const b = ui.button(text, () => change(id));
-			b.setAttribute('aria-pressed', String(id === value));
-			return b;
-		}),
-	);
-export const empty = (text) => h('p', { class: 'ow-empty' }, text);
+// the options over the width. The option already chosen asks nothing; another shows as chosen at
+// once, and goes back if its change fails or returns false.
+export function segment(ui, label, options, value, change, { size = '', full = false } = {}) {
+	const group = h('div', { class: 'ow-segment' + (size ? ' ow-' + size : '') + (full ? ' ow-full' : ''), role: 'group', 'aria-label': label });
+	const mark = (chosen) => {
+		for (const other of group.children) other.setAttribute('aria-pressed', String(other === chosen));
+	};
+	for (const [id, text] of options) {
+		const b = ui.button(text, async () => {
+			if (b.getAttribute('aria-pressed') === 'true') return;
+			const before = [...group.children].find((other) => other.getAttribute('aria-pressed') === 'true');
+			mark(b);
+			try {
+				if ((await change(id)) === false) mark(before);
+			} catch (e) {
+				mark(before);
+				throw e;
+			}
+		});
+		b.setAttribute('aria-pressed', String(id === value));
+		group.append(b);
+	}
+	return group;
+}
 // How nodes are measured, kept in this browser: URL is closer to a real visit, TCP only times the
 // handshake and works without the core.
 const probeKey = 'openweir.probe-method';
@@ -258,7 +264,7 @@ export function setLabel(name) {
 }
 // The rule sets a rule's text names (RULE-SET,name), as the pages show them.
 export const setRefs = (text) => text.replace(/(RULE-SET,)([^,()]+)/gi, (_, kind, name) => kind + setLabel(name));
-export const resultName = { routed: '已分流', established: '已建立', failed: '失败', closed: '已关闭' };
+export const resultName = { routed: '已分流', failed: '失败' };
 export async function pages(ui, source, action) {
 	const items = [];
 	if (!source) return items;

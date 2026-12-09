@@ -441,7 +441,7 @@ function hitTest(u, primary) {
         if (!value) return query.focus();
         u.memory.hitQuery = value;
         hush(line);
-        result.replaceChildren(u.h('span', { class: 'ow-loading' }, u.h('span', { class: 'ow-spinner' }), '正在测试…'));
+        result.replaceChildren(u.h('span', { class: 'ow-loading' }, u.h('span', { class: 'ow-spinner ow-sm' }), '正在测试…'));
         try {
             show(value, await u.rpc('rule_test', { query: value }));
         } catch (e) {

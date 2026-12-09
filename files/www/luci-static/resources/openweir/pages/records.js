@@ -1,4 +1,4 @@
-import { h, select, segment, clock, bytes, download, resultName, eventMessage, datetime, attach, hush, setLabel, setRefs, icon, badge, tag, emptyState, say, regionBadge } from '../dom.js';
+import { h, select, segment, clock, bytes, download, resultName, eventMessage, datetime, attach, setLabel, setRefs, icon, badge, tag, emptyState, say, regionBadge } from '../dom.js';
 import { regionOf } from '../regions.js';
 import { ruleTargets } from './rules.js';
 
@@ -103,8 +103,6 @@ export async function records(ui) {
 			];
 	const category = segment(ui, logs ? '日志级别' : '连接类型', categories, state.category, (value) => {
 		state.category = value;
-		for (const [i, option] of categories.entries())
-			category.children[i].setAttribute('aria-pressed', String(option[0] === value));
 		draw();
 	}, { size: 'sm' });
 	const source = select('日志来源', [['', '全部来源'], ...Object.entries(sources)], state.source, (v) => {
@@ -185,6 +183,8 @@ export async function records(ui) {
 	const typeOf = (v) => (v.result === 'failed' ? 'failed' : v.outbound === '@direct' ? 'direct' : v.outbound === '@reject' ? 'reject' : 'proxy');
 	let selected = '';
 	function draw() {
+		// A row that had the focus has it again in the new table.
+		const focusedRow = display.contains(document.activeElement) ? document.activeElement.closest('tr')?.dataset.id : '';
 		const q = state.query.trim().toLocaleLowerCase();
 		shown = entries.filter((v) => {
 			if (logs)
@@ -202,19 +202,26 @@ export async function records(ui) {
 			);
 		});
 		if (!logs) {
+			// The filters' choices are rebuilt only when they change, so an open list stays open.
 			const values = [...new Set(entries.map((c) => c.device).filter(Boolean))];
 			if (state.device && !values.includes(state.device)) values.push(state.device);
-			device.replaceChildren(
-				h('option', { value: '' }, '全部设备'),
-				...values.map((x) => h('option', { value: x }, deviceLabel(x))),
-			);
+			if (device.dataset.choices !== values.join(' ')) {
+				device.dataset.choices = values.join(' ');
+				device.replaceChildren(
+					h('option', { value: '' }, '全部设备'),
+					...values.map((x) => h('option', { value: x }, deviceLabel(x))),
+				);
+			}
 			device.value = state.device;
 			const sets = [...new Set(entries.map((c) => ruleSetOf(c.rule)).filter(Boolean))].sort();
 			if (state.rule && !sets.includes(state.rule)) sets.unshift(state.rule);
-			ruleFilter.replaceChildren(
-				h('option', { value: '' }, '全部规则集'),
-				...sets.map((x) => h('option', { value: x }, setLabel(x))),
-			);
+			if (ruleFilter.dataset.choices !== sets.join(' ')) {
+				ruleFilter.dataset.choices = sets.join(' ');
+				ruleFilter.replaceChildren(
+					h('option', { value: '' }, '全部规则集'),
+					...sets.map((x) => h('option', { value: x }, setLabel(x))),
+				);
+			}
 			ruleFilter.value = state.rule;
 			// A device or rule set another page opened the records for shows as a filter a press clears.
 			const filterChip = (text, label, reset) => {
@@ -235,7 +242,7 @@ export async function records(ui) {
 		}
 		const filtered = state.category || state.source || q || (!logs && (state.device || state.rule));
 		if (!shown.length)
-			display.replaceChildren(entries.length || state.serverQuery || filtered
+			display.replaceChildren(entries.length || filtered
 				? emptyState({ icon: 'search', title: '没有匹配的记录', text: logs ? '换个级别、来源或关键词再试' : '换个类型、设备或关键词再试', action: ui.button('清除筛选', clearFilters, 'ow-primary'), flat: true })
 				: emptyState({ icon: 'fileX', title: '暂无' + title, text: logs ? '服务、内核和后台任务的记录会显示在这里' : '设备的每条连接会显示在这里', flat: true }));
 		else if (logs)
@@ -314,32 +321,32 @@ export async function records(ui) {
 				: h('span'),
 			h('small', { class: 'ow-num' }, entries.length.toLocaleString('en-US') + ' 条记录'),
 		);
+		if (focusedRow) display.querySelector('tr[data-id="' + CSS.escape(focusedRow) + '"]')?.focus({ preventScroll: true });
 	}
 	function clearFilters() {
 		state.category = state.source = state.query = state.rule = state.device = '';
 		search.value = '';
-		if (logs && state.serverQuery) {
-			state.serverQuery = '';
-			update().catch(() => {});
-		}
 		for (const b of category.children) b.setAttribute('aria-pressed', String(b === category.firstElementChild));
 		source.value = '';
 		draw();
 	}
 	// A connection's details, beside the list, with a rule for its target in one step.
 	const drawer = h('aside', { class: 'ow-drawer', role: 'dialog', 'aria-label': '连接详情', hidden: true, tabindex: '-1' });
-	let opener = null;
 	function closeDetail() {
 		drawer.hidden = true;
+		const opener = selected && display.querySelector('tr[data-id="' + CSS.escape(selected) + '"]');
 		selected = '';
 		for (const r of display.querySelectorAll('tr[aria-selected="true"]')) r.setAttribute('aria-selected', 'false');
 		opener?.focus({ preventScroll: true });
 	}
+	// The groups a rule from a connection can go to, read once the first details open.
+	let groupTargets = null;
 	drawer.addEventListener('keydown', (e) => {
 		if (e.key === 'Escape') closeDetail();
 	});
+	let opening = 0;
 	async function detail(c, row) {
-		opener = row;
+		const asked = ++opening;
 		selected = c.id;
 		for (const r of display.querySelectorAll('tr')) r.setAttribute('aria-selected', String(r === row));
 		const [hostPart, port] = splitTarget(c.destination || '');
@@ -355,15 +362,19 @@ export async function records(ui) {
 		const matches = [[ip ? 'ip' : 'domain', (ip ? '目标 IP ' : '域名 ') + hostPart], ...(port ? [['port', '目标端口 ' + port]] : [])];
 		const matchPick = segment(ui, '匹配', matches, match, (v) => {
 			match = v;
-			for (const b of matchPick.children) b.setAttribute('aria-pressed', String(b === matchPick.children[matches.findIndex(([id]) => id === v)]));
 		}, { full: true });
-		const groups = (await ruleTargets(ui, ui.status.intent?.source, catalog?.primary?.local)).filter(([id]) => id !== '@direct' && id !== '@reject');
+		groupTargets ||= ruleTargets(ui, ui.status.intent?.source, catalog?.primary?.local).catch((e) => {
+			groupTargets = null;
+			throw e;
+		});
+		const groups = (await groupTargets).filter(([id]) => id !== '@direct' && id !== '@reject');
+		// Opened again meanwhile, the later details win.
+		if (asked !== opening || ui.signal.aborted) return;
 		const groupPick = select('代理策略组', groups, groups[0]?.[0] || '');
 		const groupField = h('div', { class: 'ow-field', hidden: true }, h('span', {}, '策略组'), groupPick);
 		const targets = [['@direct', '直连'], ['proxy', '代理'], ['@reject', '拦截']];
 		const toPick = segment(ui, '去向', groups.length ? targets : targets.filter(([id]) => id !== 'proxy'), to, (v) => {
 			to = v;
-			for (const b of toPick.children) b.setAttribute('aria-pressed', String(b.textContent === targets.find(([id]) => id === v)[1]));
 			groupField.hidden = v !== 'proxy';
 		}, { full: true });
 		const onlyDevice = h('input', { type: 'checkbox' });
@@ -422,14 +433,10 @@ export async function records(ui) {
 		drawer.hidden = false;
 		drawer.focus({ preventScroll: true });
 	}
-	async function readRows(query, current = () => true) {
+	async function readRows(current = () => true) {
 		const rows = [];
 		for (let offset = 0; offset < 512 && current(); offset += 100) {
-			const data = await ui.rpc(ui.page, {
-				offset,
-				limit: Math.min(100, 512 - offset),
-				...(query ? { query } : {}),
-			});
+			const data = await ui.rpc(ui.page, { offset, limit: Math.min(100, 512 - offset) });
 			if (ui.signal.aborted || !current()) return [];
 			rows.push(...(data.items || []));
 			if ((data.items || []).length < 100) break;
@@ -439,7 +446,7 @@ export async function records(ui) {
 	const timeOf = (v) => v.time ?? v.created_at ?? 0;
 	async function update() {
 		const id = ++requestId;
-		const rows = await readRows(state.serverQuery, () => id === requestId);
+		const rows = await readRows(() => id === requestId);
 		if (ui.signal.aborted || id !== requestId) return;
 		// Paused, what arrived is only counted.
 		if (!state.follow && entries.length) {
@@ -453,23 +460,12 @@ export async function records(ui) {
 			draw();
 		}
 	}
-	// The search filters what is loaded at once; on the log page it also asks the router, whose log
-	// is longer than what the page loads.
-	let timer;
+	// The page holds every record the router keeps, so the search filters them where they are.
 	search.addEventListener('input', () => {
 		state.query = search.value;
 		state.limit = 40;
 		draw();
-		if (!logs) return;
-		requestId++;
-		state.serverQuery = search.value.trim();
-		clearTimeout(timer);
-		hush(line);
-		timer = setTimeout(() => update().catch((e) => {
-			if (e.name !== 'AbortError') ui.report(search, e);
-		}), 250);
 	});
-	ui.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 	// What the toolbar's search and actions report sits under the toolbar.
 	const line = ui.feedback();
 	const text = () => JSON.stringify(shown, null, 2);
@@ -514,7 +510,7 @@ export async function records(ui) {
 				ui.rpc('status'),
 				ui.rpc('kernel_read', { action: 'status' }),
 				ui.rpc('environment'),
-				state.serverQuery ? readRows('') : entries,
+				entries,
 			]);
 			const report = {
 				schema_version: 1,

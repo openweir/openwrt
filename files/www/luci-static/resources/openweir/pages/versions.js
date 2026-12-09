@@ -27,6 +27,21 @@ async function refresh(ui, updates) {
 	return next;
 }
 
+// While the router downloads its first kernel the page asks how it goes every few seconds; without
+// a kernel and no download it asks every 30 seconds; with one installed it stops asking. Changes
+// reach the page through updates, as kernel_read's status.
+export function watchKernel(ui, status, updates) {
+	let current = status, next = 0;
+	updates.addEventListener('change', (event) => { current = event.detail; }, { signal: ui.signal });
+	ui.poll(async () => {
+		const downloading = current.bootstrap?.stage === 'running';
+		if ((current.selected && !downloading) || Date.now() < next) return;
+		const before = current;
+		next = Date.now() + (downloading ? 3500 : 30000);
+		const fresh = await ui.rpc('kernel_read', { action: 'status' });
+		if (!ui.signal.aborted && before === current) updates.dispatchEvent(new CustomEvent('change', { detail: fresh }));
+	}, 3500);
+}
 // Where the kernel lives: flash keeps the previous version for rollback, memory saves
 // flash and downloads again after a reboot.
 const storageModes = [['double', '闪存'], ['tmp', '内存']];
@@ -61,6 +76,7 @@ export function kernelStorage(ui, status, updates, segment) {
 		} catch (error) {
 			note.textContent = diagnosticMessage(error.message);
 			note.dataset.tone = 'error';
+			return false;
 		}
 	}, { size: 'sm' });
 	updates.addEventListener('change', (e) => { status = e.detail; }, { signal: ui.signal });

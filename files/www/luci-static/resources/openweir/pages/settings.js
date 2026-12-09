@@ -1,13 +1,13 @@
 import { h, icon, kv, segment, day, say, hush, diagnosticMessage, probeMethod, setProbeMethod } from '../dom.js';
-import { kernelStorage, kernelSummary } from './versions.js';
-import { firewallName, firewallDetails, environmentNeeds, environmentRows } from './environment.js';
+import { kernelStorage, kernelSummary, watchKernel } from './versions.js';
+import { firewallName, firewallDetails, environmentNeeds, environmentRows, environmentReady } from './environment.js';
 
 // A redraw gives the focus back to the control drawn under the same key (app.js render).
 export function focusKeys(group, prefix) {
 	for (const b of group.querySelectorAll('button')) b.dataset.focusKey = prefix + ':' + b.textContent;
 	return group;
 }
-export function toggle(ui, label, value, fn) {
+function toggle(ui, label, value, fn) {
 	const b = ui.button('', () => fn(!value), 'ow-switch');
 	b.dataset.focusKey = 'switch:' + label;
 	b.setAttribute('role', 'switch');
@@ -31,23 +31,9 @@ export async function settings(ui) {
 		ui.kernelStatus(),
 	]);
 	const kernelUpdates = new EventTarget();
-	// A kernel the router is still downloading reports its progress; once it is installed the row
-	// stops asking.
-	let kernelNow = kernel;
-	kernelUpdates.addEventListener('change', (event) => { kernelNow = event.detail; }, { signal: ui.signal });
-	ui.poll(async () => {
-		if (kernelNow.selected && kernelNow.bootstrap?.stage !== 'running') return;
-		const next = await ui.rpc('kernel_read', { action: 'status' });
-		if (!ui.signal.aborted) kernelUpdates.dispatchEvent(new CustomEvent('change', { detail: next }));
-	}, 3500);
-	// A setting saved elsewhere, in another browser or by the router, redraws the page, unless a
-	// dialog is open over it.
-	ui.poll(async () => {
-		const st = await ui.rpc('status');
-		if (ui.signal.aborted || st.saved.revision === intent.revision) return;
-		if (document.querySelector('.ow dialog[open]')) return;
-		await ui.refresh();
-	}, 2500);
+	watchKernel(ui, kernel, kernelUpdates);
+	// A setting saved elsewhere, in another browser or by the router, redraws the page.
+	ui.watch();
 	const policy = intent.policy || {};
 	// bypass_cn is the mainland switch of pages from before region_bypass; this page sends the region.
 	const { bypass_cn: _, ...current } = prefs;
@@ -90,7 +76,7 @@ export async function settings(ui) {
 	const fallback = toggle(ui, failOpenLabel, failOpen, (v) => saveP({ fail_open: v }));
 	fallback.setAttribute('aria-describedby', 'ow-fail-open-help');
 	const inspect = ui.button('检查运行环境', () => environmentDialog(ui), 'ow-sm');
-	const ok = env && !env.network_requirements?.length && !env.dns_issue;
+	const ok = environmentReady(env);
 	const faultGroup = group('故障与恢复',
 		lined(kv('防火墙', h('small', { class: 'ow-mono' }, [firewallName(env), prefs.method === 'tun' ? 'TUN' : 'TProxy', env && (ok ? '运行环境正常' : '需要处理')].filter(Boolean).join(' · ')), inspect)),
 		lined(kv(failOpenLabel, h('small', { id: 'ow-fail-open-help' }, failOpen ? '连续 3 次检查失败后恢复直连' : '内核故障时代理流量中断'), fallback)),
@@ -138,7 +124,7 @@ function kvOf(title, action, note) {
 	return h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, typeof title === 'string' ? h('span', {}, title) : title, note), action);
 }
 // The environment check: it runs when the dialog opens, row by row, then 完成 closes it.
-export async function environmentDialog(ui) {
+async function environmentDialog(ui) {
 	const body = h('div', { class: 'ow-stack' });
 	const again = ui.button('重新检查', () => draw());
 	const done = ui.button('完成', () => d.close(), 'ow-primary');
@@ -149,12 +135,13 @@ export async function environmentDialog(ui) {
 	const waiting = () => {
 		d.head({ description: '正在检查…' });
 		list.replaceChildren(environmentRows(['防火墙', 'TProxy', 'TUN', 'DNS 接管'].map((key, i) =>
-			[key, i ? h('span', { class: 'ow-muted' }, '等待') : h('span', { class: 'ow-checking' }, h('span', { class: 'ow-spinner', 'aria-hidden': 'true' }), '检查中')])));
+			[key, i ? h('span', { class: 'ow-muted' }, '等待') : h('span', { class: 'ow-checking' }, h('span', { class: 'ow-spinner ow-sm', 'aria-hidden': 'true' }), '检查中')])));
 		needs.replaceChildren();
 		done.textContent = '检查中…';
 		done.setAttribute('aria-disabled', 'true');
 		again.setAttribute('aria-disabled', 'true');
 	};
+	// A check that fails says why at the dialog's top, with 重试.
 	async function draw() {
 		waiting();
 		try {
@@ -163,6 +150,11 @@ export async function environmentDialog(ui) {
 			d.head({ description: '上次检查 刚刚' });
 			list.replaceChildren(environmentRows(firewallDetails(env)));
 			needs.replaceChildren(environmentNeeds(env) || '');
+		} catch (e) {
+			if (!d.open) return;
+			d.head({ description: '没有检查完' });
+			list.replaceChildren();
+			ui.notify(diagnosticMessage(e.message), 'error', () => draw());
 		} finally {
 			done.textContent = '完成';
 			done.removeAttribute('aria-disabled');

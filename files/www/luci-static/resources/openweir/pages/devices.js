@@ -3,6 +3,9 @@ import { focusKeys } from './settings.js';
 
 const ways = [['@proxy', '代理'], ['@direct', '直连']];
 const wayName = Object.fromEntries(ways);
+// A device's own way, if it has one; and the way it goes, its own or 新设备默认.
+const ownWay = (policy, d) => policy.devices?.find((r) => r.address.toLowerCase() === d.mac.toLowerCase())?.target || '';
+export const deviceWay = (policy, d) => ownWay(policy, d) || (policy.default_direct ? '@direct' : '@proxy');
 // The LAN's devices: whether each goes through the proxy, and the way to its connections. A device
 // without a choice of its own follows 新设备默认 and says so.
 export async function devices(ui) {
@@ -11,8 +14,8 @@ export async function devices(ui) {
 	const found = await ui.rpc('devices').catch(() => ({ unavailable: true, items: [] }));
 	const all = found.items || [];
 	const fallback = policy.default_direct ? '@direct' : '@proxy';
-	const own = (d) => policy.devices?.find((r) => r.address.toLowerCase() === d.mac.toLowerCase())?.target || '';
-	const effective = (d) => own(d) || fallback;
+	const own = (d) => ownWay(policy, d);
+	const effective = (d) => deviceWay(policy, d);
 	async function choose(d, target) {
 		if (target === fallback) target = '';
 		if (target === own(d)) return;
@@ -35,7 +38,7 @@ export async function devices(ui) {
 		return h('div', { class: 'ow-stack ow-devices-page' }, head, headLine,
 			emptyState({ icon: 'alert', title: '局域网接口尚未就绪', text: '路由器还在获取局域网地址', action: ui.button('重新检测', ui.refresh, 'ow-primary') }));
 	const state = (ui.memory.devices ||= { filter: 'all', query: '' });
-	const query = h('input', { type: 'search', class: 'ow-sm', placeholder: '搜索名称、IP 或 MAC', 'aria-label': '搜索设备', value: state.query });
+	const query = h('input', { type: 'search', placeholder: '搜索名称、IP 或 MAC', 'aria-label': '搜索设备', value: state.query });
 	const list = h('div', { class: 'ow-list ow-device-list' });
 	const filters = h('div', { class: 'ow-segment ow-sm', role: 'group', 'aria-label': '设备筛选' });
 	// A device's line follows its row through searches and filters.
@@ -95,7 +98,7 @@ export async function devices(ui) {
 	});
 	draw();
 	return h('div', { class: 'ow-stack ow-devices-page' }, head, headLine,
-		h('div', { class: 'ow-toolbar' }, filters, query),
+		h('div', { class: 'ow-toolbar' }, filters, h('label', { class: 'ow-search ow-device-search' }, icon('search', 14), query)),
 		list,
 		h('p', { class: 'ow-muted ow-page-foot' }, '没有单独设置的设备跟随「新设备默认」；点「默认 · ' + wayName[fallback] + '」可以给这台设备单独设置'));
 }

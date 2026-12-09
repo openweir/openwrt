@@ -1,9 +1,10 @@
 import { h, icon, bytes, day, segment, modeNames, say, hush, attach, diagnosticMessage, regionBadge, latencyTone, protocolNames, probeMethod } from '../dom.js';
 import { region, regionOf } from '../regions.js';
 import { worldMap } from '../map.js';
-import { installLatest, kernelSummary } from './versions.js';
+import { installLatest, kernelSummary, watchKernel } from './versions.js';
 import { onboarding } from './sources.js';
-import { groupPanel, emptyPanel } from './proxy.js';
+import { groupPanel, emptyPanel, router } from './proxy.js';
+import { deviceWay } from './devices.js';
 import { focusKeys } from './settings.js';
 import { firewallDetails, conflictRow, storageRow } from './environment.js';
 
@@ -63,38 +64,36 @@ export async function overview(ui) {
 		ui.rpc('latencies', { method }).catch(() => ({})),
 		running ? ui.rpc('live_groups').catch(() => ({ items: [] })) : { items: [] },
 	]);
-	let kernel = initialKernel, nextKernelPoll = 0;
+	let kernel = initialKernel;
 	const kernelUpdates = new EventTarget();
 	kernelUpdates.addEventListener('change', (event) => { kernel = event.detail; }, { signal: ui.signal });
-	if (!kernel.selected || kernel.bootstrap?.stage === 'running') ui.poll(async () => {
-		if ((kernel.selected && kernel.bootstrap?.stage !== 'running') || Date.now() < nextKernelPoll) return;
-		const previous = kernel;
-		nextKernelPoll = Date.now() + (kernel.bootstrap?.stage === 'running' ? 3500 : 30000);
-		const next = await ui.rpc('kernel_read', { action: 'status' });
-		if (!ui.signal.aborted && previous === kernel)
-			kernelUpdates.dispatchEvent(new CustomEvent('change', { detail: next }));
-	}, 3500);
+	watchKernel(ui, kernel, kernelUpdates);
 	const policy = intent.policy || {};
 	// What the router said about the groups: the saved and running choices and the latencies, shared
-	// by the panel and the map, read again every few seconds.
-	let signature = '';
+	// by the panel and the map, read again every few seconds. A read that answers after a later one is
+	// dropped; one that changes anything redraws both through changed().
+	let signature = '', asked = 0, answered = 0;
 	const net = {
 		picks,
 		speeds,
 		live: new Map((live.items || []).map((g) => [g.tag, g.selected])),
+		changed: null,
 		async update() {
+			const n = ++asked;
 			const [s, t, l] = await Promise.all([
 				ui.rpc('groups'),
 				ui.rpc('latencies', { method }),
 				ui.status.phase === 'running' ? ui.rpc('live_groups').catch(() => ({ items: [] })) : { items: [] },
 			]);
-			if (ui.signal.aborted) return false;
+			if (ui.signal.aborted || n < answered) return false;
+			answered = n;
 			const next = JSON.stringify([s, t, l.items]);
 			if (next === signature) return false;
 			signature = next;
 			net.picks = s;
 			net.speeds = t;
 			net.live = new Map((l.items || []).map((g) => [g.tag, g.selected]));
+			net.changed?.();
 			return true;
 		},
 	};
@@ -108,18 +107,11 @@ export async function overview(ui) {
 	const entry = intent.mode === 'global' ? '@global' : intent.mode === 'smart' ? cat.groups.find((g) => !g.hidden)?.id : '';
 	const entryName = entry === '@global' ? '全局' : entry ? ui.name(entry) : '';
 	function exitNode() {
-		let id = entry;
-		for (const seen = new Set(); id && !id.startsWith('node:') && !seen.has(id); ) {
-			seen.add(id);
-			const g = byId.get(id);
-			id = (running && (net.live.get(id) || net.picks[id]?.applied)) || net.picks[id]?.saved ||
-				(id === '@global' ? cat.nodes[0]?.id : g?.kind === 'selector' ? g.default || g.members[0] : '');
-		}
-		return id;
+		const end = entry ? router(cat, net, running)(entry).at(-1) : '';
+		return end?.startsWith('node:') ? end : '';
 	}
 	let nodeId = exitNode();
-	const own = (d) => policy.devices?.find((r) => r.address.toLowerCase() === d.mac.toLowerCase())?.target;
-	const proxiedDevice = (d) => (own(d) ? own(d) !== '@direct' : !policy.default_direct);
+	const proxiedDevice = (d) => deviceWay(policy, d) !== '@direct';
 	const proxied = devices.items.filter(proxiedDevice).length;
 	const reachable = devices.items.filter((d) => d.reachability === 'reachable');
 	const online = reachable.length;
@@ -322,8 +314,10 @@ export async function overview(ui) {
 		}
 		await ui.refresh();
 	}
-	// The map is drawn for the size it has, and again when that changes.
+	// The map is drawn once and moved for the size it has, the place it shows and its tone.
 	let markTone = '';
+	const world = worldMap();
+	const nodePlaces = [...new Map(cat.nodes.map((n) => regionOf(n.name)).filter((r) => r?.lon != null).map((r) => [r.code, r])).values()];
 	function drawMap(tone = markTone) {
 		markTone = tone;
 		const width = map.clientWidth, height = map.clientHeight;
@@ -332,9 +326,7 @@ export async function overview(ui) {
 		const nodePlace = regionOf(byId.get(nodeId)?.name);
 		const place = (look === 'off' || state() === 'empty' || state() === 'kernel' ? exitPlace : nodePlace || exitPlace) || null;
 		const center = place?.lon != null ? place : { lon: 114.17, lat: 22.32 };
-		const places = [...new Map(cat.nodes.map((n) => regionOf(n.name)).filter((r) => r?.lon != null && r.code !== place?.code).map((r) => [r.code, r])).values()];
-		map.querySelector('.ow-map-svg')?.remove();
-		map.prepend(worldMap({ width, height, center, ...mapLayout(width), mark: place?.lon != null ? { ...place, tone } : null, places }));
+		world.draw({ width, height, center, ...mapLayout(width), mark: place?.lon != null ? { ...place, tone } : null, places: nodePlaces.filter((r) => r.code !== place?.code) });
 	}
 	const resize = new ResizeObserver(() => drawMap());
 	resize.observe(map);
@@ -364,6 +356,7 @@ export async function overview(ui) {
 	}, { full: true }), 'mode');
 	const conn = h('div', { class: 'ow-map-panel' }, ...(cat.primary ? [nodeRow, modes, ui.feedback(modes)] : []), action);
 	map.append(
+		world,
 		h('div', { class: 'ow-map-glow' }),
 		h('div', { class: 'ow-map-status' }, title, line, note, powerLine, repairLine, logLink),
 		...(running ? [stats] : []),
@@ -398,34 +391,30 @@ export async function overview(ui) {
 	}) : emptyPanel(ui, ui.sources.some((s) => !s.revoked));
 	const summaries = h('div', { class: 'ow-summary' }, subscriptionCard(ui, cat), deviceCard(ui, devices, proxiedDevice), checksCard(ui, running), updateCard(ui, kernel));
 	const content = h('div', { class: 'ow-home' }, panel, h('div', { class: 'ow-home-main' }, mapCard, summaries));
-	ui.poll(async () => {
-		const st = await ui.rpc('status');
-		if (ui.signal.aborted) return;
+	ui.watch({
 		// The countdown keeps in step while an open dialog holds a redraw back.
-		if (st.phase === ui.status.phase) confirming(st);
-		if (st.phase !== ui.status.phase || st.saved.revision !== intent.revision || String(st.repair || '') !== String(ui.status.repair || '')) {
-			if (content.closest('.ow')?.querySelector('dialog[open]')) return;
-			await ui.refresh();
-			return;
-		}
-		// The exit is looked up in the background; once known it moves the place on the map.
-		const moved = (st.exit?.country || '') !== (exit?.country || '');
-		exit = st.exit || null;
-		if (moved) drawMap();
-		if (running) {
-			const t = await ui.rpc('traffic');
-			if (ui.signal.aborted) return;
-			traffic = t;
-		}
-		timer();
-	}, 2500);
-	if (cat.primary)
-		ui.poll(async () => {
-			if (await net.update()) {
-				panel.redraw();
-				drawNode();
+		each: (st) => st.phase === ui.status.phase && confirming(st),
+		async steady(st) {
+			// The exit is looked up in the background; once known it moves the place on the map.
+			const moved = (st.exit?.country || '') !== (exit?.country || '');
+			exit = st.exit || null;
+			if (moved) drawMap();
+			if (running) {
+				const t = await ui.rpc('traffic');
+				if (ui.signal.aborted) return;
+				traffic = t;
 			}
-		}, 4500);
+			timer();
+		},
+	});
+	if (cat.primary) {
+		net.changed = () => {
+			panel.redraw();
+			drawNode();
+			drawMap();
+		};
+		ui.poll(() => net.update(), 4500);
+	}
 	return content;
 }
 // A summary card: its title, linking on when it has a page, then the figure and a line.
@@ -492,7 +481,7 @@ function checksCard(ui, running) {
 			const r = v?.[k];
 			const state = busy && k !== 'core' ? 'busy' : r ? (r.ok ? 'good' : 'bad') : k === 'core' && running ? 'good' : '';
 			return h('span', { class: 'ow-check-item', 'data-probe': k },
-				state === 'busy' ? h('span', { class: 'ow-spinner', 'aria-hidden': 'true' }) : h('i', { class: 'ow-dot' + (state ? ' ' + state : '') }),
+				state === 'busy' ? h('span', { class: 'ow-spinner ow-sm', 'aria-hidden': 'true' }) : h('i', { class: 'ow-dot' + (state ? ' ' + state : '') }),
 				n,
 				h('em', { class: r && !r.ok && !busy ? 'ow-bad-text' : null }, busy && k !== 'core' ? '…' : r ? (r.ok ? r.delay_ms + ' ms' : '超时') : k === 'core' ? (running ? '运行中' : '未运行') : '—'));
 		}));

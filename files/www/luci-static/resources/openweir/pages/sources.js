@@ -1,4 +1,4 @@
-import { bytes, tlsMessage, datetime, day, say, hush, attach, diagnosticMessage, providerErrors, icon, logo, emptyState, badge as statusBadge, modeNames } from '../dom.js';
+import { bytes, tlsMessage, datetime, day, attach, diagnosticMessage, providerErrors, icon, logo, emptyState, badge as statusBadge, modeNames } from '../dom.js';
 import { installLatest } from './versions.js';
 import { environmentRows, environmentReady, firewallName } from './environment.js';
 // Subscription secrets are submitted directly to rpcd and never enter a route, storage key or
@@ -21,9 +21,8 @@ const formats = {
 const kinds = { platform: '服务商账户', file: '本地文件', external: '链接订阅' };
 export const ids = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
-export const actions = (u, ...children) => u.h('div', { class: 'ow-actions' }, ...children);
-export const muted = (u, text) => u.h('span', { class: 'ow-muted' }, text);
-export const badge = (u, text, kind) => statusBadge(text, kind);
+const actions = (u, ...children) => u.h('div', { class: 'ow-actions' }, ...children);
+const badge = (u, text, kind) => statusBadge(text, kind);
 export const field = (u, title, control, hint) =>
     u.h('label', { class: 'ow-field' }, u.h('span', {}, title), control, hint && u.h('small', {}, hint));
 async function write(u, action, args) {
@@ -83,40 +82,6 @@ export function form(u, controls, submitLabel, handler, { secondary = null, canc
         if (!submit.disabled) submit.click();
     });
     return body;
-}
-// Asks before an action: 取消 on the left, the action on the right, red unless it can be undone.
-// Asked from inside a dialog, the question takes the dialog's place and 取消 goes back to it.
-export function confirm(u, title, content, label, handler, { tone = 'danger', description = '', size = '', later = '取消' } = {}) {
-    const within = document.activeElement?.closest?.('dialog.ow-modal[open]');
-    if (within) {
-        let accepted = false;
-        const view = u.swap(within, { title, description, content: (back) => [u.h('div', { class: 'ow-stack' }, content), u.foot(
-            u.button(later, () => back(false)),
-            u.button(label, async () => {
-                accepted = (await handler()) !== false;
-                view.back(accepted);
-            }, tone === 'danger' ? 'ow-danger' : 'ow-primary'))] });
-        within.addEventListener('close', () => view.settle(accepted), { once: true });
-        return view.ended;
-    }
-    const body = u.h('div', { class: 'ow-stack' }, content);
-    const dialog = u.dialog(title, body, { description, size });
-    let accepted = false;
-    const finish = new Promise((resolve) => dialog.addEventListener('close', () => resolve(accepted), { once: true }));
-    body.append(
-        u.foot(
-            u.button(later, () => dialog.close()),
-            u.button(
-                label,
-                async () => {
-                    accepted = (await handler()) !== false;
-                    dialog.close();
-                },
-                tone === 'danger' ? 'ow-danger' : 'ow-primary',
-            ),
-        ),
-    );
-    return finish;
 }
 const notices = {
     mihomo_protocol_unsupported: '当前内核无法使用该协议，请切换到支持它的版本',
@@ -303,23 +268,27 @@ export async function importSource(u, source, content, feedback, confirmation, c
             if (feedback) feedback.textContent = '等待确认更改';
             // Applying can be undone from the snapshot, so it is the primary button, not a red one.
             const name = (u.sources || []).find((s) => s.source === source)?.name;
-            const ask = () => confirm(
-                u,
+            // From inside a dialog the review takes its place and 稍后 goes back to it.
+            const ask = () => u.confirm(
                 '确认订阅变更',
-                u.h('div', { class: 'ow-stack' },
-                    r.notices?.some(missingRejectRule)
-                        ? u.h('div', { class: 'ow-banner ow-sm', 'data-tone': 'warning' }, u.h('span', { class: 'ow-banner-text' }, '此次变更会跳过拦截规则，原本由它拦截的流量会继续匹配其余规则和兜底出口'))
-                        : null,
-                    review(u, r),
-                ),
+                r.retains_routing
+                    ? '以下规则无法用于本次配置。确认后将跳过这些条目，保留其余分流规则和策略组。'
+                    : (name ? name + ' · ' : '') + '自动更新取到了新版本。确认前，节点和规则保持现在的版本。',
                 r.retains_routing ? '保留其余分流并应用' : '应用此版本',
                 () => importSource(u, source, content, feedback, r.confirmation_id, change),
                 {
                     tone: 'primary',
                     later: '稍后',
-                    description: r.retains_routing
-                        ? '以下规则无法用于本次配置。确认后将跳过这些条目，保留其余分流规则和策略组。'
-                        : (name ? name + ' · ' : '') + '自动更新取到了新版本。确认前，节点和规则保持现在的版本。',
+                    size: '',
+                    question: false,
+                    stay: true,
+                    within: present ? null : document.activeElement?.closest?.('dialog.ow-modal[open]'),
+                    detail: u.h('div', { class: 'ow-stack' },
+                        r.notices?.some(missingRejectRule)
+                            ? u.h('div', { class: 'ow-banner ow-sm', 'data-tone': 'warning' }, u.h('span', { class: 'ow-banner-text' }, '此次变更会跳过拦截规则，原本由它拦截的流量会继续匹配其余规则和兜底出口'))
+                            : null,
+                        review(u, r),
+                    ),
                 },
             );
             const ok = await (present ? present(ask) : ask());
@@ -434,16 +403,21 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
     let providers = null, failed = false, query = '', picked = null;
     const added = new Set((u.sources || []).filter((s) => s.kind === 'platform' && !s.revoked && s.origin).map((s) => s.origin));
     const cancel = () => u.button('取消', () => d.close());
-    async function fetchList() {
+    // The list is read once a dialog; when it arrives it replaces only its own loading view, never
+    // a step the person moved on to meanwhile.
+    async function fetchList(again = false) {
+        if (again) d.providers = null;
         providers = null;
         failed = false;
         choose();
+        const loading = mount.querySelector('.ow-providers-loading');
         try {
-            providers = (await u.run('providers', {}))?.providers || [];
+            providers = await (d.providers ||= u.run('providers', {}).then((r) => r?.providers || []));
         } catch (_) {
             failed = true;
+            d.providers = null;
         }
-        if (d.open) choose();
+        if (d.open && loading?.isConnected) choose();
     }
     function choose() {
         head('选择服务商', null);
@@ -456,7 +430,7 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
             mount.replaceChildren(
                 ...(extra ? [] : [u.h('label', { class: 'ow-search ow-search-lg' }, icon('search', 14), u.h('input', { type: 'search', placeholder: '搜索服务商', 'aria-label': '搜索服务商', disabled: true }))]),
                 u.h('div', { class: 'ow-providers ow-skeleton-cards', 'aria-hidden': 'true' }, u.h('i'), u.h('i'), u.h('i'), u.h('i')),
-                u.h('div', { class: 'ow-row' }, u.h('span', { class: 'ow-loading' }, u.h('span', { class: 'ow-spinner' }), '正在获取服务商列表…'), manualLink),
+                u.h('div', { class: 'ow-row ow-providers-loading' }, u.h('span', { class: 'ow-loading' }, u.h('span', { class: 'ow-spinner ow-sm' }), '正在获取服务商列表…'), manualLink),
                 ...(extra ? [extra()] : []),
                 u.foot(cancel(), next),
             );
@@ -498,7 +472,7 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
     function manual(failure) {
         head('选择服务商', null);
         const origin = input(u, { type: 'url', required: true, placeholder: 'https://panel.example.com', autocomplete: 'url' });
-        const retry = u.button('重试', fetchList);
+        const retry = u.button('重试', () => fetchList(true));
         mount.replaceChildren(
             ...(failure ? [u.h('div', { class: 'ow-banner ow-sm', 'data-tone': 'warning' }, u.h('span', { class: 'ow-banner-text' }, '服务商列表暂时获取不到，可以重试，或直接填写服务商地址'), retry)] : []),
             form(u, [field(u, '服务商地址', origin, '服务商的网站或面板地址')], '下一步', async () => {
@@ -747,8 +721,8 @@ export function onboarding(u, checks) {
     const step = (at, name, back = null) => d.head({ steps: { at, of: 3, name }, back });
     function environment() {
         step(1, '检查运行环境');
-        const ok = environmentReady(checks.env) && !!checks.kernel;
-        const conflicts = checks.rows.find(([key]) => key === '其他代理插件');
+        const ok = environmentReady(checks.env);
+        const { plugins = [], manual = [] } = checks.rows.find(([key]) => key === '其他代理插件')?.[2] || {};
         const kernel = checks.kernel?.selected;
         const summary = [kernel ? '内核 ' + kernel : '连接时下载内核', firewallName(checks.env),
             ...(checks.env?.firewall_tproxy ? ['TProxy 可用'] : checks.env?.firewall_tun ? ['TUN 可用'] : []), checks.env && !checks.env.dns_issue && 'DNS 可以接管'].filter(Boolean).join(' · ');
@@ -761,12 +735,12 @@ export function onboarding(u, checks) {
         }, 'ow-link');
         more.append(icon('chevron', 12, 2));
         more.setAttribute('aria-expanded', 'false');
-        const plugins = conflicts?.[2]?.note && conflicts[1]?.textContent !== '未检测到' ? conflicts[2].note : '';
         body.replaceChildren(
             u.h('div', { class: 'ow-option ow-setup-verdict' }, u.h('span', { class: 'ow-verdict' + (ok ? '' : ' is-warn') }, icon(ok ? 'check' : 'alert', 18, 2)),
                 u.h('span', {}, u.h('strong', {}, ok ? '运行环境正常' : '运行环境需要处理'), u.h('small', {}, summary)), more),
             rows,
-            plugins && u.h('div', { class: 'ow-banner', 'data-tone': 'warning' }, u.h('span', { class: 'ow-banner-text' }, '启动时会自动停用其他代理插件（' + plugins.replace(/ · .*$/, '') + '），避免两个插件同时接管流量；它们的设置不变。')),
+            plugins.length > 0 && u.h('div', { class: 'ow-banner', 'data-tone': 'warning' }, u.h('span', { class: 'ow-banner-text' }, '启动时会自动停用其他代理插件（' + plugins.join('、') + '），避免两个插件同时接管流量；它们的设置不变。')),
+            manual.length > 0 && u.h('div', { class: 'ow-banner', 'data-tone': 'warning' }, u.h('span', { class: 'ow-banner-text' }, '启动前需要手动处理其他代理留下的设置：' + manual.join('、'))),
             u.h('p', { class: 'ow-hint' }, '下一步添加订阅：登录服务商、粘贴订阅链接或导入配置文件'),
             u.foot(u.button('取消', () => d.close()), u.button('下一步', subscription, 'ow-primary')),
         );
@@ -801,7 +775,7 @@ export function onboarding(u, checks) {
         const name = input(u, { type: 'text', maxlength: 128, placeholder: '留空则用订阅名或域名' });
         body.replaceChildren(form(u, [field(u, '订阅链接', link), field(u, '名称', name)], '导入', async () => {
             const address = new URL(link.value.trim());
-            await add({ id: linkID, kind: 'external', name: name.value.trim() || address.hostname, url: address.href }, '');
+            await add({ id: linkID, kind: 'external', name: name.value.trim(), url: address.href }, '');
         }, { cancel: u.button('取消', () => d.close()) }));
         link.focus();
     }
@@ -845,7 +819,7 @@ export function onboarding(u, checks) {
     // Connecting: the same steps as the home page's status. Closing the setup leaves it connecting.
     async function connect() {
         const row = (text) => {
-            const mark = u.h('span', { class: 'ow-step-mark' }, u.h('span', { class: 'ow-spinner' }));
+            const mark = u.h('span', { class: 'ow-step-mark' }, u.h('span', { class: 'ow-spinner ow-sm' }));
             const note = u.h('small', { class: 'ow-num' });
             const line = u.h('div', { class: 'ow-step' }, mark, u.h('span', {}, text), note);
             return { row: line, note, done(label) { mark.replaceChildren(icon('check', 16, 2)); mark.dataset.done = ''; if (label) line.children[1].textContent = label; note.textContent = ''; } };
@@ -879,7 +853,7 @@ export function onboarding(u, checks) {
     // Connected: one check of what the house reaches, then back to the home page.
     async function checked() {
         const rows = new Map(probeNames.map(([key, name]) => {
-            const value = u.h('span', { class: 'ow-latency ow-muted' }, u.h('span', { class: 'ow-spinner' }));
+            const value = u.h('span', { class: 'ow-latency ow-muted' }, u.h('span', { class: 'ow-spinner ow-sm' }));
             return [key, [u.h('div', { class: 'ow-kv' }, u.h('span', { class: 'ow-label' }, u.h('span', {}, name)), value), value]];
         }));
         const finish = u.button('完成', () => d.close(), 'ow-primary');
@@ -1073,7 +1047,7 @@ export async function subscriptions(u) {
         const importing = !!u.memory.importing?.has(s.source);
         const isCurrent = current === s.source;
         // The row's state: in use, waiting, failing, fetching.
-        const state = importing ? u.h('span', { class: 'ow-loading' }, u.h('span', { class: 'ow-spinner' }), s.kind === 'file' ? '正在导入…' : '正在获取…')
+        const state = importing ? u.h('span', { class: 'ow-loading' }, u.h('span', { class: 'ow-spinner ow-sm' }), s.kind === 'file' ? '正在导入…' : '正在获取…')
             : s.login_required ? badge(u, '登录已失效', 'error')
             : s.last_failure ? badge(u, '更新失败', 'error')
             : pending?.code === 'confirmation_required' ? badge(u, '变更待确认', 'warning')

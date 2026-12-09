@@ -66,7 +66,8 @@ function copyButton(text) {
 	});
 	return b;
 }
-// Starting the proxy stops and disables other proxy plugins; only the rest needs a hand.
+// Starting the proxy stops and disables other proxy plugins; only the rest needs a hand. The row's
+// options name both lists, for the setup's warnings.
 export function conflictRow(found) {
 	if (!found) return ['其他代理插件', '暂时无法检查'];
 	if (!found.blocked) return ['其他代理插件', badge('未检测到', 'success')];
@@ -75,7 +76,7 @@ export function conflictRow(found) {
 	const manual = [...new Set(resources.filter((x) => !x.service).map((x) => conflictItem(x.kind, x.name)))];
 	const note = [plugins.length && plugins.join('、') + ' · 启动时自动停用', manual.length && '需手动处理：' + manual.join('、')]
 		.filter(Boolean).join('；') || '暂时无法检查';
-	return ['其他代理插件', badge(manual.length ? '需手动处理' : '将停用 ' + plugins.length + ' 个', 'warning'), { note }];
+	return ['其他代理插件', badge(manual.length ? '需手动处理' : '将停用 ' + plugins.length + ' 个', 'warning'), { note, plugins, manual }];
 }
 export const storageRow = (env) => ['可用存储', bytes(env?.free_bytes)];
 export function environmentRows(rows) {

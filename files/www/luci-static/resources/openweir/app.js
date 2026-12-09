@@ -1,4 +1,4 @@
-import { h, card, knownNames, pages, feedback, feedbackFor, say, hush, diagnosticMessage, nameMembers, logo, icon, emptyState } from './dom.js';
+import { h, knownNames, pages, feedback, feedbackFor, say, hush, diagnosticMessage, nameMembers, logo, icon, emptyState } from './dom.js';
 import { overview } from './pages/overview.js';
 import { subscriptions } from './pages/sources.js';
 import { rules } from './pages/rules.js';
@@ -38,17 +38,21 @@ function route() {
 }
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
 // Light or dark follows LuCI's theme: the flag a theme such as Bootstrap sets on the page, else the
-// colour the theme paints behind the plugin, else the system's preference.
+// colour the theme paints behind the plugin, else the system's preference. That colour is kept as
+// --ow-host, for what must cover the page's own colour, such as a table's sticky head.
 function themeScheme(root) {
-	const flag = document.documentElement.getAttribute('data-darkmode');
-	if (flag === 'true' || flag === 'false') return flag === 'true' ? 'dark' : 'light';
-	for (let el = root.parentElement; el; el = el.parentElement) {
+	let host = '', scheme = '';
+	for (let el = root.parentElement; el && !host; el = el.parentElement) {
 		const c = getComputedStyle(el).backgroundColor.match(/^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/);
 		if (!c || (c[4] !== undefined && Number(c[4]) < 0.5)) continue;
 		const [r, g, b] = c.slice(1, 4).map(Number);
-		return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128 ? 'dark' : 'light';
+		host = 'rgb(' + r + ' ' + g + ' ' + b + ')';
+		scheme = 0.2126 * r + 0.7152 * g + 0.0722 * b < 128 ? 'dark' : 'light';
 	}
-	return systemDark.matches ? 'dark' : 'light';
+	const flag = document.documentElement.getAttribute('data-darkmode');
+	if (flag === 'true' || flag === 'false') scheme = flag === 'true' ? 'dark' : 'light';
+	scheme ||= systemDark.matches ? 'dark' : 'light';
+	return { scheme, host: host || (scheme === 'dark' ? '#1e1e1e' : '#fff') };
 }
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export function mount(root, invoke) {
@@ -77,8 +81,9 @@ export function mount(root, invoke) {
 	}
 	root.replaceChildren(h('div', { class: 'ow-frame' }, nav, pane), toasts);
 	const paintScheme = () => {
-		const scheme = themeScheme(root);
+		const { scheme, host } = themeScheme(root);
 		if (root.dataset.scheme !== scheme) root.dataset.scheme = scheme;
+		root.style.setProperty('--ow-host', host);
 	};
 	paintScheme();
 	const themeWatch = new MutationObserver(paintScheme);
@@ -151,7 +156,7 @@ export function mount(root, invoke) {
 		const remove = () => item.remove();
 		close.addEventListener('click', remove);
 		toasts.append(item);
-		setTimeout(remove, 6000);
+		setTimeout(remove, 4000);
 	}
 	// What a keyed line shows outlives a re-render of its page, such as the overview's after the
 	// service changed phase, for as long as the alert would show it: the line registered under the
@@ -282,11 +287,15 @@ export function mount(root, invoke) {
 		const d = h('dialog', { class: 'ow-modal' + (size ? ' ow-' + size : '') });
 		const grip = h('div', { class: 'ow-sheet-grip', 'aria-hidden': 'true' });
 		let head = dialogHead(d, { title, description, steps, back, question });
-		d.append(grip, head, h('div', { class: 'ow-modal-body' }, h('p', { class: 'ow-modal-status', role: 'alert', hidden: true }), body));
+		d.append(grip, head, watchBody(h('div', { class: 'ow-modal-body' }, h('p', { class: 'ow-modal-status', role: 'alert', hidden: true }), body)));
+		d.grip = grip;
+		// A new head for the next step; the focus it held moves to the dialog, or to the new 返回.
 		d.head = (options) => {
+			const held = head.contains(document.activeElement);
 			const next = dialogHead(d, { title, ...options });
 			head.replaceWith(next);
 			head = next;
+			if (held) (next.querySelector('.ow-back') || d).focus();
 		};
 		// Opened, the dialog itself takes the focus: Tab goes on to its controls.
 		d.setAttribute('autofocus', '');
@@ -324,14 +333,30 @@ export function mount(root, invoke) {
 			const move = (m) => {
 				d.style.translate = '0 ' + Math.max(0, m.clientY - from) + 'px';
 			};
-			grip.addEventListener('pointermove', move);
-			grip.addEventListener('pointerup', (u) => {
+			const end = (u) => {
 				grip.removeEventListener('pointermove', move);
+				grip.removeEventListener('pointerup', end);
+				grip.removeEventListener('pointercancel', end);
 				d.style.translate = '';
-				if (u.clientY - from > 80 && !busy() && d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close();
-			}, { once: true });
+				if (u.type === 'pointerup' && u.clientY - from > 80 && !busy() && d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close();
+			};
+			grip.addEventListener('pointermove', move);
+			grip.addEventListener('pointerup', end);
+			grip.addEventListener('pointercancel', end);
 		});
 		return d;
+	}
+	// A dialog's body says when more of it lies below, so its foot fades only then.
+	function watchBody(body) {
+		const look = () => {
+			const more = body.scrollTop + body.clientHeight < body.scrollHeight - 1;
+			if (more !== body.hasAttribute('data-more')) body.toggleAttribute('data-more', more);
+		};
+		body.addEventListener('scroll', look, { passive: true });
+		new ResizeObserver(look).observe(body);
+		new MutationObserver(look).observe(body, { childList: true, subtree: true });
+		look();
+		return body;
 	}
 	// The buttons at a dialog's foot: 取消 and the main one on the right, a text button on the left.
 	const foot = (...buttons) => h('div', { class: 'ow-modal-foot' }, ...buttons);
@@ -356,33 +381,35 @@ export function mount(root, invoke) {
 		};
 		within.addEventListener('cancel', esc);
 		within.replaceChildren(
-			h('div', { class: 'ow-sheet-grip', 'aria-hidden': 'true' }),
+			within.grip || h('div', { class: 'ow-sheet-grip', 'aria-hidden': 'true' }),
 			dialogHead(within, { title, description, question }),
-			h('div', { class: 'ow-modal-body' }, h('p', { class: 'ow-modal-status', role: 'alert', hidden: true }), ...content(back)),
+			watchBody(h('div', { class: 'ow-modal-body' }, h('p', { class: 'ow-modal-status', role: 'alert', hidden: true }), ...content(back))),
 		);
 		within.focus();
 		return { back, ended, settle };
 	}
-	// What deletes something or replaces the configuration asks first: the question in a 400px dialog
-	// without ×, 取消 and the action sharing the width; red only for what cannot be had back. Asked
-	// from inside a dialog, the question takes that dialog's place and 取消 or Esc go back to it.
-	// Resolves whether the action ran.
-	function confirm(title, text, label, handler, { tone = 'danger', detail = null, within = document.activeElement?.closest?.('dialog.ow-modal[open]') } = {}) {
+	// What deletes something or replaces the configuration asks first: by default the question in a
+	// 400px dialog without ×, 取消 and the action sharing the width; red only for what cannot be had
+	// back. Asked from inside a dialog, the question takes that dialog's place, still without ×, and
+	// 取消 or Esc go back to it; once the action ran the dialog closes, or with stay comes back. later
+	// names the way out, such as 稍后; detail is shown above the foot. Resolves whether the action ran.
+	function confirm(title, text, label, handler, { tone = 'danger', detail = null, later = '取消', size = 's', question = true, stay = false, within = document.activeElement?.closest?.('dialog.ow-modal[open]') } = {}) {
 		let accepted = false;
-		const act = (d) => button(label, async () => {
+		const act = (done) => button(label, async () => {
 			accepted = (await handler()) !== false;
-			d.close();
+			done();
 		}, tone === 'danger' ? 'ow-danger' : 'ow-primary');
 		if (within) {
-			const view = swap(within, { title, description: text, question: true, content: (back) => [detail, foot(button('取消', () => back()), act(within))] });
+			const view = swap(within, { title, description: text, question: true, content: (back) => [detail, foot(button(later, () => back()), act(() => (stay ? view.back(true) : within.close())))] });
 			within.addEventListener('close', () => view.settle(accepted), { once: true });
 			return view.ended;
 		}
 		const body = h('div', { class: 'ow-stack' });
-		const d = dialog(title, body, { description: text, size: 's', question: true });
-		body.append(...[detail, foot(button('取消', () => d.close()), act(d))].filter(Boolean));
+		const d = dialog(title, body, { description: text, size, question });
+		body.append(...[detail, foot(button(later, () => d.close()), act(() => d.close()))].filter(Boolean));
 		return new Promise((resolve) => d.addEventListener('close', () => resolve(accepted), { once: true }));
 	}
+	const openMenus = new Set();
 	// The rarer actions of a row or a card behind a button, ⋯ unless trigger says otherwise. items
 	// (or a function giving them when it opens) are [label, handler, { danger, disabled, checked,
 	// note }] or '-' for a line. An action's error is reported against the trigger.
@@ -394,6 +421,7 @@ export function mount(root, invoke) {
 		let list = null;
 		const close = (refocus = true) => {
 			if (!list) return;
+			openMenus.delete(close);
 			list.remove();
 			list = null;
 			t.setAttribute('aria-expanded', 'false');
@@ -461,6 +489,7 @@ export function mount(root, invoke) {
 				} else if (e.key === 'Tab') close(false);
 			});
 			(t.closest('dialog[open]') || root).append(list);
+			openMenus.add(close);
 			place();
 			t.setAttribute('aria-expanded', 'true');
 			document.addEventListener('pointerdown', away, true);
@@ -528,6 +557,7 @@ export function mount(root, invoke) {
 	}
 	async function render() {
 		scope?.abort();
+		for (const close of [...openMenus]) close(false);
 		const controller = new AbortController();
 		scope = controller;
 		const { page, detail } = route();
@@ -553,7 +583,6 @@ export function mount(root, invoke) {
 			const lines = new Map();
 			const ui = {
 				h,
-				card,
 				rpc,
 				run,
 				go,
@@ -642,6 +671,19 @@ export function mount(root, invoke) {
 				timer = setTimeout(tick, interval);
 				controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 			};
+			// The router's state, read every few seconds: a new phase, saved settings or repairs redraw
+			// the page, unless a dialog is open over it. each(st) sees every read, steady(st) the reads
+			// that change none of these.
+			ui.watch = ({ each, steady } = {}, interval = 2500) => ui.poll(async () => {
+				const st = await rpc('status');
+				if (controller.signal.aborted) return;
+				each?.(st);
+				if (st.phase !== status.phase || st.saved.revision !== status.saved.revision || String(st.repair || '') !== String(status.repair || '')) {
+					if (!root.querySelector('dialog[open]')) await render();
+					return;
+				}
+				await steady?.(st);
+			}, interval);
 			const content = await views[page][1](ui);
 			if (controller.signal.aborted) return;
 			const focused = document.activeElement,
