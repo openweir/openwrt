@@ -125,6 +125,16 @@ export function fixture(empty = false, preparing = false) {
 	controls.log = (entry) => { logs = [entry, ...logs]; };
 	// controls.grow(bytes) lets the first connection carry more, as the core reports it.
 	controls.grow = (bytes) => { connections[0] = { ...connections[0], download: connections[0].download + bytes }; };
+	// controls.addNodes(n) gives the first subscription n more nodes in 香港, all in 流媒体.
+	controls.addNodes = (n) => {
+		for (let i = 0; i < n; i++) {
+			const node = { name: '香港 ' + String(i + 2).padStart(2, '0'), id: id(100 + i), protocol: 'trojan', tcp_probe: true };
+			nodes.push(node);
+			groups[0].members.push(node.id);
+		}
+		sources[0].node_count = nodes.length;
+		sources[0].generation++;
+	};
 	let prefs = {
 		method: 'tproxy',
 		dns: true,
@@ -307,6 +317,11 @@ export function fixture(empty = false, preparing = false) {
 						tasks.set(failed.task, {stage:'failed',error:'subscription_request_failed'});
 						return failed;
 					}
+					// controls.blockConfirmed: the version confirmed is still one the router cannot use.
+					if (controls.blockConfirmed && r.args.confirm) {
+						controls.blockConfirmed = false;
+						return job({ok:true,data:{decision:'blocked',notices:[{code:'routing_disappeared'}]}});
+					}
 					// The built-in rules lack the subscription's REJECT rule: switching to them asks first.
 					const routed = sources.find(s => s.source === r.args.source);
 					if (r.args.rules !== undefined && r.args.rules !== (routed?.rules || '') && r.args.confirm !== 'routing') {
@@ -373,7 +388,9 @@ export function fixture(empty = false, preparing = false) {
 			case 'network_preferences':
 				return prefs;
 			case 'save_network':
-				prefs = r.args;
+				// The router lays the fields sent over the ones it has.
+				controls.network = r.args;
+				prefs = { ...prefs, ...r.args };
 				return job({});
 			case 'devices':
 				return {
@@ -474,6 +491,7 @@ export function fixture(empty = false, preparing = false) {
 				};
 				break;
 			case 'start':
+				if (r.revision !== undefined && r.revision !== saved.revision) throw Error('configuration revision changed');
 				saved.enabled = true;
 				starting = true;
 				startSeen = false;
@@ -487,6 +505,7 @@ export function fixture(empty = false, preparing = false) {
 				releasing = !!controls.holdStop;
 				break;
 			case 'policy':
+				if (r.revision !== saved.revision) throw Error('configuration revision changed');
 				saved.policy = r.policy;
 				break;
 			case 'save_rules':
@@ -498,12 +517,14 @@ export function fixture(empty = false, preparing = false) {
 				saved.source = r.source;
 				break;
 			case 'mode':
+				if (r.revision !== saved.revision) throw Error('configuration revision changed');
 				saved.mode = r.mode;
 				break;
 			case 'custom_rules':
 				return { items: saved.policy.rules || [] };
 			case 'logs':
-				return { items: logs };
+				// The router matches a query against message codes only.
+				return { items: r.query ? logs.filter((v) => v.message.includes(r.query)) : logs };
 			case 'connections':
 				return { items: connections };
 			case 'clear':

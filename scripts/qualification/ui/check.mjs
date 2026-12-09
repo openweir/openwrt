@@ -192,6 +192,14 @@ async function checkKernelPreparation(browser, base, viewport) {
 		const before = await kernelReads();
 		await page.clock.runFor(12000);
 		assert.ok(await kernelReads() <= before + 1, 'an idle router without a kernel is asked every 30 seconds');
+		// Without a kernel, the storage chosen is where the download goes.
+		const installs = await page.evaluate(() => window.model.installs.length);
+		await page.getByRole('group', { name: '内核存储位置' }).getByRole('button', { name: '内存' }).click();
+		await page.getByText(/下载内核时生效$/).waitFor();
+		assert.equal(await page.evaluate(() => window.model.installs.length), installs, 'choosing storage without a kernel installs nothing');
+		await kernelRow(page).getByRole('button', { name: '下载内核' }).click();
+		await page.waitForFunction((n) => window.model.installs.length > n, installs);
+		assert.equal(await page.evaluate(() => window.model.installs.at(-1).mode), 'tmp', 'the download goes where the storage row says');
 	} finally { await page.close(); }
 }
 // Outcomes stay where they can be seen: a dialog shows a failure in its warning bar with 重试 and
@@ -257,9 +265,10 @@ async function checkNotices(browser, base, viewport) {
 		const restored = page.locator('.ow-toast').filter({ hasText: '已恢复默认设置' });
 		await restored.waitFor();
 		const settings = await page.locator('.ow-settings').elementHandle();
-		await page.evaluate(() => { window.model.saved.revision++; });
+		await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
 		await page.waitForFunction((el) => !el.isConnected, settings);
 		assert.ok(await restored.isVisible(), 'the toast outlives the re-render');
+		await restored.waitFor({ state: 'detached', timeout: 4000 });
 		assert.ok(await page.locator('.ow-alert').isHidden(), 'no alert above the page');
 
 		await page.goto(base + '/?scenario=notice-row#subscriptions');
@@ -274,6 +283,23 @@ async function checkNotices(browser, base, viewport) {
 	} finally { await page.close(); }
 }
 const overflows = (page) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+// The narrowest phone, 320 px: all six pills in view, and subscription names whole beside their state.
+async function checkNarrowPhone(browser, base) {
+	const width = 320,
+		page = await browser.newPage({ viewport: { width, height: 700 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await page.goto(base + '/#subscriptions');
+		await page.locator('.ow-source-row').first().waitFor();
+		const pills = await rail(page).getByRole('link').evaluateAll((links) => links.map((a) => a.getBoundingClientRect().right));
+		assert.ok(pills.length === 6 && pills.every((right) => right <= 320), 'all six pills in view');
+		assert.ok(await page.locator('.ow-source-title > strong').evaluateAll((names) => names.every((el) => el.scrollWidth <= el.clientWidth + 1)), 'subscription names are whole');
+		assert.equal(await overflows(page), false, 'horizontal overflow at 320 px');
+		await page.screenshot({ path: path.join(output, '订阅-' + width + '.png'), fullPage: true });
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
 // Between a phone and a wide page, at 800 px: the rail and the pages fit, subscriptions are rows
 // under their kinds, and the rule columns stack.
 async function checkMiddleWidth(browser, base) {
@@ -286,6 +312,7 @@ async function checkMiddleWidth(browser, base) {
 		await stateTitle(page, '全屋已保护').waitFor();
 		assert.ok(await rail(page).evaluate((el) => el.getBoundingClientRect().width === 76), 'the rail keeps its width');
 		assert.equal(await overflows(page), false, 'horizontal overflow on 首页');
+		assert.ok(await page.locator('.ow-check-item').evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1)), 'connectivity values fit their cells');
 		await page.screenshot({ path: path.join(output, '首页-' + width + '.png') });
 		await go(page, '订阅');
 		const groups = await page.locator('.ow-source-group').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
@@ -300,6 +327,9 @@ async function checkMiddleWidth(browser, base) {
 		for (const name of ['设备', '活动', '设置']) {
 			await go(page, name);
 			assert.equal(await overflows(page), false, 'horizontal overflow in ' + name);
+			// Too narrow for the columns, each connection is a card.
+			if (name === '活动')
+				assert.ok(await page.locator('.ow-connections tbody tr').evaluateAll((rows) => rows.length > 0 && rows.every((r) => getComputedStyle(r).display === 'grid' && r.getBoundingClientRect().height < 220)), 'connections are cards below 1000 px');
 			await page.screenshot({ path: path.join(output, name + '-' + width + '.png'), fullPage: true });
 		}
 		assert.deepEqual(errors, []);
@@ -539,6 +569,132 @@ async function checkOverviewPolling(page, base, width) {
 // The pending count on 订阅, a device's way and its records, a rule added from a connection, the hit
 // test, the speed test's progress, a paused follow, the takeover's repair, local groups with their
 // in-place deletion, the providers already added, and the setup's connect.
+// What holds still and what follows: the map drawn once, the node cap by region, menus that go with
+// their rows, two quick changes both kept, a failed choice put back, filters kept through polls, the
+// DNS list in order, and no false or null on any page.
+async function checkSteadiness(browser, base) {
+	const viewport = { width: 1280, height: 900 };
+	const page = await browser.newPage({ viewport, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await page.goto(base);
+		await stateTitle(page, '全屋已保护').waitFor();
+		const panel = page.getByRole('complementary', { name: '策略组与节点' });
+		// The land is built once; a new size only moves it.
+		const land = await page.locator('.ow-map-land').first().elementHandle();
+		await page.setViewportSize({ width: 1180, height: 900 });
+		await page.waitForTimeout(400);
+		await page.setViewportSize(viewport);
+		await page.waitForTimeout(400);
+		assert.ok(await land.evaluate((el) => el.isConnected), 'the map keeps its land through a resize');
+		// No page prints a value that is not there.
+		for (const name of ['首页', '订阅', '规则', '设备', '活动', '设置']) {
+			await go(page, name);
+			assert.doesNotMatch(await page.locator('.ow-main').innerText(), /\b(false|null|undefined|NaN)\b/, 'literal value on ' + name);
+		}
+		// Past the cap a region shows its first nodes and the chosen one, with 显示更多 under it; no open
+		// region is left empty.
+		await page.evaluate(() => {
+			const m = window.model;
+			m.controls.addNodes(14);
+			m.choices['group:watch'] = { state: 'applied', saved: 'node:' + '113'.padStart(32, '0'), applied: 'node:' + '113'.padStart(32, '0') };
+		});
+		await go(page, '首页');
+		await panel.getByRole('button', { name: /^香港 15/ }).waitFor();
+		assert.equal(await panel.getByRole('button', { name: /^香港 15/ }).getAttribute('aria-pressed'), 'true', 'the chosen node shows past the cap');
+		const more = panel.getByRole('button', { name: /^显示更多节点（\d+）$/ });
+		assert.equal(await more.count(), 1);
+		const layout = await panel.locator('.ow-group.is-open').first().evaluate((g) => [...g.children].map((el) =>
+			el.classList.contains('ow-region-row') ? 'region:' + el.getAttribute('aria-expanded') : el.classList.contains('ow-node-more') ? 'more' : el.classList.contains('ow-node-row') ? 'node' : 'other'));
+		layout.forEach((item, i) => {
+			if (item === 'region:true') assert.equal(layout[i + 1], 'node', 'an open region shows nodes');
+		});
+		const at = layout.indexOf('more');
+		assert.ok(at > 0 && layout[at - 1] === 'node' && layout.slice(0, at).filter((x) => x.startsWith('region')).length === 1, '显示更多 sits under the region it shortens');
+		await more.click();
+		await panel.getByRole('button', { name: /^香港 10/ }).waitFor();
+		// A local group's menu goes when the panel redraws under it.
+		await page.evaluate(() => {
+			const m = window.model;
+			m.saved.policy = { ...m.saved.policy, groups: [{ id: 'local:t', name: '测试组', members: [{ source: m.saved.source, node: 'node:' + '1'.padStart(32, '0') }] }] };
+			m.saved.revision++;
+		});
+		await panel.getByRole('button', { name: '测试组 的操作' }).click();
+		await page.getByRole('menu').waitFor();
+		await panel.getByRole('searchbox', { name: '搜索节点或策略组' }).fill('测试');
+		await page.getByRole('menu').waitFor({ state: 'detached' });
+		await panel.getByRole('searchbox', { name: '搜索节点或策略组' }).fill('');
+		// Two changes made one after another are both kept, the second on the revision the first made.
+		await go(page, '设备');
+		const tv = page.locator('.ow-device').filter({ hasText: '客厅电视' });
+		const pc = page.locator('.ow-device').filter({ hasText: '工作电脑' });
+		await choose(page, tv.getByRole('button', { name: '客厅电视 的去向：默认（代理）' }), '只让这台设备直连');
+		await choose(page, pc.getByRole('button', { name: '工作电脑 的去向：默认（代理）' }), '只让这台设备直连');
+		await page.waitForFunction(() => window.model.saved.policy.devices?.length === 2, null, { timeout: 8000 });
+		await page.evaluate(() => { window.model.saved.policy = { ...window.model.saved.policy, devices: [] }; window.model.saved.revision++; });
+		// A choice the router refuses goes back to the one in use.
+		await go(page, '设置');
+		const bypass = page.getByRole('group', { name: '区域绕过' });
+		const chosen = () => bypass.locator('[aria-pressed="true"]').textContent();
+		const before = await chosen();
+		await page.evaluate(() => { window.model.controls.fail = { save_network: 'permission denied' }; });
+		await bypass.getByRole('button', { name: before === '绕过大陆' ? '关闭' : '绕过大陆' }).click();
+		await page.locator('.ow-feedback').filter({ hasText: /./ }).first().waitFor();
+		assert.equal(await chosen(), before, 'a refused choice goes back');
+		await page.evaluate(() => { delete window.model.controls.fail; });
+		// Only the field that changed is sent.
+		await page.getByRole('switch', { name: 'DNS 保护' }).click();
+		await page.waitForFunction(() => window.model.controls.network);
+		assert.deepEqual(Object.keys(await page.evaluate(() => window.model.controls.network)), ['dns']);
+		// The DNS list in order: the combobox adds a common server, the grip moves it up.
+		await page.locator('.ow-kv').filter({ hasText: '国内域名' }).getByRole('button', { name: '管理' }).click();
+		const dns = page.getByRole('dialog', { name: '国内域名 DNS' });
+		const field = dns.getByRole('combobox', { name: '添加 DNS 服务器' });
+		await field.click();
+		await dns.getByRole('option', { name: /^阿里 DoT/ }).click();
+		const order = () => dns.locator('.ow-upstream code').allTextContents();
+		assert.equal((await order()).at(-1), 'tls://223.5.5.5');
+		await dns.getByRole('button', { name: /^调整 阿里 DoT 的顺序/ }).press('ArrowUp');
+		assert.equal((await order()).at(-2), 'tls://223.5.5.5', 'the arrow key moves a server up');
+		await field.fill('tls://dns.example.net');
+		await dns.getByRole('option', { name: /^使用输入的地址/ }).waitFor();
+		await field.press('Escape');
+		assert.equal(await dns.isVisible(), true, 'Esc closes the list, not the dialog');
+		const saving = await order();
+		await dns.getByRole('button', { name: '保存' }).click();
+		await dns.waitFor({ state: 'detached' });
+		assert.deepEqual(await page.evaluate(() => window.model.controls.network), { dns_domestic: saving });
+		// A plan that ran out says so, and points to renewing instead of a retry that must fail.
+		await page.evaluate(() => {
+			const s = window.model.sources[0];
+			Object.assign(s, { last_failure: 'update_failed', plan: { ...s.plan, status: 'expired', expireAt: '2026-11-01T00:00:00Z' } });
+			s.generation++;
+		});
+		await go(page, '订阅');
+		const plan = sourceRow(page, '标准套餐');
+		await plan.getByText('已到期', { exact: true }).waitFor();
+		await plan.getByText(/套餐已于 .+ 到期，续费后点「更新」恢复/).waitFor();
+		assert.notEqual(await rowAction(plan).textContent(), '重试');
+		await go(page, '首页');
+		await page.locator('.ow-summary-card').getByText('套餐已到期', { exact: true }).waitFor();
+		// The node search redraws once the typing pauses, not at every key.
+		await page.evaluate(() => {
+			window.__redraws = 0;
+			new MutationObserver(() => window.__redraws++).observe(document.querySelector('.ow-group-list'), { childList: true });
+		});
+		await panel.getByRole('searchbox', { name: '搜索节点或策略组' }).pressSequentially('香港 0', { delay: 30 });
+		await page.waitForTimeout(500);
+		assert.ok(await page.evaluate(() => window.__redraws) <= 2, 'typing redraws the panel once it pauses');
+		// The activity filters keep their options through the polls.
+		await go(page, '活动');
+		const option = await page.getByRole('combobox', { name: '设备' }).locator('option').nth(1).elementHandle();
+		await page.evaluate(() => window.model.controls.grow(2 ** 20));
+		await page.waitForTimeout(4500);
+		assert.ok(await option.evaluate((el) => el.isConnected), 'a poll keeps the filter options');
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
 async function checkRedesign(browser, base) {
 	const viewport = { width: 1280, height: 900 };
 	const page = await browser.newPage({ viewport, colorScheme: 'light' });
@@ -614,6 +770,10 @@ async function checkRedesign(browser, base) {
 		await placed(adding, viewport, 480);
 		await adding.getByLabel('匹配内容').fill('a b.com');
 		await adding.getByText('「a b.com」不是有效的域名；多个值用逗号分开').waitFor();
+		assert.ok(await adding.getByRole('button', { name: '添加', exact: true }).isDisabled());
+		// A comma for a dot makes a bare top-level domain, which would match every site under it.
+		await adding.getByLabel('匹配内容').fill('openai,com');
+		await adding.getByText(/^「openai」不是完整的域名/).waitFor();
 		assert.ok(await adding.getByRole('button', { name: '添加', exact: true }).isDisabled());
 		await adding.getByLabel('匹配内容').fill('openai.com, chatgpt.com');
 		await adding.getByRole('combobox', { name: '去向' }).selectOption({ label: '流媒体' });
@@ -695,8 +855,13 @@ async function checkRedesign(browser, base) {
 		await fresh.getByText('按列表顺序使用第一个可用的节点').waitFor();
 		await fresh.locator('.ow-region-head').filter({ hasText: '香港' }).getByText(/^已选 0 \/ \d+$/).waitFor();
 		await fresh.getByRole('searchbox', { name: '搜索节点或地区' }).fill('JP');
-		assert.ok(await fresh.locator('label.ow-pick').evaluateAll((rows) => rows.length > 0 && rows.every((r) => r.textContent.includes('日本'))), 'a search by region code keeps its nodes');
+		// The search filters once the typing pauses; a region code keeps its nodes.
+		await page.waitForFunction(() => {
+			const rows = [...document.querySelectorAll('dialog[open] label.ow-pick')];
+			return rows.length > 0 && rows.every((r) => r.textContent.includes('日本'));
+		});
 		await fresh.getByRole('searchbox', { name: '搜索节点或地区' }).fill('');
+		await fresh.locator('.ow-region-head').filter({ hasText: '香港' }).waitFor();
 		await fresh.getByRole('checkbox').first().check();
 		await fresh.getByText('已选 1 个 · 按顺序转移').waitFor();
 		await page.screenshot({ path: path.join(output, 'local-group-1280.png') });
@@ -737,6 +902,7 @@ async function checkRedesign(browser, base) {
 		await page.goto(base + '/?empty');
 		const setup = page.getByRole('dialog', { name: '启用全屋代理' });
 		await setup.getByText('第 1 步，共 3 步 · 检查运行环境').waitFor();
+		assert.doesNotMatch(await setup.innerText(), /\b(false|null|undefined)\b/, 'no literal false or null in the setup');
 		// Conflicts the router leaves to the person are named apart from the plugins it stops.
 		await page.keyboard.press('Escape');
 		await page.evaluate(() => { window.model.controls.conflicts = { blocked: true, resources: [{ kind: 'nft', name: 'inet table fw4_extra' }] }; });
@@ -768,7 +934,16 @@ async function checkRedesign(browser, base) {
 		// Left empty, the name is the router's to choose: the subscription's own title, else its host.
 		assert.equal(await page.evaluate(() => window.model.controls.configured.name), '');
 		await setup.getByText('第 3 步，共 3 步 · 连接').waitFor();
+		// A start the router refuses stops the steps, says why at the top and offers 重试; it never
+		// says connected.
+		await page.evaluate(() => { window.model.controls.fail = { start: 'cannot launch core' }; });
 		await setup.getByRole('button', { name: '现在连接' }).click();
+		await setup.getByText('没有连上', { exact: true }).waitFor();
+		await setup.locator('.ow-modal-status').filter({ hasText: '无法启动内核' }).waitFor();
+		assert.equal(await setup.locator('.ow-step-list .ow-spinner').count(), 0, 'no step keeps spinning after a failure');
+		assert.equal(await setup.getByText('全屋设备已经通过 OpenWeir 上网').count(), 0);
+		await page.evaluate(() => { delete window.model.controls.fail; });
+		await setup.getByRole('button', { name: '重试', exact: true }).click();
 		await setup.getByText('全屋设备已经通过 OpenWeir 上网').waitFor({ timeout: 20000 });
 		await setup.locator('.ow-kv').filter({ hasText: '百度' }).getByText('32 ms').waitFor();
 		await page.screenshot({ path: path.join(output, 'onboarding-connected-1280.png') });
@@ -859,7 +1034,7 @@ try {
 		await inspect.click();
 		await firewall.getByText('需要处理', { exact: true }).waitFor();
 		assert.match(await firewall.innerText(), /dnsmasq 实例 lan · 存在 OpenWeir 无法自动接管的默认上游/);
-		assert.match(await firewall.innerText(), /fw4 缺少 TProxy 透明代理支持[\s\S]+缺少用于检查 DNS 解析的命令[\s\S]+按流量标记查询路由[\s\S]+kmod-nft-tproxy、nslookup、ip-tiny \/ ip-full/);
+		assert.match(await firewall.innerText(), /fw4 缺少 TProxy 透明代理支持[\s\S]+缺少用于检查 DNS 解析的命令[\s\S]+按流量标记查询路由[\s\S]+ip-tiny 也可换成 ip-full[\s\S]+apk add kmod-nft-tproxy nslookup ip-tiny; else opkg update && opkg install kmod-nft-tproxy nslookup ip-tiny; fi/);
 		await page.keyboard.press('Escape');
 		// A check that fails says so at the dialog's top, with 重试.
 		await page.evaluate(() => { window.model.controls.fail = { environment: 'context deadline exceeded' }; });
@@ -913,7 +1088,7 @@ try {
 		// The page saves the region itself, never the mainland switch of earlier pages.
 		let saved = await page.evaluate(() => window.model.rpc('network_preferences'));
 		assert.equal(saved.region_bypass, 'mainland');
-		assert.equal(saved.bypass_cn, undefined);
+		assert.deepEqual(await page.evaluate(() => window.model.controls.network), { region_bypass: 'mainland' }, 'only the changed field is sent');
 		await page.locator('.ow-kv', { hasText: '国内域名' }).getByText(/^直连解析 · /).waitFor();
 		// Abroad, mainland names resolve through the proxy and the rest directly.
 		await region.getByRole('button', { name: '绕过海外' }).click();
@@ -929,8 +1104,11 @@ try {
 		await page.locator('.ow-kv', { hasText: '国内域名' }).getByRole('button', { name: '管理' }).click();
 		const dnsDialog = page.getByRole('dialog', { name: '国内域名 DNS' });
 		await placed(dnsDialog, viewport, 480);
-		await dnsDialog.getByRole('button', { name: '阿里 DoT', exact: true }).click();
-		assert.equal(await dnsDialog.getByRole('button', { name: '阿里 DoT', exact: true }).getAttribute('aria-pressed'), 'true');
+		await dnsDialog.getByRole('combobox', { name: '添加 DNS 服务器' }).click();
+		await dnsDialog.getByRole('option', { name: /^阿里 DoT/ }).click();
+		await dnsDialog.getByRole('combobox', { name: '添加 DNS 服务器' }).click();
+		assert.equal(await dnsDialog.getByRole('option', { name: /^阿里 DoT/ }).getAttribute('aria-selected'), 'true');
+		await dnsDialog.getByRole('combobox', { name: '添加 DNS 服务器' }).press('Escape');
 		await dnsDialog.getByRole('button', { name: '恢复内置' }).waitFor();
 		await page.screenshot({ path: path.join(output, 'dns-dialog-' + width + '.png') });
 		await dnsDialog.getByRole('button', { name: '取消' }).click();
@@ -1273,11 +1451,17 @@ try {
 				await page.waitForFunction((n) => window.model.trace.filter((m) => m === 'subscription_write').length === n + 4, before);
 				await page.waitForFunction(() => document.querySelector('.ow-main[aria-busy=false]') && ![...document.querySelectorAll('.ow-page-head button')].some((el) => el.hasAttribute('aria-busy')));
 				assert.equal(await page.evaluate(() => window.model.maxRefreshTasks), 2);
-				// The subscriptions that failed are named under 全部更新 once the page has re-rendered.
+				// What failed ends in a warning under the head, with the reasons and 重试 for those alone.
 				await page.evaluate(() => { window.model.controls.failRefresh = true; });
 				await everything.click();
-				await page.locator('.ow-page-head + .ow-feedback').filter({ hasText: '示例服务商 · 标准套餐 失败' }).waitFor();
+				const summary = page.locator('.ow-sources-page > .ow-banner[data-tone="warning"]');
+				await summary.filter({ hasText: /^已更新 3 个订阅，1 个没有更新：标准套餐（.+）/ }).waitFor();
 				assert.ok(await page.locator('.ow-alert').isHidden(), 'no alert above the page');
+				const writes = () => page.evaluate(() => window.model.trace.filter((m) => m === 'subscription_write').length);
+				const retried = await writes();
+				await summary.getByRole('button', { name: '重试' }).click();
+				await summary.waitFor({ state: 'detached' });
+				assert.equal(await writes(), retried + 1, '重试 updates only what failed');
 
 				await account.getByText(/4 个节点 · 已用 42 GB \/ 200 GB/).waitFor();
 				assert.equal(await account.getAttribute('data-kind'), 'platform');
@@ -1344,6 +1528,15 @@ try {
 				await go(page, '订阅');
 				await choose(page, rowMore(external), '编辑…');
 				assert.equal(await routingValue(), '', 'a cancelled switch is not saved');
+				// Confirmed but still refused, the update leaves the editor open.
+				await page.evaluate(() => { window.model.controls.blockConfirmed = true; });
+				await routing.getByRole('button', { name: '内置规则' }).click();
+				await edit.getByRole('button', { name: '保存', exact: true }).click();
+				await routingReview.getByRole('button', { name: '应用此版本', exact: true }).click();
+				const refused = page.getByRole('dialog', { name: '已保留上次配置' });
+				await refused.getByRole('button', { name: '返回' }).click();
+				await edit.locator('button[type="submit"]:not([aria-busy])').waitFor();
+				assert.equal(await page.locator('dialog[open]').count(), 1, 'a refused version keeps the editor open');
 				// Applied, the switch is saved with its update.
 				await routing.getByRole('button', { name: '内置规则' }).click();
 				const switchedRow = await external.elementHandle();
@@ -1521,12 +1714,14 @@ try {
 				const ruleCell = (target) => page.locator('.ow-connections tbody tr').filter({ hasText: target }).locator('td[data-label="命中规则"]');
 				assert.equal(await ruleCell('play.googleapis.cn:443').textContent(), '规则集 需代理的大陆域名');
 				assert.equal(await ruleCell('video.example:443').textContent(), '拦截境外 QUIC');
+				assert.equal(await ruleCell('media.example:443').textContent(), '域名后缀 media.example', 'a mihomo rule type reads in Chinese');
 				assert.deepEqual(await ruleSets.locator('option').allTextContents(), ['全部规则集', '需代理的大陆域名', '大陆域名']);
 				assert.equal(await page.locator('.ow-connections').getByText(/openweir|RULE-SET/).count(), 0, 'no internal set or raw rule');
 				// A connection's details: its traffic and how long it lasted.
 				await page.locator('.ow-connections tbody tr').filter({ hasText: 'media.example:443' }).click();
 				const drawer = page.getByRole('dialog', { name: '连接详情' });
-				await drawer.locator('.ow-kv').filter({ hasText: '流量' }).getByText('↓ 412 MB · ↑ 3.1 MB').waitFor();
+				await drawer.locator('.ow-kv').filter({ hasText: '流量' }).getByText('↓ 412 MB · ↑ 3.1 MB', { exact: true }).waitFor();
+				assert.equal(await drawer.locator('.ow-kv').filter({ hasText: '流量' }).locator('small').count(), 0, 'the traffic row shows traffic only');
 				await page.keyboard.press('Escape');
 				await drawer.waitFor({ state: 'hidden' });
 			}
@@ -1560,6 +1755,8 @@ try {
 	}
 	await checkMiddleWidth(browser, base);
 	console.log('800×900 the rail beside every page, stacked subscription kinds and rule columns passed');
+	await checkNarrowPhone(browser, base);
+	console.log('320×700 six pills in view and whole subscription names passed');
 	await checkWide(browser, base);
 	console.log('2560×1440 summaries in one row, kinds side by side, rule tiles beside a 560 column, device cards and details beside the table passed');
 	await checkTheme(browser, base);
@@ -1568,6 +1765,8 @@ try {
 	console.log('1280×900 dark home: the red 断开, the frosted panel and legible map card text passed');
 	await checkRedesign(browser, base);
 	console.log('1280×900 rail, pending count, device ways and records, rule from a connection, hit test, rule editor, test progress, paused follow, repair, local groups, providers and setup connect passed');
+	await checkSteadiness(browser, base);
+	console.log('1280×900 the map drawn once, the node cap by region, menus that go with their rows, quick changes kept, refused choices put back, filters kept and the DNS order passed');
 } finally {
 	await browser.close();
 	await new Promise((resolve) => server.close(resolve));
