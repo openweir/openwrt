@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -76,7 +77,28 @@ func TestSnapshotConnectionUsesObservedChainAndBytes(t *testing.T) {
 	var item Connection
 	wait := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
 	err := c.Connections(ctx, wait, func(v Connection) { item = v; end() })
-	if !errors.Is(err, context.Canceled) || item.Outbound != "@direct" || item.Chain[1] != "Domestic" || item.Result != "traffic_observed" || item.Destination != "example.org:443" {
+	if !errors.Is(err, context.Canceled) || item.Outbound != "@direct" || item.Chain[1] != "Domestic" || item.Result != "traffic_observed" || item.Destination != "example.org:443" || item.Upload != 10 {
 		t.Fatal(item, err)
+	}
+}
+func TestConnectionIsRecordedAgainAsItsTrafficGrows(t *testing.T) {
+	polls := 0
+	c := serveController(t, func(*http.Request) (int, string) {
+		polls++
+		download := []string{"5", "5", "40"}[min(polls, 3)-1]
+		return 200, `{"connections":[{"id":"flow","metadata":{"network":"tcp","sourceIP":"192.0.2.1","host":"example.org","destinationPort":"443"},"chains":["node-a","Proxy"],"rule":"Match","download":` + download + `}]}`
+	})
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
+	var seen []uint64
+	wait := func(ctx context.Context) error {
+		if polls >= 3 {
+			end()
+		}
+		return ctx.Err()
+	}
+	_ = c.Connections(ctx, wait, func(v Connection) { seen = append(seen, v.Download) })
+	if !slices.Equal(seen, []uint64{5, 40}) {
+		t.Fatal(seen)
 	}
 }

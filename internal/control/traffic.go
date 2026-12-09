@@ -32,6 +32,8 @@ type Connection struct {
 	Created     int64    `json:"created_at,omitempty"`
 	Closed      int64    `json:"closed_at,omitempty"`
 	Result      string   `json:"result"`
+	Upload      uint64   `json:"upload,omitempty"`
+	Download    uint64   `json:"download,omitempty"`
 }
 type tracked struct {
 	ID, Rule, RulePayload string
@@ -54,7 +56,7 @@ func (t tracked) connection() Connection {
 		dest = m.DestinationIP
 	}
 	// The device is its address; the source port only tells one connection from the next.
-	r := Connection{ID: t.ID, Source: m.SourceIP, Destination: join(dest, m.DestinationPort), Network: m.Network, Rule: t.Rule, Result: "routed", Chain: t.Chains}
+	r := Connection{ID: t.ID, Source: m.SourceIP, Destination: join(dest, m.DestinationPort), Network: m.Network, Rule: t.Rule, Result: "routed", Chain: t.Chains, Upload: t.Upload, Download: t.Download}
 	if t.RulePayload != "" {
 		r.Rule += "," + t.RulePayload
 	}
@@ -96,9 +98,9 @@ func FailedDial(line string, now int64) (Connection, bool) {
 	return c, true
 }
 
-// Connections records each connection the core opens, changes or closes, comparing one
-// snapshot with the next. wait sets the pace: a connection opened and closed between two
-// snapshots is never seen.
+// Connections records each connection the core opens, changes or closes, and the traffic it has
+// carried so far, comparing one snapshot with the next. wait sets the pace: a connection opened
+// and closed between two snapshots is never seen.
 func (c Client) Connections(ctx context.Context, wait func(context.Context) error, record func(Connection)) error {
 	previous := map[string]Connection{}
 	for {
@@ -113,7 +115,7 @@ func (c Client) Connections(ctx context.Context, wait func(context.Context) erro
 			}
 			item := t.connection()
 			active[item.ID] = item
-			if old, ok := previous[item.ID]; !ok || old.Result != item.Result || old.Outbound != item.Outbound || !slices.Equal(old.Chain, item.Chain) {
+			if old, ok := previous[item.ID]; !ok || old.Result != item.Result || old.Outbound != item.Outbound || !slices.Equal(old.Chain, item.Chain) || old.Upload != item.Upload || old.Download != item.Download {
 				record(item)
 			}
 		}
