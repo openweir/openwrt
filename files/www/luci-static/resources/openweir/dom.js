@@ -53,6 +53,12 @@ const icons = {
 	shield: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z',
 	shieldCheck: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z M8.5 12l2.5 2.5 4.5-5',
 	shieldX: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z M9.5 9.5l5 5 M14.5 9.5l-5 5',
+	monitor: 'M3 5h18v11H3z M8 20h8 M12 16v4',
+	gear: 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6 M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+	more: 'M5 12h.01 M12 12h.01 M19 12h.01',
+	sort: 'M7 4v16 M3 8l4-4 4 4 M17 20V4 M13 16l4 4 4-4',
+	back: 'M15 6l-6 6 6 6',
+	copy: 'M9 9h11v11H9z M5 15H4V4h11v1',
 };
 export function icon(name, size = 16, stroke = 1.8) {
 	const svg = document.createElementNS(svgNS, 'svg');
@@ -147,6 +153,23 @@ export const segment = (ui, label, options, value, change, { size = '', full = f
 		}),
 	);
 export const empty = (text) => h('p', { class: 'ow-empty' }, text);
+// How nodes are measured, kept in this browser: URL is closer to a real visit, TCP only times the
+// handshake and works without the core.
+const probeKey = 'openweir.probe-method';
+let probeFallback = 'url';
+export function probeMethod() {
+	try {
+		return localStorage.getItem(probeKey) === 'tcp' ? 'tcp' : 'url';
+	} catch (_) {
+		return probeFallback;
+	}
+}
+export function setProbeMethod(method) {
+	probeFallback = method === 'tcp' ? 'tcp' : 'url';
+	try {
+		localStorage.setItem(probeKey, probeFallback);
+	} catch (_) {}
+}
 // Inline feedback: a line under the row or card whose controls it reports on. A ui.button inside
 // that scope writes its error there rather than in the alert at the top of the page, and its next
 // press clears the line. The line stays in the accessibility tree while empty, so what is written

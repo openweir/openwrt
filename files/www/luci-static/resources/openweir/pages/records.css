@@ -1,5 +1,6 @@
-/* Logs and connection records: a page title with 实时跟随, the filters and their actions, then the
-   list in a card that scrolls on its own, so looking back down it can pause the follow. */
+/* 活动: the page's two tabs, 连接 and 日志, with 实时跟随; the filters and ⋯; then the list in a card that
+   scrolls on its own, so looking back down it can pause the follow. A connection's details open at the
+   right: over the table, or beside it on a wide screen. */
 .ow .ow-records-page {
 	display: flex;
 	flex-direction: column;
@@ -34,32 +35,38 @@
 	flex: 1;
 	min-width: 0;
 }
+.ow .ow-records-toolbar > .ow-records-filters {
+	flex: 0 1 auto;
+}
 .ow .ow-records-filters > select {
 	width: 112px;
 	flex: none;
 }
-.ow .ow-records-filters > input[type='search'] {
-	width: 220px;
-	flex: 0 1 220px;
+.ow .ow-records-filters > .ow-search {
+	flex: 0 1 260px;
+	height: 30px;
 }
-.ow .ow-records-filters > input.ow-records-remote {
-	width: 200px;
-	flex: 0 1 200px;
+.ow .ow-records-header .ow-page-title > .ow-segment > a {
+	height: 28px;
 }
-.ow .ow-connections-page .ow-records-filters > input[type='search'] {
-	width: 260px;
-	flex-basis: 260px;
+.ow .ow-records-body {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 16px;
+	align-items: start;
 }
-.ow .ow-records-actions {
-	gap: 14px;
-	flex: none;
-	flex-wrap: nowrap;
-}
-.ow .ow-card.ow-records {
+.ow .ow-records {
 	position: relative;
-	padding: 0;
-	gap: 0;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
 	overflow: hidden;
+	border-radius: 14px;
+	background: var(--ow-base);
+	box-shadow: var(--ow-card-shadow);
+}
+.ow .ow-connections [data-column] {
+	display: none;
 }
 .ow .ow-records-scroll {
 	max-height: max(360px, calc(100vh - 340px));
@@ -273,6 +280,12 @@
 	width: 104px;
 }
 .ow .ow-connections th:nth-child(7) {
+	width: 96px;
+}
+.ow .ow-connections th:nth-child(8) {
+	width: 72px;
+}
+.ow .ow-connections th:nth-child(9) {
 	width: 92px;
 }
 .ow .ow-connections td[data-result='failed'] {
@@ -292,7 +305,7 @@
 	width: min(440px, 100vw);
 	padding: 20px 24px;
 	overflow-y: auto;
-	background: var(--ow-base);
+	background: var(--ow-raise);
 	box-shadow: 0 0 0 1px var(--ow-line), -24px 0 48px -28px rgb(0 0 0 / 0.35);
 }
 .ow .ow-drawer:focus {
@@ -337,6 +350,47 @@
 }
 .ow .ow-drawer-rule > button.ow-primary {
 	width: 100%;
+	height: 40px;
+}
+.ow .ow-drawer-rule > .ow-field > span:first-child {
+	font-weight: 600;
+}
+.ow .ow-rule-preview {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: var(--ow-recessed);
+	box-shadow: inset 0 0 0 1px var(--ow-hair);
+	min-width: 0;
+}
+.ow .ow-rule-preview > code {
+	min-width: 0;
+	color: var(--ow-strong);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+.ow .ow-bad-text {
+	color: var(--ow-danger-text);
+}
+@container (min-width: 1700px) {
+	.ow .ow-connections [data-column] {
+		display: table-cell;
+	}
+	.ow .ow-records-body:has(> .ow-drawer:not([hidden])) {
+		grid-template-columns: minmax(0, 1fr) 440px;
+	}
+	.ow .ow-drawer {
+		position: sticky;
+		top: 16px;
+		z-index: 1;
+		width: auto;
+		max-height: calc(100vh - 32px);
+		border-radius: 14px;
+		background: var(--ow-base);
+		box-shadow: var(--ow-card-shadow);
+	}
 }
 
 @container (max-width: 960px) {
@@ -371,15 +425,10 @@
 	.ow .ow-records-filters > .ow-segment > button {
 		flex: 1 1 0;
 	}
-	.ow .ow-records-filters > select,
-	.ow .ow-records-filters > input.ow-records-remote {
+	.ow .ow-records-filters > select {
 		display: none;
 	}
-	.ow .ow-records-actions {
-		width: 100%;
-		justify-content: flex-end;
-	}
-	.ow .ow-records-page .ow-records-filters > input[type='search'] {
+	.ow .ow-records-page .ow-records-filters > .ow-search {
 		width: 100%;
 		flex-basis: auto;
 	}
@@ -400,12 +449,12 @@
 		padding: 0 16px 11px;
 	}
 	/* On a phone each connection is a card: label over value, two a row. */
-	.ow .ow-card.ow-records {
+	.ow .ow-records {
 		background: transparent;
 		box-shadow: none;
 		overflow: visible;
 	}
-	.ow .ow-records-page[data-page='logs'] .ow-card.ow-records {
+	.ow .ow-records-page[data-page='logs'] .ow-records {
 		background: var(--ow-base);
 		box-shadow: var(--ow-card-shadow);
 		overflow: hidden;
@@ -447,7 +496,7 @@
 	.ow .ow-connections td:nth-child(1) {
 		order: 1;
 	}
-	.ow .ow-connections td:nth-child(7) {
+	.ow .ow-connections td:nth-child(9) {
 		order: 2;
 	}
 	.ow .ow-connections td:nth-child(2) {

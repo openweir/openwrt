@@ -1,136 +1,32 @@
-import { h, field, select, segment, pages, attach, icon, badge, tag, emptyState, regionBadge, latencyTone, protocolNames } from '../dom.js';
+import { h, field, select, pages, icon, tag, attach, emptyState, regionBadge, latencyTone, protocolNames, logo, probeMethod } from '../dom.js';
 import { regionOf } from '../regions.js';
 
 const kindName = { selector: '手选', urltest: '自动', loadbalance: '负载均衡', fallback: '故障转移' };
-
-export async function proxy(ui) {
-	const { nodes, groups: allGroups, primary } = await ui.catalog();
-	const groups = allGroups.filter(g => !g.hidden || g.id === ui.detail);
-	if (!primary)
-		return h(
-			'div',
-			{ class: 'ow-proxy-page' },
-			h('h2', { class: 'ow-sr-only' }, '代理'),
-			emptyState({
-				icon: 'server',
-				title: '选择订阅后可查看节点',
-				text: '代理页的策略组和节点来自当前订阅',
-				action: ui.button('管理订阅', () => ui.go('subscriptions'), 'ow-primary'),
-			}),
-		);
+const sorts = [['default', '默认顺序'], ['delay', '按延迟'], ['name', '按名称']];
+// The minutes since the last measurement, while it is from today.
+function since(t) {
+	const minutes = Math.floor((Date.now() - t) / 60000);
+	if (!(t > 0) || minutes < 0 || minutes >= 1440) return '';
+	return minutes < 1 ? '刚刚测速' : minutes < 60 ? minutes + ' 分钟前测速' : Math.floor(minutes / 60) + ' 小时前测速';
+}
+// The home page's panel of policy groups: each opens to its nodes under their regions, the chosen
+// one ticked. net holds what the router said about choices, latencies and the running groups;
+// changed() tells the home page a choice moved, so the map follows.
+export function groupPanel(ui, cat, net, changed) {
+	const { nodes, groups: allGroups, primary } = cat;
 	const { intent } = ui.status,
 		global = intent.mode === 'global';
-	let selections = {},
-		live = new Map(),
-		timings = {};
-	const state = (ui.memory.proxy ||= { open: new Set(), query: '', sort: 'default' });
-	state.method ||= 'url';
+	const groups = allGroups.filter((g) => !g.hidden || g.id === ui.detail);
+	const state = (ui.memory.proxy ||= { open: new Set(), regions: new Map(), query: '', sort: 'default' });
 	if (ui.detail) state.open.add(ui.detail);
-	const search = h('input', {
-		type: 'search',
-		class: 'ow-sm',
-		placeholder: '搜索节点或策略组',
-		'aria-label': '搜索节点或策略组',
-		value: state.query,
-	});
-	const body = h('div', { class: global ? 'ow-global-body' : 'ow-group-columns' });
-	const revisions = new Map(),
-		displayLimits = new Map();
+	const method = probeMethod();
 	const data = new Map([...nodes, ...allGroups].map((x) => [x.id, x]));
-	const label = (id) => data.get(id)?.name || ui.name(id);
+	const label = (id) => (id === '@direct' ? '直连' : id === '@reject' ? '拦截' : data.get(id)?.name || ui.name(id));
 	const matches = (s) => String(s).toLocaleLowerCase().includes(state.query.trim().toLocaleLowerCase());
-	const preferred = (id) => (ui.status.phase === 'running' ? live.get(id) || selections[id]?.applied : '');
-	const compact = window.matchMedia('(max-width: 640px)');
-	const initialLimit = () => (compact.matches && !global ? 6 : global ? 16 : 9);
+	const preferred = (id) => (ui.status.phase === 'running' ? net.live.get(id) || net.picks[id]?.applied : '');
+	const place = (id) => (id?.startsWith('node:') ? regionOf(label(id)) : null);
+	const revisions = new Map();
 	let probeJob = null;
-	let snapshotRevision = 0;
-	// Each group panel reports its choices and tests on its own line. Panels are redrawn as
-	// results arrive, so the line outlives them and each new panel reports to it.
-	const lines = new Map();
-	const reported = (panel, id) => {
-		if (!lines.has(id)) lines.set(id, ui.feedback());
-		panel.append(attach(panel, lines.get(id)));
-		return panel;
-	};
-	const bulk = ui.button(
-		'全部测速',
-		() => {
-			const visible = global
-				? nodes.filter((n) => matches(n.name + ' ' + n.protocol)).map((n) => n.id)
-				: groups.flatMap((g) =>
-						matches(g.name)
-							? g.members
-							: g.members.filter((id) => matches(label(id) + ' ' + (data.get(id)?.protocol || ''))),
-					);
-			return measure(visible);
-		},
-		'ow-primary',
-	);
-	const canMeasure = () => state.method === 'tcp' || ui.status.phase === 'running';
-	bulk.disabled = !canMeasure();
-	const extra = h('span', { class: 'ow-proxy-extra' });
-	const cancel = ui.button('取消测速', () => ui.run('cancel_tests', {}));
-	// While a batch runs the main button counts the nodes measured, over a bar.
-	const progress = h('div', { class: 'ow-meter ow-probe-progress', role: 'progressbar', 'aria-label': '测速进度', hidden: true }, h('i'));
-	function showProgress() {
-		if (!probeJob) {
-			progress.hidden = true;
-			bulk.textContent = '全部测速';
-			bulk.classList.remove('ow-spin');
-			return;
-		}
-		const total = probeJob.candidates.size;
-		const done = [...probeJob.candidates].filter((id) => JSON.stringify(timings[id] ?? null) !== probeJob.before.get(id)).length;
-		bulk.textContent = '测速中 ' + done + '/' + total;
-		bulk.classList.add('ow-spin');
-		progress.hidden = false;
-		progress.setAttribute('aria-valuenow', String(done));
-		progress.setAttribute('aria-valuemax', String(total));
-		progress.firstChild.style.width = ((done / total) * 100).toFixed(1) + '%';
-	}
-	async function measure(ids) {
-		const candidates = new Set();
-		for (const candidate of ids) {
-			// A group member has a measurable endpoint only when its live group
-			// chain leads to a particular node, including cross-source members.
-			const id = route(candidate).at(-1);
-			if (
-				id?.startsWith('node:') &&
-				data.get(id)?.availability !== 'unsupported' &&
-				(state.method !== 'tcp' || data.get(id)?.tcp_probe !== false)
-			)
-				candidates.add(id);
-		}
-		if (!candidates.size) return;
-		const job = { method: state.method, candidates, before: new Map([...candidates].map((id) => [id, JSON.stringify(timings[id] ?? null)])) };
-		probeJob = job;
-		bulk.before(cancel);
-		showProgress();
-		draw();
-		// The results count up while the batch runs.
-		const tick = setInterval(() => probeJob === job && update().catch(() => {}), 1000);
-		try {
-			await ui.run('test_nodes', {
-				source: intent.source,
-				method: job.method,
-				args: { nodes: [...candidates] },
-			});
-		} catch (err) {
-			// Cancelling or superseding a batch finishes its task with this context error.
-			if (err.message !== 'context canceled') throw err;
-		} finally {
-			clearInterval(tick);
-			if (probeJob === job) {
-				probeJob = null;
-				cancel.remove();
-				showProgress();
-				if (!ui.signal.aborted) {
-					draw();
-					await update();
-				}
-			}
-		}
-	}
 	function route(id) {
 		const chain = [],
 			seen = new Set();
@@ -141,352 +37,344 @@ export async function proxy(ui) {
 		}
 		return chain;
 	}
-	const measured = (id) => {
-		const sample = timings[id];
-		if (
-			state.method === 'tcp' &&
-			(!id?.startsWith('node:') || data.get(id)?.tcp_probe === false || sample?.error === 'not_applicable')
-		)
-			return '不支持';
-		if (probeJob?.method === state.method && probeJob.candidates.has(id) && JSON.stringify(sample ?? null) === probeJob.before.get(id)) return '测速中';
-		return sample?.latency
-			? sample.latency.delay_ms + ' ms'
-			: sample?.error
-				? '未响应'
-				: '';
+	const chosenOf = (g) => net.picks[g.id]?.saved || preferred(g.id) || (g.kind === 'selector' ? g.default || g.members[0] : '');
+	// A group's way out: the node its choice leads to, or 直连 and 拦截.
+	const endOf = (g) => {
+		const first = preferred(g.id) || net.picks[g.id]?.saved || (g.kind === 'selector' ? g.default || g.members[0] : '');
+		return first ? route(first).at(-1) || first : '';
 	};
-	// The latency in its colour: green, orange, red, or grey while it is measured or unsupported.
-	const latency = (id) => {
-		const text = measured(id);
-		if (!text) return null;
-		const known = text.endsWith(' ms') || text === '未响应';
-		return h('span', { class: 'ow-latency' + (known ? '' : ' ow-muted'), 'data-tone': known ? latencyTone(timings[id]) || null : null }, text);
+	const sample = (id) => net.speeds[id];
+	const pending = (id) => probeJob?.candidates.has(id) && JSON.stringify(sample(id) ?? null) === probeJob.before.get(id);
+	// A latency in its colour; 测速中 while a batch has yet to reach it; 未响应 without an answer.
+	function latency(id, { dash = true } = {}) {
+		if (method === 'tcp' && id?.startsWith('node:') && (data.get(id)?.tcp_probe === false || sample(id)?.error === 'not_applicable'))
+			return h('span', { class: 'ow-latency ow-muted' }, '不支持');
+		if (pending(id)) return h('span', { class: 'ow-latency ow-muted' }, h('span', { class: 'ow-spinner', 'aria-hidden': 'true' }), '测速中');
+		const s = sample(id);
+		if (s?.latency) return h('span', { class: 'ow-latency', 'data-tone': latencyTone(s) }, s.latency.delay_ms + ' ms');
+		if (s?.error) return h('span', { class: 'ow-latency', 'data-tone': 'bad' }, '未响应');
+		return dash ? h('span', { class: 'ow-latency ow-muted' }, '—') : null;
+	}
+	const fastest = (ids) => {
+		let best = null;
+		for (const id of ids) {
+			const ms = sample(route(id).at(-1))?.latency?.delay_ms;
+			if (ms != null && (best == null || ms < best.ms)) best = { id: route(id).at(-1), ms };
+		}
+		return best;
 	};
-	const place = (id) => (id?.startsWith('node:') ? regionOf(label(id)) : null);
-	function tile(id, g, chosen, actual) {
+	const canMeasure = () => method === 'tcp' || ui.status.phase === 'running';
+	const measurable = (id) => {
+		const end = route(id).at(-1);
+		return end?.startsWith('node:') && data.get(end)?.availability !== 'unsupported' && (method !== 'tcp' || data.get(end)?.tcp_probe !== false) ? end : '';
+	};
+	async function measure(ids) {
+		const candidates = new Set(ids.map(measurable).filter(Boolean));
+		if (!candidates.size) return;
+		const job = { candidates, before: new Map([...candidates].map((id) => [id, JSON.stringify(sample(id) ?? null)])) };
+		probeJob = job;
+		draw();
+		const tick = setInterval(() => probeJob === job && net.update().catch(() => {}), 1000);
+		let cancelled = false;
+		try {
+			await ui.run('test_nodes', { source: intent.source, method, args: { nodes: [...candidates] } });
+		} catch (err) {
+			// Cancelling or superseding a batch finishes its task with this context error.
+			if (err.message !== 'context canceled') throw err;
+			cancelled = true;
+		} finally {
+			clearInterval(tick);
+			if (probeJob === job) {
+				probeJob = null;
+				if (!ui.signal.aborted) await net.update();
+				draw();
+			}
+		}
+		if (cancelled || ui.signal.aborted) return;
+		const best = fastest([...candidates]);
+		const silent = [...candidates].filter((id) => sample(id)?.error).length;
+		ui.toast('测速完成', [best && '最快 ' + label(best.id) + ' ' + best.ms + ' ms', silent && silent + ' 个节点超时'].filter(Boolean).join(' · '));
+	}
+	const visibleIds = () => (global ? nodes.map((n) => n.id) : groups.flatMap((g) => g.members)).filter((id) => matches(label(id)));
+	// The head: the subscription, its node count and when it was measured, and 测速 or its progress.
+	const head = h('div', { class: 'ow-panel-head' });
+	const progress = h('div', { class: 'ow-meter ow-probe-progress', role: 'progressbar', 'aria-label': '测速进度', hidden: true }, h('i'));
+	const testAll = ui.button('', () => measure(visibleIds()), 'ow-sm');
+	testAll.dataset.focusKey = 'panel:test';
+	const cancel = ui.button('取消', () => ui.run('cancel_tests', {}), 'ow-sm');
+	cancel.dataset.focusKey = 'panel:cancel';
+	function drawHead() {
+		const done = probeJob ? [...probeJob.candidates].filter((id) => !pending(id)).length : 0;
+		const total = probeJob?.candidates.size || 0;
+		const last = Math.max(0, ...Object.values(net.speeds).map((s) => s?.latency?.measured_at || 0));
+		const avatar = primary?.kind === 'platform' ? logo(22) : h('span', { class: 'ow-avatar' }, Array.from(primary?.name || '订')[0]);
+		testAll.replaceChildren(icon('bolt', 14), '测速');
+		testAll.disabled = !canMeasure();
+		testAll.title = canMeasure() ? '' : 'URL 测速需要先连接；可在设置里改用 TCP';
+		head.replaceChildren(avatar,
+			h('span', { class: 'ow-panel-title' }, h('strong', {}, primary?.name || primary?.source || '当前订阅'),
+				h('small', { class: 'ow-num' }, probeJob ? '正在测速 ' + done + ' / ' + total : [nodes.length + ' 个节点', since(last)].filter(Boolean).join(' · '))),
+			probeJob ? cancel : testAll);
+		progress.hidden = !probeJob;
+		if (probeJob) {
+			progress.setAttribute('aria-valuenow', String(done));
+			progress.setAttribute('aria-valuemax', String(total));
+			progress.firstChild.style.width = ((done / total) * 100).toFixed(1) + '%';
+		}
+	}
+	const search = h('input', { type: 'search', placeholder: '搜索节点或策略组', 'aria-label': '搜索节点或策略组', value: state.query });
+	search.addEventListener('input', () => {
+		state.query = search.value;
+		draw();
+	});
+	const sortButton = ui.menu('节点排序', () => sorts.map(([id, text]) => [text, () => {
+		state.sort = id;
+		draw();
+	}, { checked: state.sort === id }]), { trigger: h('button', { type: 'button', class: 'ow-icon-button', 'aria-label': '节点排序', 'data-focus-key': 'panel:sort' }, icon('sort', 16)) });
+	const add = ui.button('', () => localGroupDialog(ui), 'ow-icon-button');
+	add.append(icon('plus', 16, 2));
+	add.setAttribute('aria-label', '新建本地策略组');
+	add.dataset.focusKey = 'panel:add';
+	const tools = h('div', { class: 'ow-panel-tools' }, h('label', { class: 'ow-search' }, icon('search', 14), search), sortButton, global ? null : add);
+	const list = h('div', { class: 'ow-group-list' });
+	// Each group reports its choices and tests on its own line, which outlives the redraws.
+	const lines = new Map();
+	const lineOf = (id) => {
+		if (!lines.has(id)) lines.set(id, ui.feedback());
+		return lines.get(id);
+	};
+	const order = (ids) => {
+		const out = [...ids];
+		if (state.sort === 'name') out.sort((a, b) => label(a).localeCompare(label(b)));
+		if (state.sort === 'delay') out.sort((a, b) => (sample(route(a).at(-1))?.latency?.delay_ms ?? Infinity) - (sample(route(b).at(-1))?.latency?.delay_ms ?? Infinity));
+		return out;
+	};
+	// A node's row; in a group chosen by hand, a press picks it.
+	function nodeRow(g, id, chosen) {
 		const node = data.get(id),
 			picked = chosen === id,
-			active = actual === id;
-		const name = h('strong', { title: label(id) }, label(id));
-		const memberRoute = route(preferred(id));
-		const used = memberRoute.at(-1) || id;
-		const unavailable = node?.availability === 'unsupported' ? '当前内核不支持' :
-			node?.availability === 'unverified' ? '待选择内核后确认' : '';
-		const status = active
-			? global
-				? '当前出口'
-				: '使用中'
-			: picked
-				? selections[g.id]?.saved
-					? '已保存'
-					: '默认'
-				: '';
-		const detail = h(
-			'small',
-			{ class: 'ow-node-detail', 'data-status': status || null },
-			unavailable || (memberRoute.length
-				? '→ ' + memberRoute.map(label).join(' → ')
-				: protocolNames[node?.protocol] ||
-						node?.protocol ||
-						kindName[node?.kind] ||
-						(id === '@direct' ? '直连' : id === '@reject' ? '拦截' : '策略组')),
-		);
+			end = route(id).at(-1) || id;
+		const unavailable = node?.availability === 'unsupported' ? '当前内核不支持' : node?.availability === 'unverified' ? '待选择内核后确认' : '';
+		const detail = unavailable || (id.startsWith('node:') ? protocolNames[node?.protocol] || node?.protocol || '' : end !== id ? '→ ' + label(end) : kindName[node?.kind] ? '策略组' : '');
+		const silent = !!sample(end)?.error && !pending(end);
 		const content = [
-			h('span', { class: 'ow-node-name' }, regionBadge(place(id)), name, status && badge(status, active ? 'info' : null)),
-			h('span', { class: 'ow-node-copy' }, detail, latency(used)),
+			picked ? icon('check', 16, 2) : null,
+			h('span', { class: 'ow-node-text' }, h('strong', {}, label(id)), detail && h('small', {}, detail)),
+			latency(end),
 		];
-		if (g.kind !== 'selector') return h('div', { class: 'ow-node' + (active ? ' is-active' : '') }, content);
-		const b = ui.button(
-			'',
-			async () => {
-				const seq = (revisions.get(g.id) || 0) + 1;
-				revisions.set(g.id, seq);
-				snapshotRevision++;
-				await ui.run('select_node', { source: intent.source, group: g.id, node: id });
-				const current = await ui.rpc('groups');
-				if (!ui.signal.aborted && revisions.get(g.id) === seq) {
-					selections[g.id] = current[g.id];
-					if (current[g.id]?.state === 'applied') live.set(g.id, current[g.id].applied);
-					snapshotRevision++;
-					draw();
-				}
-			},
-			'ow-node' + (picked ? ' is-active' : ''),
-		);
+		const cls = 'ow-node-row' + (picked ? ' is-active' : '') + (silent ? ' is-silent' : '');
+		const key = 'node:' + g.id + ':' + id;
+		if (g.kind !== 'selector') return h('div', { class: cls, 'data-focus-key': key }, content);
+		const b = ui.button('', async () => {
+			if (picked) return;
+			const seq = (revisions.get(g.id) || 0) + 1;
+			revisions.set(g.id, seq);
+			await ui.run('select_node', { source: intent.source, group: g.id, node: id });
+			const current = await ui.rpc('groups');
+			if (!ui.signal.aborted && revisions.get(g.id) === seq) {
+				net.picks[g.id] = current[g.id];
+				if (current[g.id]?.state === 'applied') net.live.set(g.id, current[g.id].applied);
+				draw();
+				changed();
+			}
+		}, cls);
 		b.disabled = node?.availability === 'unsupported';
 		b.setAttribute('aria-pressed', String(picked));
-		b.dataset.member = id;
-		b.dataset.group = g.id;
-		b.append(...content);
+		b.dataset.focusKey = key;
+		b.append(...content.filter(Boolean));
 		return b;
 	}
-	function memberGrid(g, found) {
-		const actual = preferred(g.id),
-			chosen = selections[g.id]?.saved || actual || (g.kind === 'selector' ? g.default || g.members[0] : '');
-		const ids = g.members.filter((id) => found || matches(label(id) + ' ' + (data.get(id)?.protocol || '')));
-		if (state.sort === 'name') ids.sort((a, b) => label(a).localeCompare(label(b)));
-		if (state.sort === 'delay')
-			ids.sort(
-				(a, b) => (timings[a]?.latency?.delay_ms ?? Infinity) - (timings[b]?.latency?.delay_ms ?? Infinity),
-			);
-		const limit = displayLimits.get(g.id) || initialLimit();
-		// Nodes go under the region their names say, in the order the regions first come, or by the
-		// fastest when sorting by latency; members no name places go last, under 其他.
+	// The nodes under their regions, in the order the regions first come, or the fastest first when
+	// sorting by latency; members no name places go last, under 其他. The region of the chosen node
+	// and the first ones open until the user says otherwise.
+	function members(g, found) {
+		const chosen = chosenOf(g);
+		const ids = order(g.members.filter((id) => found || matches(label(id) + ' ' + (data.get(id)?.protocol || ''))));
 		const regions = new Map();
 		for (const id of ids) {
 			const where = place(id);
 			const key = where?.code || '';
-			if (!regions.has(key)) regions.set(key, { where, ids: [] });
+			if (!regions.has(key)) regions.set(key, { key, where, ids: [] });
 			regions.get(key).ids.push(id);
 		}
-		const fastest = (r) => Math.min(...r.ids.map((id) => timings[id]?.latency?.delay_ms ?? Infinity));
 		let blocks = [...regions.values()];
-		if (state.sort === 'delay') blocks.sort((x, y) => fastest(x) - fastest(y));
+		if (state.sort === 'delay') blocks.sort((x, y) => (fastest(x.ids)?.ms ?? Infinity) - (fastest(y.ids)?.ms ?? Infinity));
 		if (state.sort === 'name') blocks.sort((x, y) => (x.where?.name || '').localeCompare(y.where?.name || ''));
 		blocks = [...blocks.filter((r) => r.where), ...blocks.filter((r) => !r.where)];
-		const grouped = blocks.some((r) => r.where);
-		let left = limit;
-		const cells = [];
-		for (const r of grouped ? blocks : [{ ids }]) {
-			if (left <= 0) break;
-			if (grouped) {
-				const best = fastest(r);
-				cells.push(h('div', { class: 'ow-region-head' },
-					r.where ? regionBadge(r.where) : null,
-					h('strong', {}, r.where?.name || '其他'),
-					h('small', {}, r.ids.length + ' 个节点 · 最快 ' + (Number.isFinite(best) ? best + ' ms' : '—'))));
-			}
-			for (const id of r.ids.slice(0, left)) cells.push(tile(id, g, chosen, actual));
-			left -= r.ids.length;
-		}
-		return h(
-			'div',
-			{ class: 'ow-node-grid' },
-			cells,
-			ids.length > limit &&
-				ui.button(
-					'显示更多节点（' + (ids.length - limit) + '）',
-					() => {
-						displayLimits.set(g.id, limit + 96);
-						draw();
-					},
-					'ow-link ow-node-more',
-				),
-		);
+		const opened = state.regions.get(g.id) || new Map();
+		const chosenRegion = place(chosen)?.code;
+		const out = [];
+		blocks.forEach((r, i) => {
+			const open = state.query.trim() !== '' || blocks.length === 1 ||
+				(opened.has(r.key) ? opened.get(r.key) : r.key === chosenRegion || i < (chosenRegion && blocks[0]?.key !== chosenRegion ? 1 : 2));
+			const best = fastest(r.ids);
+			const toggle = h('button', { type: 'button', class: 'ow-region-row', 'aria-expanded': String(open), 'data-focus-key': 'region:' + g.id + ':' + r.key },
+				icon(open ? 'chevron' : 'right', 14, 2), regionBadge(r.where), h('strong', {}, r.where?.name || '其他'),
+				h('small', {}, r.ids.length + ' 个节点'), h('span', { class: 'ow-spacer' }),
+				best ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample(best.id)) }, best.ms + ' ms') : h('span', { class: 'ow-latency ow-muted' }, '—'));
+			toggle.addEventListener('click', () => {
+				const next = state.regions.get(g.id) || new Map();
+				next.set(r.key, !open);
+				state.regions.set(g.id, next);
+				draw();
+			});
+			out.push(toggle);
+			if (open) for (const id of r.ids) out.push(nodeRow(g, id, chosen));
+		});
+		return out;
 	}
 	// A switch that failed shows over the group's nodes, which keep the old choice.
-	function retry(g, saved) {
+	function failure(g) {
+		const saved = net.picks[g.id];
 		if (!saved?.error) return null;
-		return h(
-			'div',
-			{ class: 'ow-banner ow-sm ow-selection-error', 'data-tone': 'error', role: 'alert' },
+		return h('div', { class: 'ow-banner ow-sm', 'data-tone': 'error', role: 'alert' },
 			h('span', { class: 'ow-banner-text' }, saved.error),
-			ui.button(
-				'重试',
-				async () => {
-					await ui.run('select_node', { source: intent.source, group: g.id, node: saved.saved });
-					await update();
-				},
-			),
-		);
+			ui.button('重试', async () => {
+				await ui.run('select_node', { source: intent.source, group: g.id, node: saved.saved });
+				await net.update();
+				draw();
+			}));
 	}
 	function testButton(g, name) {
-		const test = ui.button('', () => measure(g.members), 'ow-icon-button ow-group-test');
+		const test = ui.button('', () => measure(g.members), 'ow-icon-button ow-sm');
 		test.append(icon('bolt', 14));
-		test.dataset.group = g.id;
-		test.dataset.control = 'measure';
 		test.setAttribute('aria-label', '测速 ' + name);
 		test.title = '测速 ' + name;
+		test.dataset.focusKey = 'test:' + g.id;
 		test.disabled = !canMeasure();
 		return test;
 	}
-
+	// What a closed group shows at its right: where it goes out, or how many nodes a group that
+	// chooses by itself has.
+	function summary(g) {
+		const end = endOf(g);
+		if (end === '@direct' || end === '@reject') return h('span', { class: 'ow-group-choice' }, label(end));
+		if (g.kind !== 'selector' && !preferred(g.id)) {
+			const best = fastest(g.members);
+			return h('span', { class: 'ow-group-choice' }, g.members.length + ' 个节点', best && latency(best.id));
+		}
+		return h('span', { class: 'ow-group-choice' }, regionBadge(place(end)), h('span', { class: 'ow-truncate' }, end ? label(end) : '未选择'), end && latency(end, { dash: false }));
+	}
+	function groupBlock(g, { found, open, note }) {
+		const local = g.id.startsWith('local:');
+		const toggle = h('button', { type: 'button', class: 'ow-group-toggle', 'aria-expanded': String(open), 'data-focus-key': 'group:' + g.id },
+			icon(open ? 'chevron' : 'right', 16, 2),
+			h('strong', {}, g.name),
+			open ? tag((kindName[g.kind] || g.kind) + ' · ' + g.members.length) : null,
+			local ? tag('本地', true) : null);
+		toggle.addEventListener('click', () => {
+			if (state.query.trim()) return;
+			state.touched = true;
+			if (open) state.open.delete(g.id);
+			else state.open.add(g.id);
+			draw();
+		});
+		const end = endOf(g);
+		const right = open
+			? [latency(end, { dash: false }), g.members.some(measurable) ? testButton(g, g.name) : null]
+			: [summary(g)];
+		const more = local && ui.menu(g.name + ' 的操作', () => [
+			['编辑…', () => localGroupDialog(ui, g.id)],
+			['测速这一组', () => measure(g.members), { disabled: !canMeasure() }],
+			'-',
+			['删除…', () => removeLocal(ui, g.id), { danger: true }],
+		]);
+		if (more) more.dataset.focusKey = 'more:' + g.id;
+		const row = h('div', { class: 'ow-group-row' + (open ? ' is-open' : '') }, toggle, ...right.filter(Boolean), more);
+		const line = lineOf(g.id);
+		const block = h('section', { class: 'ow-group' + (open ? ' is-open' : ''), 'aria-label': g.name }, row);
+		if (open) block.append(...[note && h('p', { class: 'ow-group-note' }, note), failure(g), ...members(g, found)].filter(Boolean));
+		block.append(attach(block, line));
+		return block;
+	}
 	function draw() {
 		const active = document.activeElement,
-			prev = active?.dataset?.member,
-			prevGroup = active?.dataset?.group,
-			groupControl = active?.dataset?.control;
-		const fragment = document.createDocumentFragment();
+			focusKey = list.contains(active) || head.contains(active) || tools.contains(active) ? active.dataset.focusKey : '';
+		drawHead();
+		const blocks = [];
 		if (global) {
-			const group = { id: '@global', kind: 'selector', members: nodes.map((n) => n.id) };
-			const saved = selections[group.id],
-				actual = preferred(group.id);
-			const grid = memberGrid(group, false);
-			const panel = h(
-				'section',
-				{ class: 'ow-group-panel ow-open' },
-				h(
-					'div',
-					{ class: 'ow-group-head' },
-					icon('chevron', 16),
-					h('span', { class: 'ow-group-title' },
-						h('span', { class: 'ow-group-name' }, h('strong', {}, '全局'), tag(nodes.length + ' 个节点 · ' + (primary.name || primary.source))),
-						h('small', { class: 'ow-group-route' }, saved?.saved || actual
-							? [saved?.saved && '已保存 · ', regionBadge(place(actual || saved.saved)), label(actual || saved.saved), actual && ' · 当前出口']
-							: '未连接时保存选择，连接后生效')),
-					latency(actual),
-					testButton(group, '全局'),
-				),
-				retry(group, saved),
-				grid,
-			);
-			if (!grid.querySelector('.ow-node')) grid.replaceWith(h('p', { class: 'ow-empty' }, state.query ? '没有匹配项' : '暂无可用节点'));
-			fragment.append(reported(panel, group.id));
+			const g = { id: '@global', name: '全局', kind: 'selector', members: nodes.map((n) => n.id) };
+			const block = groupBlock(g, { found: false, open: true, note: '全局模式下所有流量走这里选的节点，策略组暂不生效' });
+			block.querySelector('.ow-group-row .ow-tag').textContent = nodes.length + ' 个节点';
+			blocks.push(block);
 		} else {
-			const panels = [];
 			for (const [i, g] of groups.entries()) {
 				const found = matches(g.name);
-				if (!found && !g.members.some((id) => matches(label(id) + ' ' + (data.get(id)?.protocol || ''))))
-					continue;
-				const chosen = selections[g.id],
-					chain = route(preferred(g.id));
-				const routeText = chain.length
-					? chain.map(label).join(' → ')
-					: chosen?.saved
-						? '已保存 · ' + label(chosen.saved)
-						: '';
-				const details = h('details', { class: 'ow-accordion' });
-				details.open =
-					state.query.trim() !== '' || state.open.has(g.id) || (!state.touched && !ui.detail && i === 0);
-				const summary = h(
-					'summary',
-					{ 'data-group': g.id, 'data-control': 'expand' },
-					icon('right', 16),
-					h(
-						'span',
-						{ class: 'ow-group-title' },
-						h('span', { class: 'ow-group-name' },
-							h('strong', {}, g.name),
-							tag((kindName[g.kind] || g.kind) + ' · ' + g.members.length),
-							g.id.startsWith('local:') ? tag('本地', true) : null),
-						h('small', { class: 'ow-truncate ow-group-route', title: routeText }, regionBadge(place(chain.at(-1) || chosen?.saved)), routeText),
-					),
-					h('span', { class: 'ow-group-delay' }, latency(chain.at(-1))),
-				);
-				// Member dots, by each member's last measurement.
-				const indicator = h('span', { class: 'ow-group-dots', 'aria-hidden': 'true' });
-				for (const id of g.members.slice(0, 24)) indicator.append(h('i', { class: latencyTone(timings[route(id).at(-1)]) }));
-				summary.append(indicator);
-				summary.addEventListener('click', () => {
-					if (state.query.trim()) return;
-					if (!state.touched && !ui.detail && groups[0]) state.open.add(groups[0].id);
-					if (details.open) state.open.delete(g.id);
-					else state.open.add(g.id);
-					state.touched = true;
-				});
-				// A switch that failed shows in the group, over its nodes.
-				details.append(summary, ...[retry(g, chosen)].filter(Boolean));
-				const syncMembers = () => {
-					const grid = details.querySelector('.ow-node-grid');
-					if (details.open && !grid) details.append(memberGrid(g, found));
-					else if (!details.open && grid) grid.remove();
-				};
-				syncMembers();
-				details.addEventListener('toggle', syncMembers);
-				const measurable = g.members.some((id) => route(id).at(-1)?.startsWith('node:'));
-				panels.push(reported(h('section', { class: 'ow-group-panel' }, details, measurable ? testButton(g, g.name) : null), g.id));
+				if (!found && !g.members.some((id) => matches(label(id) + ' ' + (data.get(id)?.protocol || '')))) continue;
+				const open = state.query.trim() !== '' || state.open.has(g.id) || (!state.touched && !ui.detail && i === 0);
+				blocks.push(groupBlock(g, { found, open }));
 			}
-			const middle = Math.ceil(panels.length / 2);
-			for (const column of [panels.slice(0, middle), panels.slice(middle)])
-				if (column.length) fragment.append(h('div', { class: 'ow-group-column' }, column));
 		}
-		if (!global && !fragment.querySelector('summary'))
-			fragment.append(state.query
-				? emptyState({ icon: 'search', title: '没有匹配项', text: '换个名称或协议再试', action: ui.button('清除搜索', () => { search.value = ''; search.dispatchEvent(new Event('input')); }, 'ow-primary') })
-				: emptyState({ icon: 'server', title: '暂无可用节点', text: '当前订阅没有可选的策略组' }));
-		body.replaceChildren(fragment);
-		if (prevGroup && (prev || groupControl))
-			[...body.querySelectorAll('[data-group]')]
-				.find(
-					(b) =>
-						b.dataset.member === prev && b.dataset.control === groupControl && b.dataset.group === prevGroup,
-				)
-				?.focus({ preventScroll: true });
+		list.replaceChildren(...blocks);
+		if (!blocks.length)
+			list.append(state.query
+				? emptyState({ icon: 'search', title: '没有匹配项', text: '换个名称或协议再试', flat: true, action: ui.button('清除搜索', () => { search.value = ''; search.dispatchEvent(new Event('input')); }, 'ow-primary') })
+				: emptyState({ icon: 'server', title: '暂无可用节点', text: '当前订阅没有可选的策略组', flat: true }));
+		if (focusKey && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected))
+			panel.querySelector('[data-focus-key="' + CSS.escape(focusKey) + '"]')?.focus({ preventScroll: true });
 	}
-	let signature = '';
-	async function update() {
-		const revision = ++snapshotRevision;
-		const [s, t, l] = await Promise.all([
-			ui.rpc('groups'),
-			ui.rpc('latencies', { method: state.method }),
-			ui.status.phase === 'running' ? ui.rpc('live_groups').catch(() => ({ items: [] })) : { items: [] },
-		]);
-		if (ui.signal.aborted || revision !== snapshotRevision) return;
-		const next = JSON.stringify([state.method, s, t, l.items]);
-		if (next !== signature) {
-			signature = next;
-			selections = s;
-			timings = t;
-			live = new Map((l.items || []).map((group) => [group.tag, group.selected]));
-			showProgress();
-			draw();
-		}
-	}
-	search.addEventListener('input', () => {
-		state.query = search.value;
-		displayLimits.clear();
-		draw();
-	});
-	compact.addEventListener('change', draw);
-	ui.signal.addEventListener('abort', () => compact.removeEventListener('change', draw), { once: true });
-	await update();
-	ui.poll(update, 4500);
-	const sort = select(
-		'节点排序',
-		[
-			['default', '默认顺序'],
-			['delay', '按延迟'],
-			['name', '按名称'],
-		],
-		state.sort,
-		(v) => {
-			state.sort = v;
-			draw();
-		},
-	);
-	sort.classList.add('ow-sm');
-	const methods = [
-		['url', 'URL'],
-		['tcp', 'TCP'],
-	];
-	const methodSelector = segment(ui, '测速方式', methods, state.method, async (method) => {
-		if (method === state.method) return;
-		state.method = method;
-		for (const [i, [name]] of methods.entries())
-			methodSelector.children[i].setAttribute('aria-pressed', String(method === name));
-		timings = {};
-		bulk.disabled = !canMeasure();
-		draw();
-		await update();
-	}, { size: 'sm' });
-	const toolbar = h(
-		'div',
-		{ class: 'ow-proxy-toolbar' },
-		h('h2', { class: 'ow-sr-only' }, '代理'),
-		h('div', { class: 'ow-proxy-filters' }, h('span', { class: 'ow-method-label' }, '测速方式'), methodSelector, sort, search),
-		h('div', { class: 'ow-proxy-tools' }, extra, bulk),
-	);
-	if (!global) extra.append(ui.button('本地策略组', () => localGroups(ui)));
-	// 全部测速, the test method and the entry dialogs report under the toolbar.
-	return h('div', { class: 'ow-proxy-page' }, toolbar, progress, ui.feedback(toolbar), body);
+	const panel = h('aside', { class: 'ow-panel', 'aria-label': '策略组与节点' }, h('div', { class: 'ow-panel-inner' }, head, progress, tools, list));
+	panel.redraw = draw;
+	draw();
+	return panel;
 }
-const localKinds = [['selector', '手动选择'], ['urltest', '自动选择'], ['fallback', '故障转移'], ['loadbalance', '负载均衡']];
-const kindNote = { selector: '手动选择', urltest: '按延迟自动选择', fallback: '按顺序转移', loadbalance: '负载均衡' };
-async function localGroups(ui) {
+// The panel before there is a subscription to list, or when none is chosen.
+export function emptyPanel(ui, hasSources) {
+	if (hasSources)
+		return h('aside', { class: 'ow-panel', 'aria-label': '策略组与节点' }, h('div', { class: 'ow-panel-inner' },
+			emptyState({ icon: 'server', title: '选择订阅后可查看节点', text: '首页面板的策略组和节点来自当前订阅', flat: true, action: ui.button('管理订阅', () => ui.go('subscriptions'), 'ow-primary') })));
+	return h('aside', { class: 'ow-panel', 'aria-label': '策略组与节点' }, h('div', { class: 'ow-panel-inner' },
+		h('div', { class: 'ow-panel-head' }, h('span', { class: 'ow-avatar' }, icon('inbox', 16)),
+			h('span', { class: 'ow-panel-title' }, h('strong', {}, '还没有订阅'), h('small', {}, '添加后这里列出策略组和节点'))),
+		h('div', { class: 'ow-skeleton', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'), h('i'))));
+}
+const localKinds = [['selector', '手动选择'], ['urltest', '自动选择（延迟最低）'], ['fallback', '故障转移'], ['loadbalance', '负载均衡']];
+const kindHint = { selector: '在首页面板里手动选一个节点', urltest: '定时测速，自动用延迟最低的节点', fallback: '按列表顺序使用第一个可用的节点', loadbalance: '按连接分散到已选节点' };
+const kindTitle = { selector: '手动选择', urltest: '自动选择', fallback: '故障转移', loadbalance: '负载均衡' };
+// Deleting a local group moves the custom rules that point at it to the subscription's first group,
+// so the configuration still builds; the question lists them.
+async function removeLocal(ui, id, within) {
+	const policy = ui.status.intent.policy || {},
+		groups = policy.groups || [];
+	const g = groups.find((x) => x.id === id);
+	if (!g) return;
+	const cat = await ui.catalog();
+	const heir = cat.groups.find((x) => !x.hidden && !x.id.startsWith('local:') && x.id !== '@default') || cat.groups.find((x) => x.id === '@default');
+	const rules = (policy.rules || []).map((r, i) => [r, i]).filter(([r]) => r.target === id);
+	const detail = rules.length && h('dl', { class: 'ow-facts ow-rule-moves' }, rules.map(([r, i]) => h('div', {},
+		h('dt', {}, h('strong', {}, '#' + (i + 1) + ' ' + Object.values(r.match || {}).flat().join(', ')), r.note && h('small', {}, r.note)),
+		h('dd', {}, '→ ' + (heir?.name || '直连')))));
+	return ui.confirm('删除本地策略组「' + g.name + '」？',
+		(rules.length ? '引用它的 ' + rules.length + ' 条规则改走「' + (heir?.name || '直连') + '」；' : '') + '删除后无法找回。',
+		'删除',
+		async () => {
+			await ui.run('policy', { revision: ui.status.intent.revision, policy: {
+				...policy,
+				groups: groups.filter((x) => x.id !== id),
+				rules: (policy.rules || []).map((r) => (r.target === id ? { ...r, target: heir?.id || '@direct' } : r)),
+			} });
+			await ui.refresh();
+		},
+		{ detail, within });
+}
+// New and existing local groups share one 600px form: name, type, and the nodes under their regions,
+// each region saying how many of its nodes are picked. 删除 waits at the left of an existing one.
+export async function localGroupDialog(ui, id = '') {
 	const policy = ui.status.intent.policy || {},
 		existing = policy.groups || [];
+	const g = existing.find((x) => x.id === id) || null;
 	const all = [];
 	for (const s of ui.sources.filter((x) => x.ready))
 		for (const n of await pages(ui, s.source, 'nodes')) if (n.availability !== 'unsupported') all.push({ s, n });
 	const speeds = await ui.rpc('latencies', { method: 'url' }).catch(() => ({}));
-	const title = h('input', { required: true, maxlength: 128 }),
-		kind = select('选择方式', localKinds, 'selector', () => counted()),
-		query = h('input', { type: 'search', class: 'ow-sm', placeholder: '搜索节点或地区', 'aria-label': '搜索节点或地区' }),
-		members = h('div', { class: 'ow-picker ow-region-picker' }),
+	const title = h('input', { required: true, maxlength: 128, placeholder: '例如 游戏加速' }),
+		kind = select('类型', localKinds, 'selector', () => counted()),
+		hint = h('small', {}),
+		query = h('input', { type: 'search', placeholder: '搜索节点或地区', 'aria-label': '搜索节点或地区' }),
+		picker = h('div', { class: 'ow-picker ow-region-picker' }),
 		count = h('small', {}),
 		choices = [];
 	const several = new Set(all.map(({ s }) => s.source)).size > 1;
-	// Nodes under their regions, each region saying how many of its nodes are picked.
 	const regions = new Map();
 	for (const { s, n } of all) {
 		const where = regionOf(n.name);
@@ -497,7 +385,8 @@ async function localGroups(ui) {
 		const sample = speeds[n.id];
 		const row = h('label', { class: 'ow-pick' }, b, regionBadge(where),
 			h('span', {}, h('strong', {}, n.name), h('small', {}, [protocolNames[n.protocol] || n.protocol, several && (s.name || s.source)].filter(Boolean).join(' · '))),
-			sample?.latency ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample) }, sample.latency.delay_ms + ' ms') : h('span'));
+			sample?.latency ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample) }, sample.latency.delay_ms + ' ms')
+				: sample?.error ? h('span', { class: 'ow-latency', 'data-tone': 'bad' }, '未响应') : h('span'));
 		const choice = { b, row, text: (n.name + ' ' + (where?.name || '') + ' ' + (where?.code || '')).toLowerCase(), ref: { source: s.source, node: n.id } };
 		choices.push(choice);
 		regions.get(key).rows.push(choice);
@@ -506,66 +395,42 @@ async function localGroups(ui) {
 	const heads = blocks.map((r) => h('div', { class: 'ow-region-head' }, r.where ? regionBadge(r.where) : null, h('strong', {}, r.where?.name || '其他'), h('small', {})));
 	function counted() {
 		const n = choices.filter((c) => c.b.checked).length;
-		count.textContent = n ? '已选 ' + n + ' 个 · ' + kindNote[kind.value] : '至少选择一个节点';
+		hint.textContent = kindHint[kind.value];
+		count.textContent = n ? '已选 ' + n + ' 个' + (kind.value === 'fallback' ? ' · 按顺序转移' : '') : '至少选择一个节点';
 		blocks.forEach((r, i) => (heads[i].lastChild.textContent = '已选 ' + r.rows.filter((c) => c.b.checked).length + ' / ' + r.rows.length));
 	}
 	function draw() {
 		const q = query.value.trim().toLowerCase();
-		members.replaceChildren(...blocks.flatMap((r, i) => {
+		picker.replaceChildren(...blocks.flatMap((r, i) => {
 			const rows = r.rows.filter((c) => !q || c.text.includes(q));
 			return rows.length ? [heads[i], ...rows.map((c) => c.row)] : [];
 		}));
-		if (!members.firstChild) members.append(h('p', { class: 'ow-empty' }, '没有匹配的节点'));
+		if (!picker.firstChild) picker.append(h('p', { class: 'ow-empty' }, '没有匹配的节点'));
 	}
 	query.addEventListener('input', draw);
-	const fill = (g) => {
-		title.value = g?.name || '';
-		kind.value = g?.kind || 'selector';
-		for (const { b, ref } of choices)
-			b.checked = !!g?.members.some((r) => r.node === ref.node && r.source === ref.source);
-		remove.hidden = !g;
-		cancel.hidden = !!g;
-		confirm.textContent = g ? '保存' : '创建';
-		counted();
-	};
-	const edit = existing.length
-		? select('本地策略组', [['', '新建策略组'], ...existing.map((g) => [g.id, g.name])], existing[0].id, (id) => fill(existing.find((x) => x.id === id)))
-		: null;
-	const apply = async (groups) => {
-		await ui.run('policy', { revision: ui.status.intent.revision, policy: { ...policy, groups } });
-		d.close();
-		await ui.refresh();
-	};
-	// Deleting asks first.
-	const remove = ui.button('删除', async () => {
-		if (!edit?.value) return;
-		const name = existing.find((x) => x.id === edit.value)?.name || '';
-		await ui.confirm('删除本地策略组', '删除本地策略组「' + name + '」。', '删除', () => apply(existing.filter((x) => x.id !== edit.value)));
-	}, 'ow-quiet-danger');
-	// A new group pairs 创建 with 取消; an existing one 保存 with 删除.
-	const cancel = ui.button('取消', () => d.close());
-	const confirm = ui.button('创建', async () => {
+	title.value = g?.name || '';
+	kind.value = g?.kind || 'selector';
+	for (const { b, ref } of choices) b.checked = !!g?.members.some((r) => r.node === ref.node && r.source === ref.source);
+	const save = ui.button(g ? '保存' : '创建', async () => {
 		if (!title.reportValidity()) return;
 		const selected = choices.filter((c) => c.b.checked).map((c) => c.ref);
 		if (!selected.length) throw Error('请至少选择一个节点');
-		const id =
-			edit?.value ||
-			'local:' + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(16)).join('');
-		const group = { id, name: title.value.trim(), members: selected };
-		if (kind.value !== 'selector') group.kind = kind.value;
-		await apply([...existing.filter((x) => x.id !== id), group]);
+		const groupId = g?.id || 'local:' + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(16)).join('');
+		const next = { id: groupId, name: title.value.trim(), members: selected };
+		if (kind.value !== 'selector') next.kind = kind.value;
+		await ui.run('policy', { revision: ui.status.intent.revision, policy: { ...policy, groups: [...existing.filter((x) => x.id !== groupId), next] } });
+		d.close();
+		await ui.refresh();
 	}, 'ow-primary');
-	const form = h(
-		'div',
-		{ class: 'ow-stack' },
-		edit && field('策略组', edit, '选「新建策略组」新增一个'),
-		h('div', { class: 'ow-field-pair' }, field('名称', title), field('选择方式', kind)),
-		h('div', { class: 'ow-field' }, h('span', { class: 'ow-row' }, '节点', count), query, members),
-		ui.foot(remove, cancel, confirm),
-	);
-	fill(existing[0]);
+	const form = h('div', { class: 'ow-stack' },
+		h('div', { class: 'ow-field-pair' }, field('名称', title), field('类型', kind)),
+		hint,
+		h('div', { class: 'ow-field' }, h('span', { class: 'ow-row' }, '节点', count), query, picker),
+		ui.foot(g && ui.button('删除', () => removeLocal(ui, g.id, d), 'ow-text ow-quiet-danger'), ui.button('取消', () => d.close()), save));
+	counted();
 	draw();
-	const d = existing.length
-		? ui.dialog('本地策略组', form)
-		: ui.dialog('新建本地策略组', form, { description: '只在这台路由器上生效，订阅更新时保留' });
+	const d = ui.dialog(g ? '编辑本地策略组' : '新建本地策略组', form, {
+		size: 'l',
+		description: g ? g.name + ' · ' + kindTitle[g.kind || 'selector'] : '只在这台路由器上生效，订阅更新时保留',
+	});
 }

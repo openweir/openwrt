@@ -100,13 +100,15 @@ export function fixture(empty = false, preparing = false) {
 				network: 'tcp',
 				rule: 'domain_suffix',
 				result: 'traffic_observed',
+				download: 412 * 2 ** 20,
+				upload: 3.1 * 2 ** 20,
 			},
 			// The router's rules: a mainland name the proxy must carry, a mainland name, and QUIC
 			// that would leave through the proxy, refused (router config.go).
 			{
 				id: 'c-play', created_at: Date.now(), device: '192.168.1.31', destination: 'play.googleapis.cn:443',
 				chain: [nodes[1].id, 'group:watch'], outbound: nodes[1].id, network: 'tcp',
-				rule: 'RuleSet,openweir-cn-proxied', result: 'traffic_observed',
+				rule: 'RuleSet,openweir-cn-proxied', result: 'traffic_observed', download: 86 * 2 ** 10, upload: 4 * 2 ** 10,
 			},
 			{
 				id: 'c-cn', created_at: Date.now(), device: '192.168.1.31', destination: 'www.baidu.com:443',

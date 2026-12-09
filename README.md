@@ -37,11 +37,11 @@ Later updates install from LuCI with **Check for updates**. Removing the package
 
 The pages are in Chinese; this guide gives their names in English.
 
-1. Open **Services → OpenWeir**; the first-use dialog prepares the core.
-2. Add a subscription under **Subscriptions**.
-3. Start the proxy on **Overview**.
+1. Open **Services → OpenWeir**; the setup checks the router, adds your first subscription and connects.
+2. Add more under **Subscriptions**.
+3. Switch the proxy on and off, and pick nodes, on **Home**.
 
-If the start is refused, **Check environment** tells you why.
+If the start is refused, **Check environment** under **Settings** tells you why. The pages follow the LuCI theme, light or dark.
 
 ## FAQ
 
@@ -53,9 +53,9 @@ If the start is refused, **Check environment** tells you why.
 
 **My subscription has no rules, or some don't work.** Each subscription's **Routing rules** setting defaults to the subscription's own rules and switches to the built-in rules when it has none, has no final MATCH, or more than 10% can't be used. You can also always use the built-in rules.
 
-**What does the overview contact?** To show the exit IP and its country it asks `www.cloudflare.com/cdn-cgi/trace`, through the proxy while connected and directly otherwise, at most every two minutes and only while the OpenWeir pages are open. The map is drawn locally.
+**What does the home page contact?** To show the exit IP and its country it asks `www.cloudflare.com/cdn-cgi/trace`, through the proxy while connected and directly otherwise, at most every two minutes and only while the OpenWeir pages are open. The map is drawn locally.
 
-**Something is wrong.** Check the **Logs** and **Connections** pages; **Export diagnostics** saves a redacted report for an issue.
+**Something is wrong.** Check **Activity**, under **Connections** and **Logs**; **Export diagnostics** saves a redacted report for an issue.
 
 ## Building
 

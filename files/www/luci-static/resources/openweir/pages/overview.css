@@ -1,34 +1,31 @@
-/* Overview: the map card on top, the routes and subscriptions under it, then devices and the
-   settings cards. Cards in one row share its height. */
-.ow .ow-overview {
-	gap: 20px;
-}
-.ow .ow-dashboard {
+/* 首页: the policy panel against the rail; beside it the map card, which is the switch, over a row of
+   summaries. The map fills what the summaries leave of the screen. */
+.ow .ow-home {
 	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 16px;
-	align-items: stretch;
+	grid-template-columns: 360px minmax(0, 1fr);
 	min-width: 0;
 }
-.ow .ow-dashboard-top > .ow-route-card {
-	grid-column: span 2;
-}
-.ow .ow-dashboard-top > .ow-sources:only-child {
-	grid-column: 1 / -1;
-}
-.ow .ow-dashboard > .ow-devices {
-	grid-row: span 2;
+.ow .ow-home-main {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	min-width: 0;
+	min-height: max(620px, calc(100vh - 48px));
+	padding: 20px 24px 24px;
 }
 .ow .ow-phone-only {
 	display: none;
 }
 
-/* ---- The map card: the state over a map, the way out in a panel, the checks under it -------- */
+/* ---- The map card: the state over a map, the way out in a frosted panel ------------------------ */
 .ow .ow-map-card {
-	padding: 0;
-	gap: 0;
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	min-height: 460px;
 	overflow: hidden;
 	border-radius: 16px;
+	box-shadow: 0 0 0 1px var(--ow-line);
 }
 .ow .ow-map-card[data-tone='good'] {
 	--ow-tone: var(--ow-success-text);
@@ -52,12 +49,9 @@
 }
 .ow .ow-map {
 	position: relative;
-	height: 400px;
+	flex: 1;
 	overflow: hidden;
 	background: var(--ow-sea);
-}
-.ow .ow-map:not(:has(.ow-map-node)) {
-	height: 330px;
 }
 .ow .ow-map-svg {
 	position: absolute;
@@ -111,7 +105,7 @@
 	flex-direction: column;
 	align-items: flex-start;
 	gap: 6px;
-	max-width: 640px;
+	max-width: min(640px, calc(100% - 300px));
 }
 .ow .ow-map-card .ow-map-title {
 	display: flex;
@@ -161,6 +155,12 @@
 	color: inherit;
 	font-size: 12px;
 }
+/* What floats over the map is frosted glass. */
+.ow :is(.ow-map-stats, .ow-map-panel) {
+	background: var(--ow-frost);
+	-webkit-backdrop-filter: blur(14px) saturate(1.6);
+	backdrop-filter: blur(14px) saturate(1.6);
+}
 .ow .ow-map-stats {
 	position: absolute;
 	top: 20px;
@@ -171,10 +171,12 @@
 	margin: 0;
 	padding: 12px 14px;
 	border-radius: 10px;
-	background: color-mix(in srgb, var(--ow-base) 88%, transparent);
-	box-shadow: 0 0 0 1px var(--ow-line), 0 8px 24px rgb(0 0 0 / 0.25);
+	box-shadow: 0 0 0 1px var(--ow-frost-line), 0 8px 24px rgb(0 0 0 / 0.25);
 	font-size: 13px;
 	font-variant-numeric: tabular-nums;
+}
+.ow:not([data-scheme='dark']) .ow-map-stats {
+	box-shadow: 0 0 0 1px var(--ow-frost-line), 0 8px 24px rgb(0 0 0 / 0.1);
 }
 .ow .ow-map-stats > div {
 	display: flex;
@@ -191,24 +193,31 @@
 }
 .ow .ow-map-panel {
 	position: absolute;
-	left: 24px;
+	left: 50%;
 	bottom: 24px;
+	transform: translateX(-50%);
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	width: 400px;
+	width: min(420px, calc(100% - 48px));
 	padding: 16px;
 	border-radius: 14px;
-	background: var(--ow-base);
-	box-shadow: 0 0 0 1px var(--ow-line), 0 16px 40px rgb(0 0 0 / 0.35);
+	box-shadow: 0 0 0 1px var(--ow-frost-line), 0 16px 40px rgb(0 0 0 / 0.35);
 }
-.ow .ow-map-panel:not(:has(.ow-map-node)) {
-	bottom: 20px;
+.ow:not([data-scheme='dark']) .ow-map-panel {
+	box-shadow: 0 0 0 1px var(--ow-frost-line), 0 12px 32px rgb(0 0 0 / 0.12);
 }
-@media (prefers-color-scheme: light) {
-	.ow .ow-map-panel {
-		box-shadow: 0 0 0 1px var(--ow-line), 0 12px 32px rgb(0 0 0 / 0.12);
-	}
+.ow .ow-map-panel .ow-segment {
+	background: var(--ow-frost-fill);
+	box-shadow: inset 0 0 0 1px var(--ow-frost-line);
+}
+.ow .ow-map-panel .ow-segment > button[aria-pressed='true'] {
+	background: var(--ow-frost-on);
+	box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
+}
+.ow .ow-map-panel .ow-region {
+	background: var(--ow-frost-fill);
+	box-shadow: inset 0 0 0 1px var(--ow-frost-line);
 }
 .ow .ow-map-node {
 	display: flex;
@@ -247,6 +256,8 @@
 	height: 40px;
 	gap: 8px;
 	border-radius: 8px;
+	background: var(--ow-frost-fill);
+	box-shadow: inset 0 0 0 1px var(--ow-frost-line);
 }
 .ow button.ow-map-action.ow-map-primary {
 	background: var(--ow-brand);
@@ -264,422 +275,170 @@
 	cursor: default;
 }
 
-/* ---- Routes ----------------------------------------------------------------------------------- */
-.ow .ow-routes {
+/* ---- Summaries: the subscription, the devices, connectivity, and on a wide screen updates -------- */
+.ow .ow-summary {
+	flex: none;
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 8px;
-	align-content: start;
+	gap: 12px;
 }
-.ow .ow-route,
-.ow button.ow-route {
+.ow .ow-summary-slot {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+.ow .ow-summary-slot > .ow-summary-card {
+	flex: 1;
+}
+.ow .ow-summary-card {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+	padding: 14px 16px;
+	border-radius: 14px;
+	background: var(--ow-base);
+	box-shadow: var(--ow-card-shadow);
+}
+.ow .ow-summary-head,
+.ow button.ow-summary-head {
 	display: flex;
 	align-items: center;
-	justify-content: flex-start;
-	gap: 10px;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 20px;
 	height: auto;
-	min-width: 0;
-	padding: 10px 12px;
-	border-radius: 12px;
-	background: var(--ow-recessed);
-	box-shadow: inset 0 0 0 1px var(--ow-hair);
+	padding: 0;
+	background: none;
+	box-shadow: none;
 	color: var(--ow-subtle);
+	font-size: 13px;
+	font-weight: 400;
 	text-align: left;
+}
+.ow button.ow-summary-head:hover {
+	background: none;
+	color: var(--ow-text);
+}
+.ow .ow-summary-head > span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ow .ow-summary-head > button {
+	margin: -4px 0;
+}
+.ow .ow-summary-figure {
+	color: var(--ow-strong);
+	font-size: 20px;
+	line-height: 26px;
+	font-weight: 600;
+}
+.ow .ow-summary-figure > small {
+	font-size: 13px;
 	font-weight: 400;
 }
-.ow button.ow-route:hover {
-	background: color-mix(in srgb, var(--ow-recessed), var(--ow-strong) 5%);
+.ow .ow-summary-card .ow-meter {
+	height: 5px;
 }
-.ow button.ow-route[aria-pressed='true'] {
-	background: var(--ow-brand-tint);
-	box-shadow: inset 0 0 0 2px var(--ow-brand);
+.ow .ow-summary-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
 }
-.ow .ow-route > span:last-child {
-	display: grid;
-	gap: 1px;
-	min-width: 0;
-}
-.ow .ow-route strong {
-	color: var(--ow-strong);
-	font-size: 14px;
-	font-weight: 500;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.ow .ow-route small {
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.ow .ow-global-nodes {
-	max-height: 232px;
-	overflow-y: auto;
-	padding: 2px;
-}
-.ow .ow-direct-note {
-	font-size: 13px;
+.ow .ow-summary-extra {
+	display: none;
 }
 .ow .ow-checks {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 4px 12px;
+	font-size: 12px;
+}
+.ow .ow-check-item {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px 18px;
-	padding: 12px 20px;
-	border-top: 1px solid var(--ow-hair);
-	font-size: 13px;
-	font-variant-numeric: tabular-nums;
+	gap: 6px;
+	min-width: 0;
+	white-space: nowrap;
 	color: var(--ow-text);
 }
 .ow .ow-check-item > em {
-	font-style: normal;
-	color: var(--ow-subtle);
-}
-.ow .ow-check-item {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	white-space: nowrap;
-}
-.ow .ow-checks > button {
 	margin-left: auto;
-}
-.ow .ow-map-card > .ow-feedback:not(:empty) {
-	padding: 0 20px 12px;
-}
-
-/* ---- Subscriptions ---------------------------------------------------------------------------- */
-.ow .ow-sources {
-	gap: 12px;
-}
-.ow .ow-source-list {
-	display: flex;
-	flex-direction: column;
-	flex: 1 1 0;
-	min-height: 0;
-	overflow-y: auto;
-}
-.ow .ow-source-line {
-	display: flex;
-	align-items: flex-start;
-	gap: 12px;
-	padding: 10px 0;
-	border-top: 1px solid var(--ow-hair);
-}
-.ow .ow-source-line:first-child {
-	border-top: 0;
-	padding-top: 4px;
-}
-.ow .ow-source-line > .ow-avatar {
-	margin-top: -2px;
-}
-.ow .ow-source-info {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	flex: 1;
-	min-width: 0;
-}
-.ow .ow-source-head {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-	min-height: 21px;
-}
-.ow .ow-source-head > strong {
-	min-width: 0;
-	color: var(--ow-strong);
-	font-weight: 500;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.ow .ow-source-sub {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
 	color: var(--ow-subtle);
-	font-size: 12px;
+	font-style: normal;
 	font-variant-numeric: tabular-nums;
 }
-.ow .ow-source-mobile {
-	display: none;
-	position: relative;
+.ow .ow-check-item > em.ow-bad-text {
+	color: var(--ow-danger-text);
 }
-.ow .ow-source-mobile > summary {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	list-style: none;
-}
-.ow .ow-source-mobile > summary::-webkit-details-marker {
-	display: none;
-}
-.ow .ow-source-mobile .ow-source-info {
-	gap: 2px;
-}
-.ow .ow-source-mobile .ow-source-info > strong {
-	color: var(--ow-strong);
-	font-weight: 500;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.ow .ow-select-like {
-	display: inline-flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 6px;
-	flex: none;
-	height: 32px;
-	padding: 0 10px 0 12px;
-	border-radius: 10px;
-	background: var(--ow-recessed);
-	box-shadow: inset 0 0 0 1px var(--ow-hair);
-	color: var(--ow-strong);
-	font-size: 13px;
-}
-.ow .ow-select-like > .ow-icon {
-	color: var(--ow-subtle);
-}
-/* A menu, opened under its trigger. */
-.ow .ow-menu {
-	display: flex;
-	flex-direction: column;
-	padding: 6px;
-	border-radius: 12px;
-	background: var(--ow-base);
-	box-shadow: 0 0 0 1px var(--ow-line), var(--ow-shadow);
-}
-.ow .ow-source-mobile > .ow-menu {
-	position: absolute;
-	z-index: 5;
-	top: calc(100% + 18px);
-	left: -8px;
-	right: -8px;
-}
-.ow .ow-menu > hr {
-	height: 1px;
-	margin: 4px 6px;
-	border: 0;
-	background: var(--ow-hair);
-}
-.ow .ow-menu button.ow-menu-item {
-	justify-content: space-between;
-	height: 34px;
-	padding: 0 10px;
-	border-radius: 8px;
-	background: transparent;
-	box-shadow: none;
-	color: var(--ow-strong);
-	font-weight: 400;
-	text-align: left;
-}
-.ow .ow-menu button.ow-menu-item:hover,
-.ow .ow-menu button.ow-menu-item[aria-checked='true'] {
-	background: var(--ow-recessed);
-}
-.ow .ow-menu button.ow-menu-item > .ow-icon {
-	color: var(--ow-link);
+.ow .ow-check-item > .ow-spinner {
+	width: 10px;
+	height: 10px;
+	border-width: 1.5px;
 }
 
-/* ---- Devices ---------------------------------------------------------------------------------- */
-.ow .ow-device-toolbar {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	min-width: 0;
-}
-.ow .ow-device-toolbar > input[type='search'] {
-	flex: 1;
-}
-.ow .ow-device-list {
-	display: flex;
-	flex-direction: column;
-	min-height: 0;
-}
-.ow .ow-device-row {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	min-height: 52px;
-	padding: 8px 0;
-	border-top: 1px solid var(--ow-hair);
-}
-.ow .ow-device-list > .ow-device-row:first-child {
-	border-top: 0;
-}
-.ow .ow-device-name {
-	display: grid;
-	gap: 1px;
-	flex: 1;
-	min-width: 0;
-}
-.ow .ow-device-name > strong {
-	color: var(--ow-strong);
-	font-weight: 500;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.ow .ow-device-name > small {
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.ow .ow-device-row .ow-icon-button {
-	color: var(--ow-subtle);
-}
-.ow .ow-device-row + .ow-feedback:not(:empty) {
-	padding: 0 0 8px 18px;
-}
-
-/* ---- Settings cards --------------------------------------------------------------------------- */
-.ow .ow-settings {
-	gap: 8px;
-}
-.ow .ow-kv-list {
-	display: flex;
-	flex-direction: column;
-}
-.ow .ow-settings > button.ow-start {
-	align-self: flex-start;
-}
-.ow .ow-interval {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 6px;
-}
-.ow .ow-interval > .ow-feedback:not(:empty) {
-	flex-basis: 100%;
-}
-.ow .ow-kv .ow-segment.ow-sm:not(.ow-full) {
-	min-width: 112px;
-}
-.ow .ow-kv .ow-segment.ow-sm:not(.ow-full) > button {
-	flex: 1 1 0;
-}
-
-/* ---- DNS dialog -------------------------------------------------------------------------------- */
-.ow .ow-dns-presets {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-}
-.ow button.ow-chip {
-	height: 30px;
-	padding: 0 12px;
-	gap: 6px;
-	border-radius: 999px;
-	background: var(--ow-base);
-	box-shadow: inset 0 0 0 1px var(--ow-line);
-	color: var(--ow-strong);
-	font-size: 13px;
-	font-weight: 400;
-}
-.ow button.ow-chip[aria-pressed='true'] {
-	background: var(--ow-brand-tint);
-	box-shadow: inset 0 0 0 1px var(--ow-brand);
-	color: var(--ow-link);
-}
-.ow .ow-upstreams {
-	display: flex;
-	flex-direction: column;
-	padding: 4px 12px;
-	border-radius: 12px;
-	box-shadow: inset 0 0 0 1px var(--ow-line);
-}
-.ow .ow-upstream {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	min-height: 44px;
-	padding: 8px 0;
-	border-top: 1px solid var(--ow-hair);
-}
-.ow .ow-upstream:first-child {
-	border-top: 0;
-}
-.ow .ow-upstream > code {
-	flex: 1;
-	min-width: 0;
-	color: var(--ow-strong);
-	font-size: 13px;
-	overflow-wrap: anywhere;
-}
-.ow .ow-inline-field {
-	display: flex;
-	gap: 8px;
-}
-.ow .ow-inline-field > input {
-	flex: 1;
-}
-.ow .ow-warn-text {
-	color: var(--ow-warning-text);
-	font-size: 13px;
-}
-
-/* ---- Narrower panels: two columns, then one --------------------------------------------------- */
-@container (max-width: 960px) {
-	.ow .ow-dashboard {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+/* ---- Wide screens add a column for updates and widen the panel --------------------------------- */
+@container (min-width: 1700px) {
+	.ow .ow-home {
+		grid-template-columns: 400px minmax(0, 1fr);
 	}
-	.ow .ow-dashboard-top > * {
-		grid-column: 1 / -1;
+	.ow .ow-summary {
+		grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
 	}
-	.ow .ow-dashboard > .ow-devices {
-		grid-column: 1 / -1;
-		grid-row: auto;
+	.ow .ow-summary-extra {
+		display: flex;
 	}
-	.ow .ow-source-list {
+}
+
+/* ---- Narrower than the panel and the map side by side: the map, then the groups, then the
+   summaries, one under the other ------------------------------------------------------------------ */
+@container (max-width: 1099px) {
+	.ow .ow-home {
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+		padding: 20px 24px 24px;
+	}
+	.ow .ow-home-main {
+		display: contents;
+	}
+	.ow .ow-map-card {
+		order: -1;
 		flex: none;
-		max-height: 320px;
+		min-height: 0;
+	}
+	.ow .ow-map {
+		flex: none;
+		height: 460px;
+	}
+	.ow .ow-summary {
+		order: 1;
+	}
+}
+/* ---- Phone width ------------------------------------------------------------------------------- */
+@container (max-width: 650px) {
+	.ow .ow-home {
+		gap: 14px;
+		padding: 0;
+	}
+	.ow .ow-map {
+		height: 400px;
+	}
+	.ow .ow-summary {
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.ow .ow-map-stats {
 		display: none;
-	}
-}
-@container (min-width: 961px) {
-	/* The routes and the settings set each row's height; the lists beside them scroll. */
-	.ow .ow-dashboard-top > .ow-sources:has(.ow-source-list),
-	.ow .ow-dashboard > .ow-devices {
-		height: 0;
-		min-height: 100%;
-	}
-	.ow .ow-devices > .ow-device-list {
-		flex: 1 1 0;
-		overflow-y: auto;
-	}
-}
-@container (max-width: 760px) {
-	.ow .ow-routes {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-}
-@container (max-width: 650px) {
-	.ow .ow-overview {
-		gap: 12px;
-	}
-	.ow .ow-dashboard {
-		display: flex;
-		flex-direction: column;
-		gap: 12px;
-	}
-	/* On a phone the map card fills the width, with the subscription straight under it. */
-	.ow .ow-dashboard-top > .ow-sources {
-		order: -1;
-	}
-	.ow .ow-map {
-		height: 430px;
 	}
 	.ow .ow-map-status {
 		top: 16px;
 		left: 16px;
 		right: 16px;
-		gap: 4px;
+		max-width: none;
 	}
 	.ow .ow-map-card .ow-map-title {
 		gap: 8px;
@@ -687,8 +446,8 @@
 		line-height: 30px;
 	}
 	.ow .ow-map-title > .ow-icon {
-		width: 26px;
-		height: 26px;
+		width: 24px;
+		height: 24px;
 	}
 	.ow .ow-map-line {
 		font-size: 13px;
@@ -698,63 +457,17 @@
 		right: 12px;
 		bottom: 12px;
 		width: auto;
+		transform: none;
 		gap: 10px;
 		padding: 14px;
-	}
-	.ow .ow-map-panel .ow-segment > button {
-		height: 24px;
-		font-size: 12px;
 	}
 	.ow button.ow-map-action {
 		height: 38px;
 	}
-	.ow .ow-phone-only {
-		display: inline;
-	}
 	.ow .ow-wide-only {
 		display: none;
 	}
-	.ow .ow-routes:not(.ow-global-nodes) {
-		grid-template-columns: minmax(0, 1fr);
-	}
-	.ow .ow-routes:not(.ow-global-nodes) > .ow-route:nth-child(n + 5) {
-		display: none;
-	}
-	.ow .ow-checks {
-		gap: 8px 16px;
-		padding: 12px 16px;
-	}
-	.ow .ow-check-item:is([data-probe='netease'], [data-probe='youtube']) {
-		display: none;
-	}
-	.ow .ow-checks > button {
-		margin-left: 0;
-	}
-	.ow .ow-map-card > .ow-feedback:not(:empty) {
-		padding: 0 16px 12px;
-	}
-	/* On a phone the subscription card shows only its menu, and its line above it: empty, the line
-	   is hidden only visually, so a notice written into it is announced (Inline feedback). */
-	.ow .ow-sources:has(.ow-source-mobile) {
-		padding: 12px 16px;
-	}
-	.ow .ow-sources:has(.ow-source-mobile) > :not(.ow-source-mobile):not(.ow-feedback) {
-		display: none;
-	}
-	.ow .ow-source-mobile {
-		display: block;
-	}
-	.ow .ow-device-toolbar > input[type='search'] {
-		display: none;
-	}
-	.ow .ow-device-toolbar > .ow-segment {
-		display: flex;
-		flex: 1;
-	}
-	.ow .ow-device-toolbar > .ow-segment > button {
-		flex: 1 1 0;
-	}
-	.ow .ow-devices {
-		gap: 10px;
+	.ow .ow-phone-only {
+		display: inline;
 	}
 }

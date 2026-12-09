@@ -1,25 +1,30 @@
 import { h, card, knownNames, pages, feedback, feedbackFor, say, hush, diagnosticMessage, nameMembers, logo, icon, emptyState } from './dom.js';
 import { overview } from './pages/overview.js';
-import { proxy } from './pages/proxy.js';
 import { subscriptions } from './pages/sources.js';
 import { rules } from './pages/rules.js';
+import { devices } from './pages/devices.js';
 import { records } from './pages/records.js';
+import { settings } from './pages/settings.js';
 
+// The pages: [name in the rail, the page, its icon]. 连接 and 日志 are the two tabs of 活动.
 const views = {
-	overview: ['概览', overview, 'home'],
-	proxy: ['代理', proxy, 'globe'],
+	overview: ['首页', overview, 'shield'],
 	subscriptions: ['订阅', subscriptions, 'link'],
 	rules: ['规则', rules, 'branch'],
-	logs: ['日志', records, 'file'],
-	connections: ['连接记录', records, 'pulse'],
+	devices: ['设备', devices, 'monitor'],
+	connections: ['活动', records, 'pulse'],
+	logs: ['活动', records, 'pulse'],
+	settings: ['设置', settings, 'gear'],
 };
+const railPages = ['overview', 'subscriptions', 'rules', 'devices', 'connections', 'settings'];
+const activity = new Set(['connections', 'logs']);
 const aliases = {
-	nodes: 'proxy',
-	groups: 'proxy',
-	subscriptions: 'subscriptions',
+	home: 'overview',
+	proxy: 'overview',
+	nodes: 'overview',
+	groups: 'overview',
 	subs: 'subscriptions',
-	devices: 'overview',
-	settings: 'overview',
+	activity: 'connections',
 	events: 'logs',
 };
 function route() {
@@ -31,19 +36,36 @@ function route() {
 	const page = aliases[key] || key;
 	return { page: Object.hasOwn(views, page) ? page : 'overview', detail };
 }
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+// Light or dark follows LuCI's theme: the flag a theme such as Bootstrap sets on the page, else the
+// colour the theme paints behind the plugin, else the system's preference.
+function themeScheme(root) {
+	const flag = document.documentElement.getAttribute('data-darkmode');
+	if (flag === 'true' || flag === 'false') return flag === 'true' ? 'dark' : 'light';
+	for (let el = root.parentElement; el; el = el.parentElement) {
+		const c = getComputedStyle(el).backgroundColor.match(/^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/);
+		if (!c || (c[4] !== undefined && Number(c[4]) < 0.5)) continue;
+		const [r, g, b] = c.slice(1, 4).map(Number);
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128 ? 'dark' : 'light';
+	}
+	return systemDark.matches ? 'dark' : 'light';
+}
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export function mount(root, invoke) {
 	root.className = 'ow';
-	const nav = h('nav', { 'aria-label': 'OpenWeir', class: 'ow-nav' });
+	const items = h('div', { class: 'ow-rail-items' });
+	const nav = h('nav', { class: 'ow-rail', 'aria-label': 'OpenWeir' }, h('div', { class: 'ow-rail-mark' }, logo(22), h('strong', {}, 'OpenWeir')), items);
+	for (const page of railPages)
+		items.append(h('a', { href: '#' + page, class: page === 'settings' ? 'ow-rail-foot' : null, 'data-page': page }, icon(views[page][2], 18), h('span', {}, views[page][0])));
 	const main = h('div', { class: 'ow-main' });
 	const alert = h('div', { class: 'ow-alert', role: 'status', hidden: true });
 	const toasts = h('div', { class: 'ow-toasts', role: 'status' });
-	const header = h('div', { class: 'ow-header' }, h('div', { class: 'ow-brand' }, logo(26), h('h1', {}, 'OpenWeir')), nav);
-	for (const [page, [name, , mark]] of Object.entries(views)) nav.append(h('a', { href: '#' + page }, icon(mark, 16), name));
+	const pane = h('div', { class: 'ow-page' }, alert, main);
 	// 订阅 counts the subscriptions whose automatic update waits for a confirmation.
-	const pendingCount = h('span', { class: 'ow-count', 'aria-hidden': 'true', hidden: true }),
+	const pendingCount = h('em', { class: 'ow-count', 'aria-hidden': 'true', hidden: true }),
 		pendingNote = h('span', { id: 'ow-pending-note', hidden: true });
-	nav.querySelector('a[href="#subscriptions"]').append(pendingCount, pendingNote);
+	items.querySelector('a[href="#subscriptions"]').append(pendingCount);
+	nav.append(pendingNote);
 	function countPending(sources) {
 		const n = sources.filter((s) => !s.revoked && s.pending_update?.code === 'confirmation_required').length;
 		pendingCount.textContent = n || '';
@@ -53,7 +75,16 @@ export function mount(root, invoke) {
 		if (n) link.setAttribute('aria-describedby', pendingNote.id);
 		else link.removeAttribute('aria-describedby');
 	}
-	root.replaceChildren(header, alert, main, toasts);
+	root.replaceChildren(h('div', { class: 'ow-frame' }, nav, pane), toasts);
+	const paintScheme = () => {
+		const scheme = themeScheme(root);
+		if (root.dataset.scheme !== scheme) root.dataset.scheme = scheme;
+	};
+	paintScheme();
+	const themeWatch = new MutationObserver(paintScheme);
+	themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-darkmode', 'class', 'style'] });
+	if (document.body) themeWatch.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
+	systemDark.addEventListener('change', paintScheme);
 	let scope,
 		disconnected = false,
 		noticeTimer,
@@ -95,13 +126,14 @@ export function mount(root, invoke) {
 			throw new Error(v?.error || '路由器未返回结果');
 		return v;
 	};
-	// The banner under the header says what happened; while a dialog is open its error goes to the
-	// alert bar at the top of the dialog instead.
-	const notify = (message, tone = 'error') => {
+	// The banner under the page's head says what happened; while a dialog is open its error goes to
+	// the warning bar at the top of the dialog instead, with 重试 when the press that failed can run again.
+	const notify = (message, tone = 'error', retry = null) => {
 		if (disconnected) return;
 		const open = [...root.querySelectorAll('dialog[open]')].pop();
 		const target = (tone === 'error' && open?.querySelector('.ow-modal-status')) || alert;
-		target.textContent = String(message);
+		if (target !== alert && retry) target.replaceChildren(h('span', { class: 'ow-banner-text' }, String(message)), button('重试', retry));
+		else target.textContent = String(message);
 		target.hidden = false;
 		if (target !== alert) return;
 		alert.dataset.tone = tone === 'done' ? 'info' : tone;
@@ -152,7 +184,7 @@ export function mount(root, invoke) {
 		if (line?.isConnected) {
 			say(line, message, { control });
 			keep(line, message, 'error');
-		} else notify(message);
+		} else notify(message, 'error', open && control.isConnected && !control.closest('.ow-modal-head') ? () => control.isConnected && control.click() : null);
 	}
 	// After an action re-rendered the page, its outcome goes to the line now registered under the
 	// first key the page has; a key registered as covered means the page already shows it.
@@ -173,7 +205,7 @@ export function mount(root, invoke) {
 		el.addEventListener('click', async (ev) => {
 			// A control the view marks aria-disabled stays focusable and ignores presses, as it
 			// does while its own action runs.
-			if (el.disabled || el.hasAttribute('aria-busy') || el.getAttribute('aria-disabled') === 'true') {
+			if (el.disabled || el.hasAttribute('aria-busy') || el.getAttribute('aria-disabled') === 'true' || held(el)) {
 				ev.preventDefault();
 				return;
 			}
@@ -209,26 +241,61 @@ export function mount(root, invoke) {
 		if (!key || (active && active !== document.body) || root.querySelector('dialog[open]')) return;
 		scope.querySelector('[data-focus-key="' + CSS.escape(key) + '"]')?.focus({ preventScroll: true });
 	}
-	// A dialog: the title with an optional description, the close button, then the body, whose
-	// errors show in the alert bar at its top. size is '' (400px), 'wide' (512px) or 'narrow' (340px).
-	function dialog(title, body, { description = '', size = '' } = {}) {
+	// While a dialog's main button runs, the dialog stays: its other buttons, Esc and the backdrop wait.
+	const held = (el) => {
+		const d = el.closest('dialog.ow-modal');
+		return !!d && el.closest('.ow-modal-foot, .ow-modal-head') !== null && !!d.querySelector('.ow-modal-foot [aria-busy="true"]') && !el.hasAttribute('aria-busy');
+	};
+	// A dialog's head: the back arrow of a flow's later steps, the title, a line under it or the flow's
+	// steps, and × unless the dialog asks a question.
+	function dialogHead(d, { title, description = '', steps = null, back = null, question = false }) {
+		const text = h('div', {}, h('h2', {}, title),
+			steps && h('div', { class: 'ow-steps' },
+				h('span', { 'aria-hidden': 'true' }, ...Array.from({ length: steps.of }, (_, i) => h('i', { class: i < steps.at ? 'on' : null }))),
+				h('span', {}, '第 ' + steps.at + ' 步，共 ' + steps.of + ' 步' + (steps.name ? ' · ' + steps.name : ''))),
+			description && h('p', {}, description));
+		const head = h('div', { class: 'ow-modal-head' });
+		if (back) {
+			const b = button('', back, 'ow-back');
+			b.append(icon('back', 16, 2));
+			b.setAttribute('aria-label', '返回');
+			head.append(b);
+		}
+		head.append(text);
+		if (!question) {
+			const close = button('', () => d.close(), 'ow-close');
+			close.append(icon('x', 16, 2));
+			close.setAttribute('aria-label', '关闭');
+			head.append(close);
+		}
+		d.setAttribute('aria-label', title);
+		return head;
+	}
+	// A dialog: size is 's' (400px, a question), '' (480px, a form) or 'l' (600px, a list or a flow).
+	// Its errors show in the warning bar at the top of its body. d.head() redraws the head for the
+	// next step of a flow; on a phone the dialog is a sheet that a drag down closes.
+	function dialog(title, body, { description = '', size = '', steps = null, back = null, question = false } = {}) {
 		// Closed, a dialog returns focus to the control that opened it, or, when a redraw meanwhile
 		// replaced that control, to the one drawn in its place.
 		const opener = document.activeElement,
 			openerKey = opener?.dataset?.focusKey;
-		const close = button('', () => d.close(), 'ow-close');
-		close.append(icon('x', 16, 2));
-		const d = h(
-			'dialog',
-			{ class: 'ow-modal' + (size ? ' ow-' + size : ''), 'aria-label': title },
-			h('div', { class: 'ow-modal-head' }, h('div', {}, h('h2', {}, title), description && h('p', {}, description)), close),
-			h('div', { class: 'ow-modal-body' }, h('p', { class: 'ow-modal-status', role: 'alert', hidden: true }), body),
-		);
-		close.setAttribute('aria-label', '关闭');
+		const d = h('dialog', { class: 'ow-modal' + (size ? ' ow-' + size : '') });
+		const grip = h('div', { class: 'ow-sheet-grip', 'aria-hidden': 'true' });
+		let head = dialogHead(d, { title, description, steps, back, question });
+		d.append(grip, head, h('div', { class: 'ow-modal-body' }, h('p', { class: 'ow-modal-status', role: 'alert', hidden: true }), body));
+		d.head = (options) => {
+			const next = dialogHead(d, { title, ...options });
+			head.replaceWith(next);
+			head = next;
+		};
 		// Opened, the dialog itself takes the focus: Tab goes on to its controls.
 		d.setAttribute('autofocus', '');
 		d.tabIndex = -1;
 		root.append(d);
+		const busy = () => !!d.querySelector('.ow-modal-foot [aria-busy="true"]');
+		d.addEventListener('cancel', (e) => {
+			if (busy()) e.preventDefault();
+		});
 		d.addEventListener('close', () => {
 			d.remove();
 			if (openerKey && !opener.isConnected) refocus(main, openerKey);
@@ -248,27 +315,166 @@ export function mount(root, invoke) {
 			pressed = outside(e) && performance.now() - opened > 400;
 		});
 		d.addEventListener('click', (e) => {
-			if (pressed && outside(e)) d.close();
+			if (pressed && outside(e) && !busy()) d.dispatchEvent(new Event('cancel', { cancelable: true })) && d.close();
 			pressed = false;
+		});
+		grip.addEventListener('pointerdown', (e) => {
+			const from = e.clientY;
+			grip.setPointerCapture(e.pointerId);
+			const move = (m) => {
+				d.style.translate = '0 ' + Math.max(0, m.clientY - from) + 'px';
+			};
+			grip.addEventListener('pointermove', move);
+			grip.addEventListener('pointerup', (u) => {
+				grip.removeEventListener('pointermove', move);
+				d.style.translate = '';
+				if (u.clientY - from > 80 && !busy() && d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close();
+			}, { once: true });
 		});
 		return d;
 	}
-	// The buttons at a dialog's foot, sharing its width.
+	// The buttons at a dialog's foot: 取消 and the main one on the right, a text button on the left.
 	const foot = (...buttons) => h('div', { class: 'ow-modal-foot' }, ...buttons);
-	// What deletes something or replaces the configuration asks first: 取消 on the left, the red
-	// action on the right. Resolves whether the action ran.
-	function confirm(title, text, label, handler, { tone = 'danger' } = {}) {
+	// Another view takes a dialog's place, at its width: a question asked from inside it, or what an
+	// action found. back(value) brings the dialog back, as Esc does, and settles ended with value.
+	function swap(within, { title, description = '', question = false, content }) {
+		const kept = [...within.childNodes],
+			asker = document.activeElement,
+			named = within.getAttribute('aria-label');
+		let settle;
+		const ended = new Promise((resolve) => (settle = resolve));
+		const back = (value = false) => {
+			within.replaceChildren(...kept);
+			within.setAttribute('aria-label', named);
+			within.removeEventListener('cancel', esc);
+			(asker?.isConnected ? asker : within).focus();
+			settle(value);
+		};
+		const esc = (e) => {
+			e.preventDefault();
+			if (!within.querySelector('.ow-modal-foot [aria-busy="true"]')) back();
+		};
+		within.addEventListener('cancel', esc);
+		within.replaceChildren(
+			h('div', { class: 'ow-sheet-grip', 'aria-hidden': 'true' }),
+			dialogHead(within, { title, description, question }),
+			h('div', { class: 'ow-modal-body' }, h('p', { class: 'ow-modal-status', role: 'alert', hidden: true }), ...content(back)),
+		);
+		within.focus();
+		return { back, ended, settle };
+	}
+	// What deletes something or replaces the configuration asks first: the question in a 400px dialog
+	// without ×, 取消 and the action sharing the width; red only for what cannot be had back. Asked
+	// from inside a dialog, the question takes that dialog's place and 取消 or Esc go back to it.
+	// Resolves whether the action ran.
+	function confirm(title, text, label, handler, { tone = 'danger', detail = null, within = document.activeElement?.closest?.('dialog.ow-modal[open]') } = {}) {
 		let accepted = false;
+		const act = (d) => button(label, async () => {
+			accepted = (await handler()) !== false;
+			d.close();
+		}, tone === 'danger' ? 'ow-danger' : 'ow-primary');
+		if (within) {
+			const view = swap(within, { title, description: text, question: true, content: (back) => [detail, foot(button('取消', () => back()), act(within))] });
+			within.addEventListener('close', () => view.settle(accepted), { once: true });
+			return view.ended;
+		}
 		const body = h('div', { class: 'ow-stack' });
-		const d = dialog(title, body, { description: text });
-		body.append(foot(
-			button('取消', () => d.close()),
-			button(label, async () => {
-				accepted = (await handler()) !== false;
-				d.close();
-			}, tone === 'danger' ? 'ow-danger' : 'ow-primary'),
-		));
+		const d = dialog(title, body, { description: text, size: 's', question: true });
+		body.append(...[detail, foot(button('取消', () => d.close()), act(d))].filter(Boolean));
 		return new Promise((resolve) => d.addEventListener('close', () => resolve(accepted), { once: true }));
+	}
+	// The rarer actions of a row or a card behind a button, ⋯ unless trigger says otherwise. items
+	// (or a function giving them when it opens) are [label, handler, { danger, disabled, checked,
+	// note }] or '-' for a line. An action's error is reported against the trigger.
+	function menu(label, items, { trigger = null } = {}) {
+		const t = trigger || h('button', { type: 'button', class: 'ow-more' }, icon('more', 16, 2.6));
+		if (!trigger) t.setAttribute('aria-label', label);
+		t.setAttribute('aria-haspopup', 'menu');
+		t.setAttribute('aria-expanded', 'false');
+		let list = null;
+		const close = (refocus = true) => {
+			if (!list) return;
+			list.remove();
+			list = null;
+			t.setAttribute('aria-expanded', 'false');
+			document.removeEventListener('pointerdown', away, true);
+			window.removeEventListener('scroll', drop, true);
+			window.removeEventListener('resize', drop);
+			if (refocus) t.focus({ preventScroll: true });
+		};
+		const away = (e) => {
+			if (list && !list.contains(e.target) && !t.contains(e.target)) close(false);
+		};
+		// The menu follows its button as the page scrolls, and goes once the button is out of view.
+		const place = () => {
+			if (!list) return;
+			const r = t.getBoundingClientRect(),
+				m = list.getBoundingClientRect();
+			if (r.bottom < 0 || r.top > innerHeight) return close(false);
+			const below = r.bottom + 6 + m.height <= innerHeight - 8;
+			list.style.top = (below ? r.bottom + 6 : Math.max(8, r.top - 6 - m.height)) + 'px';
+			list.style.left = Math.max(8, Math.min(r.right - m.width, innerWidth - 8 - m.width)) + 'px';
+		};
+		const drop = (e) => {
+			if (!list?.contains(e?.target)) place();
+		};
+		t.addEventListener('click', () => {
+			if (list) return close();
+			if (t.getAttribute('aria-disabled') === 'true' || t.disabled) return;
+			list = h('div', { class: 'ow-menu', role: 'menu', 'aria-label': label });
+			for (const item of typeof items === 'function' ? items() : items) {
+				if (!item) continue;
+				if (item === '-') {
+					list.append(h('hr'));
+					continue;
+				}
+				const [text, run, opts = {}] = item;
+				const b = h('button', { type: 'button', role: opts.checked == null ? 'menuitem' : 'menuitemradio', class: opts.danger ? 'ow-quiet-danger' : null, tabIndex: -1 }, text);
+				if (opts.checked != null) {
+					b.setAttribute('aria-checked', String(!!opts.checked));
+					if (opts.checked) b.append(icon('check', 16, 2));
+				}
+				if (opts.note) b.append(h('small', {}, opts.note));
+				if (opts.disabled) b.setAttribute('aria-disabled', 'true');
+				b.addEventListener('click', async () => {
+					if (opts.disabled) return;
+					close();
+					try {
+						await run();
+					} catch (e) {
+						if (e.name !== 'AbortError') report(t, e);
+					}
+				});
+				list.append(b);
+			}
+			list.addEventListener('keydown', (e) => {
+				const enabled = [...list.querySelectorAll('button:not([aria-disabled="true"])')];
+				const at = enabled.indexOf(document.activeElement);
+				const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: enabled.length - 1 }[e.key];
+				if (to != null) {
+					e.preventDefault();
+					enabled[(to + enabled.length) % enabled.length]?.focus();
+				} else if (e.key === 'Escape') {
+					e.preventDefault();
+					e.stopPropagation();
+					close();
+				} else if (e.key === 'Tab') close(false);
+			});
+			(t.closest('dialog[open]') || root).append(list);
+			place();
+			t.setAttribute('aria-expanded', 'true');
+			document.addEventListener('pointerdown', away, true);
+			window.addEventListener('scroll', drop, true);
+			window.addEventListener('resize', drop);
+			list.querySelector('button:not([aria-disabled="true"])')?.focus({ preventScroll: true });
+		});
+		t.addEventListener('keydown', (e) => {
+			if (e.key === 'ArrowDown' && !list) {
+				e.preventDefault();
+				t.click();
+			}
+		});
+		return t;
 	}
 	function go(page, detail = '') {
 		const dest = '#' + page + (detail ? '/' + encodeURIComponent(detail) : '');
@@ -325,10 +531,15 @@ export function mount(root, invoke) {
 		const controller = new AbortController();
 		scope = controller;
 		const { page, detail } = route();
-		for (const a of nav.children) {
-			if (a.hash === '#' + page) a.setAttribute('aria-current', 'page');
+		paintScheme();
+		for (const a of items.querySelectorAll('a')) {
+			const here = a.dataset.page === page || (a.dataset.page === 'connections' && activity.has(page));
+			if (here) a.setAttribute('aria-current', 'page');
 			else a.removeAttribute('aria-current');
 		}
+		// 活动 opens the tab last shown.
+		if (activity.has(page)) items.querySelector('a[data-page="connections"]').href = '#' + page;
+		pane.classList.toggle('ow-flush', page === 'overview');
 		main.setAttribute('aria-busy', 'true');
 		try {
 			const [status, sourceList] = await Promise.all([
@@ -349,6 +560,8 @@ export function mount(root, invoke) {
 				dialog,
 				foot,
 				confirm,
+				swap,
+				menu,
 				toast,
 				notify,
 				report,
@@ -470,6 +683,8 @@ export function mount(root, invoke) {
 		scope?.abort();
 		clearTimeout(noticeTimer);
 		observer.disconnect();
+		themeWatch.disconnect();
+		systemDark.removeEventListener('change', paintScheme);
 		window.removeEventListener('hashchange', changePage);
 	}
 	if (onceMounted) render();

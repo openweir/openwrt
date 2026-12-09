@@ -5,11 +5,13 @@ const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
 let outline;
 function land() {
 	if (outline) return outline;
-	let d = '', x = 0, y = 0, first = true, value = 0, shift = 0, pending = null;
+	// A ring cut at the antimeridian jumps a whole world between two points; it continues past the
+	// edge instead, into the copy of the world drawn beside this one.
+	let d = '', x = 0, y = 0, first = true, value = 0, shift = 0, pending = null, wrap = 0;
 	for (const ch of world) {
 		if (ch === '.') {
 			d += 'Z';
-			x = y = 0;
+			x = y = wrap = 0;
 			first = true;
 			continue;
 		}
@@ -23,10 +25,11 @@ function land() {
 			pending = step;
 			continue;
 		}
+		if (!first && Math.abs(pending) > 1800) wrap -= Math.sign(pending) * 3600;
 		x += pending;
 		y += step;
 		pending = null;
-		d += (first ? 'M' : 'L') + x + ' ' + y;
+		d += (first ? 'M' : 'L') + (x + wrap) + ' ' + y;
 		first = false;
 	}
 	return (outline = d);

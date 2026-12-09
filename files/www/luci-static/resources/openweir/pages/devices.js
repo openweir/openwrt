@@ -1,0 +1,101 @@
+import { h, icon, segment, attach, emptyState } from '../dom.js';
+import { focusKeys } from './settings.js';
+
+const ways = [['@proxy', '代理'], ['@direct', '直连']];
+const wayName = Object.fromEntries(ways);
+// The LAN's devices: whether each goes through the proxy, and the way to its connections. A device
+// without a choice of its own follows 新设备默认 and says so.
+export async function devices(ui) {
+	const intent = ui.status.intent,
+		policy = intent.policy || {};
+	const found = await ui.rpc('devices').catch(() => ({ unavailable: true, items: [] }));
+	const all = found.items || [];
+	const fallback = policy.default_direct ? '@direct' : '@proxy';
+	const own = (d) => policy.devices?.find((r) => r.address.toLowerCase() === d.mac.toLowerCase())?.target || '';
+	const effective = (d) => own(d) || fallback;
+	async function choose(d, target) {
+		if (target === fallback) target = '';
+		if (target === own(d)) return;
+		const rest = (policy.devices || []).filter((x) => x.address.toLowerCase() !== d.mac.toLowerCase());
+		if (target) rest.push({ address: d.mac, target });
+		await ui.run('policy', { revision: intent.revision, policy: { ...policy, devices: rest } });
+		await ui.refresh();
+	}
+	const online = all.filter((d) => d.reachability === 'reachable').length;
+	const defaults = focusKeys(segment(ui, '新设备默认', ways.map(([id, name]) => [id === '@direct' ? 'direct' : 'proxy', name]),
+		policy.default_direct ? 'direct' : 'proxy', async (v) => {
+			await ui.run('policy', { revision: intent.revision, policy: { ...policy, default_direct: v === 'direct' } });
+			await ui.refresh();
+		}, { size: 'sm' }), 'default');
+	const head = h('div', { class: 'ow-page-head' },
+		h('div', { class: 'ow-page-title' }, h('h1', {}, '设备'), h('span', { class: 'ow-page-note ow-num' }, '在线 ' + online + ' / ' + all.length)),
+		h('div', { class: 'ow-actions' }, h('span', { class: 'ow-default-label' }, '新设备默认'), defaults));
+	const headLine = ui.feedback(head);
+	if (found.unavailable)
+		return h('div', { class: 'ow-stack ow-devices-page' }, head, headLine,
+			emptyState({ icon: 'alert', title: '局域网接口尚未就绪', text: '路由器还在获取局域网地址', action: ui.button('重新检测', ui.refresh, 'ow-primary') }));
+	const state = (ui.memory.devices ||= { filter: 'all', query: '' });
+	const query = h('input', { type: 'search', class: 'ow-sm', placeholder: '搜索名称、IP 或 MAC', 'aria-label': '搜索设备', value: state.query });
+	const list = h('div', { class: 'ow-list ow-device-list' });
+	const filters = h('div', { class: 'ow-segment ow-sm', role: 'group', 'aria-label': '设备筛选' });
+	// A device's line follows its row through searches and filters.
+	const lines = new Map();
+	function policyControl(d) {
+		const name = d.name || d.mac;
+		if (own(d)) {
+			const seg = focusKeys(segment(ui, name + ' 的去向', ways, effective(d), (v) => choose(d, v), { size: 'sm' }), 'device:' + d.mac);
+			return seg;
+		}
+		const trigger = h('button', { type: 'button', class: 'ow-default-way', 'data-focus-key': 'way:' + d.mac }, '默认 · ' + wayName[fallback], icon('chevron', 12, 2));
+		trigger.setAttribute('aria-label', name + ' 的去向：默认（' + wayName[fallback] + '）');
+		return ui.menu(name + ' 的去向', () => ways.map(([id, text]) => [id === fallback ? text + '（默认）' : '只让这台设备' + text, () => choose(d, id), { checked: id === fallback }]), { trigger });
+	}
+	function row(d) {
+		const reachable = d.reachability === 'reachable';
+		const go = ui.button('', () => ui.go('connections', 'device:' + (d.addresses[0] || d.mac)), 'ow-icon-button ow-sm');
+		go.append(icon('right', 14, 2));
+		go.setAttribute('aria-label', '查看 ' + (d.name || d.mac) + ' 的连接');
+		go.dataset.focusKey = 'records:' + d.mac;
+		const item = h('div', { class: 'ow-device-row' },
+			h('span', { class: 'ow-dot' + (reachable ? ' good' : ''), 'aria-label': reachable ? '在线' : '离线', role: 'img' }),
+			h('strong', { class: 'ow-device-name' }, d.name || d.mac),
+			h('small', { class: 'ow-mono ow-device-address' }, d.addresses.join(' · ') || d.mac),
+			h('small', { class: 'ow-device-seen' }, reachable ? '' : '离线'),
+			h('span', { class: 'ow-device-way' }, policyControl(d)),
+			go);
+		if (!lines.has(d.mac)) lines.set(d.mac, ui.feedback());
+		return h('div', { class: 'ow-device' }, item, attach(item, lines.get(d.mac)));
+	}
+	function draw() {
+		const q = state.query.trim().toLowerCase();
+		const visible = all.filter((d) => {
+			const direct = effective(d) === '@direct';
+			return (!q || [d.name, d.mac, ...d.addresses].join(' ').toLowerCase().includes(q)) &&
+				(state.filter === 'all' || (state.filter === 'online' && d.reachability === 'reachable') ||
+					(state.filter === 'direct' && direct) || (state.filter === 'proxy' && !direct));
+		});
+		for (const b of filters.children) b.setAttribute('aria-pressed', String(b.dataset.value === state.filter));
+		list.replaceChildren(...visible.map(row));
+		if (!visible.length)
+			list.replaceChildren(all.length
+				? emptyState({ icon: 'search', title: '没有匹配的设备', text: '换个名称、IP 或筛选再试', flat: true })
+				: emptyState({ icon: 'monitor', title: '还没有局域网设备', text: '设备接入路由器后显示在这里', flat: true }));
+	}
+	for (const [id, text] of [['all', '全部'], ['online', '在线'], ['proxy', '代理'], ['direct', '直连']]) {
+		const b = ui.button(text, () => {
+			state.filter = id;
+			draw();
+		});
+		b.dataset.value = id;
+		filters.append(b);
+	}
+	query.addEventListener('input', () => {
+		state.query = query.value;
+		draw();
+	});
+	draw();
+	return h('div', { class: 'ow-stack ow-devices-page' }, head, headLine,
+		h('div', { class: 'ow-toolbar' }, filters, query),
+		list,
+		h('p', { class: 'ow-muted ow-page-foot' }, '没有单独设置的设备跟随「新设备默认」；点「默认 · ' + wayName[fallback] + '」可以给这台设备单独设置'));
+}
