@@ -3,20 +3,15 @@ package router
 import (
 	"github.com/openweir/openwrt/internal/control"
 	"slices"
-	"strings"
 )
 
-func (r *Records) Logs(offset, limit int, source, level, q string) []Event {
+func (r *Records) Logs(offset, limit int) []Event {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := []Event{}
-	limit = min(max(limit, 1), 100)
-	q = strings.ToLower(q)
+	limit = min(max(limit, 1), recordLimit)
 	for j := len(r.events) - 1; j >= 0 && len(out) < limit; j-- {
 		v := r.events[j]
-		if source != "" && v.Source != source || level != "" && v.Level != level || q != "" && !strings.Contains(strings.ToLower(v.Message), q) {
-			continue
-		}
 		if offset > 0 {
 			offset--
 			continue

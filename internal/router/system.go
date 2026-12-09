@@ -556,10 +556,12 @@ func (s *System) startMonitor(i Intent, n Network, key string) {
 	if !recording {
 		return
 	}
+	gen := s.records.Generation()
 	go func() {
 		client := control.Client{Secret: key}
 		for stream.Err() == nil {
-			_ = client.Connections(stream, s.records.pollWait, s.records.Observe)
+			observe, wait := s.records.Poller(gen)
+			_ = client.Connections(stream, wait, observe)
 			_ = ctxWait(stream, time.Second)
 		}
 	}()

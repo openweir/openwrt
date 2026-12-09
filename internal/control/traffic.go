@@ -115,10 +115,10 @@ func (c Client) Connections(ctx context.Context, wait func(context.Context) erro
 			active[item.ID] = item
 			old, ok := previous[item.ID]
 			switch {
-			case !ok || old.Result != item.Result || old.Outbound != item.Outbound || !slices.Equal(old.Chain, item.Chain):
+			case !ok || old.Outbound != item.Outbound || !slices.Equal(old.Chain, item.Chain):
 				record(item)
-			case old.Upload != item.Upload || old.Download != item.Download:
-				// Only the counters moved: this updates a kept record and never brings back a dropped one.
+			case old.Result != item.Result || old.Upload != item.Upload || old.Download != item.Download:
+				// Only the traffic moved: this updates a kept record and never brings back a dropped one.
 				record(Connection{ID: item.ID, Result: item.Result, Upload: item.Upload, Download: item.Download})
 			}
 		}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -85,20 +84,33 @@ func TestConnectionIsRecordedAgainAsItsTrafficGrows(t *testing.T) {
 	polls := 0
 	c := serveController(t, func(*http.Request) (int, string) {
 		polls++
-		download := []string{"5", "5", "40"}[min(polls, 3)-1]
+		if polls == 4 {
+			return 200, `{"connections":[]}`
+		}
+		download := []string{"5", "5", "40"}[polls-1]
 		return 200, `{"connections":[{"id":"flow","metadata":{"network":"tcp","sourceIP":"192.0.2.1","host":"example.org","destinationPort":"443"},"chains":["node-a","Proxy"],"rule":"Match","download":` + download + `}]}`
 	})
 	ctx, end := context.WithCancel(context.Background())
 	defer end()
-	var seen []uint64
+	var seen []Connection
 	wait := func(ctx context.Context) error {
-		if polls >= 3 {
+		if polls >= 4 {
 			end()
 		}
 		return ctx.Err()
 	}
-	_ = c.Connections(ctx, wait, func(v Connection) { seen = append(seen, v.Download) })
-	if !slices.Equal(seen, []uint64{5, 40}) {
-		t.Fatal(seen)
+	_ = c.Connections(ctx, wait, func(v Connection) { seen = append(seen, v) })
+	if len(seen) != 3 || seen[0].Download != 5 || seen[0].Destination != "example.org:443" {
+		t.Fatalf("%+v", seen)
+	}
+	// Traffic and the close come as updates alone, so a record the history has dropped
+	// cannot come back with them.
+	for _, v := range seen[1:] {
+		if v.ID != "flow" || v.Destination != "" || v.Created != 0 || v.Chain != nil {
+			t.Fatalf("an update carried the whole connection: %+v", v)
+		}
+	}
+	if seen[1].Download != 40 || seen[1].Closed != 0 || seen[2].Download != 40 || seen[2].Closed == 0 {
+		t.Fatalf("%+v", seen)
 	}
 }

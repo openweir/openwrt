@@ -46,7 +46,6 @@ var updaterReasons = map[string]bool{
 type request struct {
 	Method    string `json:"method,omitempty"`
 	scheduled bool
-	Level     string          `json:"level,omitempty"`
 	Query     string          `json:"query,omitempty"`
 	Revision  *uint64         `json:"revision,omitempty"`
 	Source    string          `json:"source,omitempty"`
@@ -245,7 +244,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		if r.Limit == 0 {
 			r.Limit = 50
 		}
-		return items(events.Logs(r.Offset, r.Limit, r.Source, r.Level, r.Query)), nil
+		return items(events.Logs(r.Offset, r.Limit)), nil
 	case "connections":
 		if r.Limit == 0 {
 			r.Limit = 50
@@ -331,7 +330,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			old, oldErr := router.ReadPreferences(ctx)
 			// The fields sent lie over the stored settings, so a change made elsewhere in between
 			// to another setting stays.
-			prefs := old.Clone()
+			prefs := old.AsStored(ctx)
 			if json.Unmarshal(r.Args, &prefs) != nil {
 				return nil, errors.New("invalid network preferences")
 			}
@@ -346,7 +345,8 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			}
 			// Refresh period and boot autostart are read when used;
 			// only settings that shape the takeover need a new start.
-			if oldErr != nil || !old.SameNetwork(prefs) {
+			now, nowErr := router.ReadPreferences(ctx)
+			if oldErr != nil || nowErr != nil || !old.SameNetwork(now) {
 				s.m.Refresh("")
 			}
 			return nil, nil

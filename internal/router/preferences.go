@@ -78,10 +78,22 @@ func (p Preferences) SameNetwork(o Preferences) bool {
 
 func validRegion(v string) bool { return v == BypassOff || v == BypassMainland || v == BypassOverseas }
 
-// SettleRegion turns the mainland switch a page from before region_bypass sends into the region
-// it asks for. Such a page left open across the upgrade sends back the saved region it read
-// along with its switch: when the two disagree and that region is still the saved one, the
-// switch is what changed.
+// AsStored is the base a page's change lies over: a copy of p, as ReadPreferences gave it, with
+// the DNS lists the router left at the built-in default and the mainland switch unset, so a save
+// keeps following the default and a missing or null field keeps the stored value. Decoding over
+// the copy leaves p as it was.
+func (p Preferences) AsStored(ctx context.Context) Preferences {
+	c := p.Clone()
+	c.BypassCN = nil
+	if uci(ctx, "dns_domestic") == "" {
+		c.DNSDomestic = nil
+	}
+	if uci(ctx, "dns_foreign") == "" {
+		c.DNSForeign = nil
+	}
+	return c
+}
+
 // Clone copies the lists and switches too, so decoding over the copy leaves p as it was.
 func (p Preferences) Clone() Preferences {
 	c := p
@@ -99,6 +111,10 @@ func (p Preferences) Clone() Preferences {
 	return c
 }
 
+// SettleRegion turns the mainland switch a page from before region_bypass sends into the region
+// it asks for. Such a page left open across the upgrade sends back the saved region it read
+// along with its switch: when the two disagree and that region is still the saved one, the
+// switch is what changed.
 func (p *Preferences) SettleRegion(saved Preferences) {
 	if p.BypassCN == nil {
 		return

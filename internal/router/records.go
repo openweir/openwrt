@@ -27,6 +27,8 @@ type Event struct {
 }
 type Records struct {
 	minTime     int64
+	gen         uint64 // counts the core's starts and stops; a poller of an earlier core records nothing
+	fetched     int64  // when the current core's poller last read a snapshot
 	source      string // the subscription the running core uses
 	recording   bool   // connection records are on; see Policy.RecordConnections
 	failures    uint64 // numbers the records of failed dials, which the core gives no ID
@@ -578,10 +580,57 @@ func deniedOperation(line string) string {
 	return capDetail(redact(strings.Join(parts, ": ")), 96)
 }
 
+// Generation names the running core for Poller.
+func (r *Records) Generation() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.gen
+}
+
+// Poller gives one run of the connection poller for the core of generation gen what it records
+// with and paces by. A run's first snapshot carries every open connection, some recorded by an
+// earlier run: of those the history no longer has, it adds only the ones opened after that run's
+// last read, so a reload or a lost API never brings back records dropped for newer ones. Once
+// the core starts again or stops, whatever the run still sends is dropped.
+func (r *Records) Poller(gen uint64) (observe func(control.Connection), wait func(context.Context) error) {
+	first := true
+	observe = func(c control.Connection) {
+		c = sliceConnection(c)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if gen != r.gen {
+			return
+		}
+		var after int64
+		if first {
+			after = max(r.fetched, 1)
+		}
+		r.observeLocked(c, after)
+	}
+	wait = func(ctx context.Context) error {
+		first = false
+		if e := r.pollWait(ctx); e != nil {
+			return e
+		}
+		r.mu.Lock()
+		if gen == r.gen {
+			r.fetched = time.Now().UnixMilli()
+		}
+		r.mu.Unlock()
+		return nil
+	}
+	return observe, wait
+}
+
 func (r *Records) Observe(c control.Connection) {
 	c = sliceConnection(c)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.observeLocked(c, 0)
+}
+
+// observeLocked adds a connection the history lacks only when it opened after the time after.
+func (r *Records) observeLocked(c control.Connection, after int64) {
 	if c.Created != 0 && c.Created <= r.minTime {
 		return
 	}
@@ -601,7 +650,7 @@ func (r *Records) Observe(c control.Connection) {
 		r.connections[idx] = old
 		return
 	}
-	if c.Created == 0 && c.Destination == "" {
+	if c.Created == 0 && c.Destination == "" || after != 0 && c.Created <= after {
 		return
 	}
 	r.insertLocked(c)
@@ -663,7 +712,7 @@ func (r *Records) insertLocked(c control.Connection) {
 func (r *Records) Connections(offset, limit int) []control.Connection {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	limit = min(max(limit, 1), 100)
+	limit = min(max(limit, 1), recordLimit)
 	offset = max(offset, 0)
 	out := []control.Connection{}
 	for j := len(r.connections) - 1 - offset; j >= 0 && len(out) < limit; j-- {
@@ -693,6 +742,7 @@ func (r *Records) CoreStopped() {
 }
 
 func (r *Records) endOpenLocked() {
+	r.gen++
 	now := time.Now().UnixMilli()
 	for i := range r.connections {
 		if c := &r.connections[i]; c.Closed == 0 && c.Result != "failed" {

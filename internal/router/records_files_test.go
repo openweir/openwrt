@@ -15,7 +15,7 @@ func TestCoreLogNamesDescriptorExhaustion(t *testing.T) {
 	for range 3 {
 		_, _ = sink.Write([]byte(`time="2026-11-22T06:00:00Z" level=warning msg="[TCP] dial @global (match Match/) 192.168.1.23:51234 --> ` + secret + `:443 error: dial tcp 203.0.113.9:443: socket: too many open files"` + "\n"))
 	}
-	logs := r.Logs(0, 10, "", "", "")
+	logs := r.Logs(0, 10)
 	if len(logs) != 1 || logs[0].Message != "core_file_limit_reached" || logs[0].Level != "warn" || logs[0].Count != 3 {
 		t.Fatal("repeats should fold into one entry", logs)
 	}
@@ -32,7 +32,7 @@ func TestCoreLogNamesDescriptorExhaustion(t *testing.T) {
 		r := NewRecords()
 		s := logSink{r: r}
 		_, _ = s.Write([]byte(line + "\n"))
-		if logs := r.Logs(0, 10, "", "", ""); len(logs) != 1 || logs[0].Message != "core_file_limit_reached" || logs[0].Level != "error" {
+		if logs := r.Logs(0, 10); len(logs) != 1 || logs[0].Message != "core_file_limit_reached" || logs[0].Level != "error" {
 			t.Fatal(line, logs)
 		}
 	}

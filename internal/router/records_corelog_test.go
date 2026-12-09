@@ -38,7 +38,7 @@ func TestCoreLogClassifiesMihomoLines(t *testing.T) {
 		r := NewRecords()
 		s := logSink{r: r}
 		_, _ = s.Write([]byte(c.line + "\n"))
-		logs := r.Logs(0, 10, "", "", "")
+		logs := r.Logs(0, 10)
 		if c.reason == "" {
 			if len(logs) != 0 {
 				t.Errorf("%s\n logged %+v", c.line, logs)
@@ -84,7 +84,7 @@ func TestCoreLogFoldsVaryingDetails(t *testing.T) {
 	for range 3 {
 		_, _ = s.Write([]byte(`level=warning msg="[CacheFile] skip storage for key k0: payload exceeds 1000 bytes"` + "\n"))
 	}
-	logs := r.Logs(0, 100, "", "", "")
+	logs := r.Logs(0, 100)
 	total, plain := 0, 0
 	for _, e := range logs {
 		if e.Message != "core_diagnostic" {
@@ -195,7 +195,7 @@ func TestDeniedOperationRedacts(t *testing.T) {
 		r := NewRecords()
 		s := logSink{r: r}
 		_, _ = s.Write([]byte(c.line + "\n"))
-		logs := r.Logs(0, 10, "", "", "")
+		logs := r.Logs(0, 10)
 		if len(logs) != 1 || logs[0].Message != c.reason || logs[0].Detail != c.detail {
 			t.Errorf("%s\n got %+v\nwant %s %q", c.line, logs, c.reason, c.detail)
 		}
@@ -242,7 +242,7 @@ rip    0x47a1c1
 		r := NewRecords()
 		s := logSink{r: r}
 		_, _ = s.Write([]byte(c.report))
-		logs := r.Logs(0, 10, "", "", "")
+		logs := r.Logs(0, 10)
 		if c.reason == "" {
 			if len(logs) != 0 {
 				t.Errorf("a dump without its report logged %+v", logs)
@@ -257,7 +257,7 @@ rip    0x47a1c1
 	r := NewRecords()
 	s := logSink{r: r}
 	_, _ = s.Write([]byte("panic: boom\ngoroutine 1 [running]:\nlevel=error msg=\"cannot allocate memory\"\n"))
-	if logs := r.Logs(0, 10, "", "", ""); len(logs) != 2 || logs[0].Message != "core_out_of_memory" {
+	if logs := r.Logs(0, 10); len(logs) != 2 || logs[0].Message != "core_out_of_memory" {
 		t.Errorf("%+v", logs)
 	}
 }
@@ -294,7 +294,7 @@ func TestCoreLogNamesWhatFailedToStart(t *testing.T) {
 		r := NewRecords()
 		s := logSink{r: r}
 		_, _ = s.Write([]byte(c.line + "\n"))
-		logs := r.Logs(0, 10, "", "", "")
+		logs := r.Logs(0, 10)
 		if c.reason == "" {
 			if len(logs) != 0 {
 				t.Errorf("%s\n logged %+v", c.line, logs)

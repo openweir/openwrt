@@ -18,7 +18,7 @@ func TestCorePermissionRecordsNameOperationWithoutSensitiveText(t *testing.T) {
 	} {
 		s := logSink{r: NewRecords()}
 		_, _ = s.Write([]byte(tc.line + "\n"))
-		j := s.r.Logs(0, 1, "", "", "")
+		j := s.r.Logs(0, 1)
 		if len(j) != 1 || j[0].Message != tc.reason || strings.Contains(j[0].Message, secret) {
 			t.Fatal(tc.reason, j)
 		}

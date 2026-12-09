@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -175,7 +176,7 @@ func TestWireSharedOutbound(t *testing.T) {
 	}
 	records.Log("service", "warn", "previous_startup_error")
 	records.Clear("connections")
-	if len(records.Connections(0, 8)) != 0 || len(records.Logs(0, 8, "service", "warn", "startup")) != 1 {
+	if logs := records.Logs(0, 8); len(records.Connections(0, 8)) != 0 || !slices.ContainsFunc(logs, func(e Event) bool { return e.Message == "previous_startup_error" }) {
 		t.Fatal("page clear crossed records")
 	}
 }

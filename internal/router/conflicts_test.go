@@ -48,7 +48,7 @@ func TestStartClearsConflictingPlugins(t *testing.T) {
 			if got != tc.want {
 				t.Fatalf("%q", got)
 			}
-			events := s.Records().Logs(0, 100, "", "", "")
+			events := s.Records().Logs(0, 100)
 			for i := range events {
 				events[i].Time = 0
 			}
@@ -78,7 +78,7 @@ func TestStartResolvesTheCoreGroupBeforeStoppingPlugins(t *testing.T) {
 		if stopped != 0 {
 			t.Fatal("plugins were stopped for a start that cannot run the core")
 		}
-		if events := s.Records().Logs(0, 100, "", "", ""); len(events) != 0 {
+		if events := s.Records().Logs(0, 100); len(events) != 0 {
 			t.Fatal(events)
 		}
 	}

@@ -364,7 +364,7 @@ func TestCoreLogsKeepNetworkErrorsSeparateFromInformationalEvents(t *testing.T) 
 	records := NewRecords()
 	sink := logSink{r: records}
 	sink.Write([]byte("INFO[0000] started with example-error.test\nWARN[0000] dns: no such host example-error.test\nERROR network is unreachable\nERROR network is unreachable\n"))
-	entries := records.Logs(0, 10, "", "", "")
+	entries := records.Logs(0, 10)
 	if len(entries) != 2 || entries[0].Message != "network_unreachable" || entries[0].Count != 2 ||
 		entries[1].Message != "dns_name_not_found" || entries[1].Level != "warn" {
 		t.Fatal(entries)
