@@ -58,7 +58,7 @@
 .ow .ow-group-panel {
 	position: relative;
 	min-width: 0;
-	border-radius: 8px;
+	border-radius: 14px;
 	background: var(--ow-base);
 	box-shadow: var(--ow-card-shadow);
 	overflow: hidden;
@@ -126,21 +126,16 @@
 	text-overflow: ellipsis;
 }
 .ow .ow-group-title > small {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.ow .ow-latency {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	color: var(--ow-text);
-	font-size: 13px;
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-}
-.ow .ow-latency.ow-muted {
-	color: var(--ow-subtle);
+.ow .ow-group-title > small > .ow-region {
+	transform: scale(0.9);
 }
 .ow .ow-group-dots {
 	display: flex;
@@ -163,7 +158,7 @@
 .ow .ow-group-dots i.good {
 	background: var(--ow-success);
 }
-.ow .ow-group-dots i.warn {
+.ow .ow-group-dots i.slow {
 	background: var(--ow-warning);
 }
 .ow .ow-group-dots i.bad {
@@ -179,10 +174,26 @@
 }
 .ow .ow-proxy-page .ow-node-grid {
 	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 8px;
 	padding: 12px 16px 16px;
 	border-top: 1px solid var(--ow-hair);
+}
+/* A region's nodes start under its code, name, count and fastest latency. */
+.ow .ow-region-head {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 0 2px;
+	font-size: 13px;
+}
+.ow .ow-region-head > strong {
+	color: var(--ow-strong);
+	font-weight: 600;
+}
+.ow .ow-region-head > small {
+	font-variant-numeric: tabular-nums;
 }
 .ow .ow-global-body .ow-node-grid {
 	grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -197,7 +208,7 @@
 	height: auto;
 	min-width: 0;
 	padding: 10px 12px;
-	border-radius: 8px;
+	border-radius: 12px;
 	background: var(--ow-base);
 	box-shadow: inset 0 0 0 1px var(--ow-line);
 	color: var(--ow-text);
@@ -205,7 +216,7 @@
 	text-align: left;
 }
 .ow .ow-proxy-page button.ow-node:hover {
-	background: var(--ow-tint);
+	background: color-mix(in srgb, var(--ow-base), var(--ow-strong) 4%);
 }
 .ow .ow-proxy-page .ow-node.is-active {
 	background: var(--ow-brand-tint);
@@ -214,9 +225,11 @@
 .ow .ow-node-name {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
 	gap: 8px;
 	min-width: 0;
+}
+.ow .ow-node-name > .ow-badge {
+	margin-left: auto;
 }
 .ow .ow-node-name > strong {
 	min-width: 0;
@@ -234,6 +247,9 @@
 	gap: 8px;
 	min-width: 0;
 }
+.ow .ow-node-copy .ow-latency {
+	font-size: 12px;
+}
 .ow .ow-node-detail {
 	min-width: 0;
 	white-space: nowrap;
@@ -244,6 +260,44 @@
 	grid-column: 1 / -1;
 	justify-self: start;
 	margin-top: 4px;
+}
+/* The local group dialog: name and kind side by side, then the nodes under their regions. */
+.ow .ow-field-pair {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+}
+.ow .ow-region-picker > .ow-region-head {
+	padding: 10px 0 4px;
+}
+.ow .ow-region-picker > .ow-region-head:first-child {
+	padding-top: 6px;
+}
+.ow .ow-region-picker > label.ow-pick {
+	display: grid;
+	grid-template-columns: 16px 28px minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 10px;
+	min-height: 44px;
+	padding: 4px 0;
+	border-top: 1px solid var(--ow-hair);
+}
+.ow .ow-pick > span:nth-child(3) {
+	display: grid;
+	gap: 1px;
+	min-width: 0;
+}
+.ow .ow-pick strong {
+	color: var(--ow-strong);
+	font-size: 14px;
+	font-weight: 500;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ow .ow-pick > .ow-region:empty,
+.ow .ow-pick > :nth-child(2):not(.ow-region) {
+	visibility: hidden;
 }
 @container (max-width: 960px) {
 	.ow .ow-proxy-page .ow-group-columns {
@@ -259,6 +313,9 @@
 @container (max-width: 650px) {
 	.ow .ow-proxy-page {
 		gap: 12px;
+	}
+	.ow .ow-field-pair {
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.ow .ow-proxy-toolbar {
 		display: grid;
@@ -298,19 +355,42 @@
 		grid-column: 1 / -1;
 		max-width: none;
 	}
+	/* On a phone each node is a row: its region, its name over its protocol, then the latency. */
 	.ow .ow-proxy-page .ow-node-grid,
 	.ow .ow-global-body .ow-node-grid {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+		grid-template-columns: minmax(0, 1fr);
 	}
-	/* On a phone the active node's status takes the place of its protocol. */
+	.ow .ow-proxy-page :is(.ow-node, button.ow-node) {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		grid-template-areas: 'place name latency' 'place detail latency';
+		column-gap: 10px;
+		row-gap: 1px;
+		align-items: center;
+		min-height: 48px;
+		padding: 6px 10px;
+	}
+	.ow .ow-proxy-page .ow-node :is(.ow-node-name, .ow-node-copy) {
+		display: contents;
+	}
+	.ow .ow-node-name > .ow-region {
+		grid-area: place;
+	}
+	.ow .ow-node-name > strong {
+		grid-area: name;
+	}
+	.ow .ow-node-detail {
+		grid-area: detail;
+	}
+	.ow .ow-node-copy > .ow-latency {
+		grid-area: latency;
+		font-size: 13px;
+	}
+	/* The active node's status follows its protocol. */
 	.ow .ow-node-name .ow-badge {
 		display: none;
 	}
-	.ow .ow-node-detail[data-status] {
-		font-size: 0;
-	}
-	.ow .ow-node-detail[data-status]::before {
-		content: attr(data-status);
-		font-size: 12px;
+	.ow .ow-node-detail[data-status]::after {
+		content: ' · ' attr(data-status);
 	}
 }

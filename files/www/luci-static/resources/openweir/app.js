@@ -6,12 +6,12 @@ import { rules } from './pages/rules.js';
 import { records } from './pages/records.js';
 
 const views = {
-	overview: ['概览', overview],
-	proxy: ['代理', proxy],
-	subscriptions: ['订阅', subscriptions],
-	rules: ['规则', rules],
-	logs: ['日志', records],
-	connections: ['连接记录', records],
+	overview: ['概览', overview, 'home'],
+	proxy: ['代理', proxy, 'globe'],
+	subscriptions: ['订阅', subscriptions, 'link'],
+	rules: ['规则', rules, 'branch'],
+	logs: ['日志', records, 'file'],
+	connections: ['连接记录', records, 'pulse'],
 };
 const aliases = {
 	nodes: 'proxy',
@@ -34,12 +34,12 @@ function route() {
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export function mount(root, invoke) {
 	root.className = 'ow';
-	const nav = h('nav', { 'aria-label': 'OpenWeir', class: 'ow-segment' });
+	const nav = h('nav', { 'aria-label': 'OpenWeir', class: 'ow-nav' });
 	const main = h('div', { class: 'ow-main' });
 	const alert = h('div', { class: 'ow-alert', role: 'status', hidden: true });
 	const toasts = h('div', { class: 'ow-toasts', role: 'status' });
 	const header = h('div', { class: 'ow-header' }, h('div', { class: 'ow-brand' }, logo(26), h('h1', {}, 'OpenWeir')), nav);
-	for (const [page, [name]] of Object.entries(views)) nav.append(h('a', { href: '#' + page }, name));
+	for (const [page, [name, , mark]] of Object.entries(views)) nav.append(h('a', { href: '#' + page }, icon(mark, 16), name));
 	// 订阅 counts the subscriptions whose automatic update waits for a confirmation.
 	const pendingCount = h('span', { class: 'ow-count', 'aria-hidden': 'true', hidden: true }),
 		pendingNote = h('span', { id: 'ow-pending-note', hidden: true });
@@ -114,7 +114,8 @@ export function mount(root, invoke) {
 	function toast(title, text = '') {
 		if (disconnected) return;
 		const close = h('button', { type: 'button', 'aria-label': '关闭' }, icon('x', 14, 2));
-		const item = h('div', { class: 'ow-toast' }, h('strong', {}, title), text && h('span', {}, text), close);
+		const item = h('div', { class: 'ow-toast' }, h('span', { class: 'ow-toast-icon' }, icon('check', 14, 2.4)),
+			h('div', {}, h('strong', {}, title), text && h('span', {}, text)), close);
 		const remove = () => item.remove();
 		close.addEventListener('click', remove);
 		toasts.append(item);
@@ -208,7 +209,7 @@ export function mount(root, invoke) {
 		if (!key || (active && active !== document.body) || root.querySelector('dialog[open]')) return;
 		scope.querySelector('[data-focus-key="' + CSS.escape(key) + '"]')?.focus({ preventScroll: true });
 	}
-	// A Kumo dialog: the title with an optional description, the close button, then the body, whose
+	// A dialog: the title with an optional description, the close button, then the body, whose
 	// errors show in the alert bar at its top. size is '' (400px), 'wide' (512px) or 'narrow' (340px).
 	function dialog(title, body, { description = '', size = '' } = {}) {
 		// Closed, a dialog returns focus to the control that opened it, or, when a redraw meanwhile
@@ -233,6 +234,7 @@ export function mount(root, invoke) {
 			if (openerKey && !opener.isConnected) refocus(main, openerKey);
 		}, { once: true });
 		d.showModal();
+		d.focus();
 		// A press on the backdrop closes the dialog: one that starts and ends outside it, not a
 		// selection dragged out of it, and not the second click of a double click that opened it.
 		const opened = performance.now(),
@@ -390,7 +392,7 @@ export function mount(root, invoke) {
 						.then(([nodes, groups]) => {
 							const local = (status.intent.policy?.groups || []).map((g) => ({
 								...g,
-								kind: 'selector',
+								kind: g.kind || 'selector',
 								members: g.members.map((m) => m.node),
 							}));
 							const g = [...groups, ...local];

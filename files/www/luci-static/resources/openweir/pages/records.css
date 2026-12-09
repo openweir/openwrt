@@ -424,7 +424,7 @@
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 10px 12px;
 		padding: 12px 14px;
-		border-radius: 8px;
+		border-radius: 14px;
 		background: var(--ow-base);
 		box-shadow: var(--ow-card-shadow);
 	}
@@ -487,4 +487,16 @@
 		width: 100vw;
 		padding: 16px;
 	}
+}
+.ow .ow-exit {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.ow .ow-exit > span:last-child {
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }

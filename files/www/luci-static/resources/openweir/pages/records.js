@@ -1,4 +1,5 @@
-import { h, select, segment, clock, download, resultName, eventMessage, datetime, attach, hush, setLabel, setRefs, icon, badge, tag, emptyState, say } from '../dom.js';
+import { h, select, segment, clock, download, resultName, eventMessage, datetime, attach, hush, setLabel, setRefs, icon, badge, tag, emptyState, say, regionBadge } from '../dom.js';
+import { regionOf } from '../regions.js';
 import { ruleTargets } from './rules.js';
 
 const levels = { info: '信息', warn: '警告', error: '错误' };
@@ -162,6 +163,11 @@ export async function records(ui) {
 		ruleLabel(c.rule),
 		outcome(c.result),
 	];
+	// A node's exit starts with its region code.
+	const exitCell = (c, text) => {
+		const where = c.outbound?.startsWith('node:') ? regionOf(text) : null;
+		return where ? h('span', { class: 'ow-exit' }, regionBadge(where), h('span', {}, text)) : text;
+	};
 	const typeOf = (v) => (v.result === 'failed' ? 'failed' : v.outbound === '@direct' ? 'direct' : v.outbound === '@reject' ? 'reject' : 'proxy');
 	let selected = '';
 	function draw() {
@@ -260,7 +266,7 @@ export async function records(ui) {
 								name ? h('span', { class: 'ow-two' }, h('strong', {}, name), h('small', { class: 'ow-mono' }, c.device)) : h('span', { class: 'ow-mono' }, v[1]),
 								h('span', { class: 'ow-target' }, h('span', { class: 'ow-mono' }, v[2]), c.network ? tag(c.network.toUpperCase()) : null),
 								v[3] !== '—' ? h('strong', {}, v[3]) : v[3],
-								v[4],
+								exitCell(c, v[4]),
 								v[5],
 								h('span', { class: 'ow-latency' }, h('i', { class: 'ow-dot ' + resultDot(c) }), c.outbound === '@reject' && c.result !== 'failed' ? '已拦截' : v[6]),
 							];
@@ -368,7 +374,7 @@ export async function records(ui) {
 				fact('设备', name || c.device || '—', name ? h('small', { class: 'ow-mono' }, c.device) : null),
 				fact('命中规则', ruleLabel(c.rule), c.rule?.startsWith('Match') ? h('small', {}, '没有规则匹配') : null),
 				fact('策略组', groupOf(c)),
-				fact('出口', c.outbound === '@reject' ? '—' : ui.name(c.outbound)),
+				fact('出口', exitCell(c, c.outbound === '@reject' ? '—' : ui.name(c.outbound))),
 			),
 			h('section', { class: 'ow-drawer-rule' },
 				h('h3', {}, '为这个目标添加规则'),

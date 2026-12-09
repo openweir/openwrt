@@ -15,7 +15,7 @@ export function h(tag, attributes = {}, ...children) {
 	return el;
 }
 const svgNS = 'http://www.w3.org/2000/svg';
-// Kumo's stroke icons on a 24 grid.
+// Stroke icons on a 24 grid.
 const icons = {
 	power: 'M12 3v8 M6.3 6.3a8 8 0 1 0 11.4 0',
 	plus: 'M12 5v14 M5 12h14',
@@ -46,6 +46,13 @@ const icons = {
 	inbox: 'M3 13l3-8h12l3 8v6H3z M3 13h5l1 3h6l1-3h5',
 	filter: 'M4 5h16 M7 12h10 M10 19h4',
 	eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+	home: 'M4 11l8-7 8 7v9H4z M10 20v-6h4v6',
+	globe: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M3 12h18 M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9 M12 3c-2.5 2.7-3.8 5.7-3.8 9s1.3 6.3 3.8 9',
+	branch: 'M6 3v12 M18 9a3 3 0 1 0 0-6a3 3 0 1 0 0 6 M6 21a3 3 0 1 0 0-6a3 3 0 1 0 0 6 M18 9a9 9 0 0 1-9 9',
+	pulse: 'M3 12h4l3-8 4 16 3-8h4',
+	shield: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z',
+	shieldCheck: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z M8.5 12l2.5 2.5 4.5-5',
+	shieldX: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z M9.5 9.5l5 5 M14.5 9.5l-5 5',
 };
 export function icon(name, size = 16, stroke = 1.8) {
 	const svg = document.createElementNS(svgNS, 'svg');
@@ -67,9 +74,34 @@ export function logo(size = 26) {
 	svg.append(path);
 	return svg;
 }
-// A Kumo Badge: success, warning, error and neutral carry a status dot; info and the default are filled.
+// A status badge: success, warning, error and neutral carry a status dot; info and the default are filled.
 export const badge = (text, kind) => h('span', { class: 'ow-badge', 'data-kind': kind || null }, text);
 export const tag = (text, blue = false) => h('span', { class: 'ow-tag' + (blue ? ' ow-tag-blue' : '') }, text);
+// The code of the region a node is in, as a small block before its name.
+export const regionBadge = (place) => place && h('span', { class: 'ow-region', title: place.name }, place.code);
+// A latency under 100 ms reads green, up to 300 ms orange, slower or no answer red.
+export const latencyTone = (sample) => {
+	const ms = sample?.latency?.delay_ms;
+	return ms != null ? (ms < 100 ? 'good' : ms <= 300 ? 'slow' : 'bad') : sample?.error ? 'bad' : '';
+};
+export const protocolNames = {
+	vless: 'VLESS',
+	vmess: 'VMess',
+	trojan: 'Trojan',
+	snell: 'Snell',
+	anytls: 'AnyTLS',
+	hysteria2: 'Hysteria2',
+	tuic: 'TUIC',
+	shadowsocks: 'Shadowsocks',
+	shadowsocksr: 'ShadowsocksR',
+	socks: 'SOCKS5',
+	socks5: 'SOCKS5',
+	http: 'HTTP',
+	https: 'HTTPS',
+	naive: 'Naive',
+	mieru: 'Mieru',
+	nowhere: 'Nowhere',
+};
 export function card(title, ...children) {
 	return h('section', { class: 'ow-card' }, title && h('div', { class: 'ow-card-head' }, h('h2', {}, title)), ...children);
 }
@@ -79,7 +111,7 @@ export const cardHead = (title, ...right) =>
 // A setting: its title with a note under it on the left, the control on the right.
 export const kv = (title, note, ...controls) =>
 	h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, title), note == null ? null : typeof note === 'string' ? h('small', {}, note) : note), ...controls);
-// Kumo's empty state: an icon, what is going on, and at most one main action.
+// An empty state: an icon, what is going on, and at most one main action.
 export const emptyState = ({ icon: name = 'box', title, text, action, flat = false }) =>
 	h('div', { class: 'ow-empty-state' + (flat ? ' ow-flat' : '') }, icon(name, 32, 1.5),
 		h('div', {}, h('strong', {}, title), text && h('p', {}, text)), action);
@@ -102,7 +134,7 @@ export function select(label, options, value, change) {
 	if (change) el.addEventListener('change', () => change(el.value));
 	return el;
 }
-// Two or three peer options: a Kumo segmented control. size 'sm' is the compact one; full spreads
+// Two or three peer options: a segmented control. size 'sm' is the compact one; full spreads
 // the options over the width.
 export const segment = (ui, label, options, value, change, { size = '', full = false } = {}) =>
 	h(

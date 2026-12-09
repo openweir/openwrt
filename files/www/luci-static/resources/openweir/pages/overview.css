@@ -1,5 +1,5 @@
-/* Overview: the status card and subscriptions on top, devices and the settings cards below.
-   Cards in one row share its height. */
+/* Overview: the map card on top, the routes and subscriptions under it, then devices and the
+   settings cards. Cards in one row share its height. */
 .ow .ow-overview {
 	gap: 20px;
 }
@@ -10,144 +10,264 @@
 	align-items: stretch;
 	min-width: 0;
 }
-.ow .ow-dashboard-top > .ow-hero {
+.ow .ow-dashboard-top > .ow-route-card {
 	grid-column: span 2;
+}
+.ow .ow-dashboard-top > .ow-sources:only-child {
+	grid-column: 1 / -1;
 }
 .ow .ow-dashboard > .ow-devices {
 	grid-row: span 2;
 }
+.ow .ow-phone-only {
+	display: none;
+}
 
-/* ---- The status card -------------------------------------------------------------------------- */
-.ow .ow-hero {
+/* ---- The map card: the state over a map, the way out in a panel, the checks under it -------- */
+.ow .ow-map-card {
 	padding: 0;
 	gap: 0;
+	overflow: hidden;
+	border-radius: 16px;
 }
-.ow .ow-hero-body {
-	display: grid;
-	grid-template-columns: minmax(0, 352px) minmax(0, 1fr);
-	gap: 28px;
-	padding: 20px;
-	flex: 1;
+.ow .ow-map-card[data-tone='good'] {
+	--ow-tone: var(--ow-success-text);
+	--ow-glow: rgb(0 212 146 / 0.3);
 }
-.ow .ow-connection,
-.ow .ow-route-side {
-	display: flex;
-	flex-direction: column;
-	gap: 16px;
-	min-width: 0;
+.ow .ow-map-card[data-tone='info'] {
+	--ow-tone: var(--ow-info-text);
+	--ow-glow: rgb(0 166 244 / 0.26);
 }
-.ow .ow-hero-status {
-	display: flex;
-	align-items: center;
-	gap: 20px;
-	min-width: 0;
+.ow .ow-map-card[data-tone='bad'] {
+	--ow-tone: var(--ow-danger-text);
+	--ow-glow: rgb(251 44 54 / 0.3);
 }
-.ow .ow-hero-text {
+.ow .ow-map-card[data-tone='warning'] {
+	--ow-tone: var(--ow-warning-text);
+	--ow-glow: rgb(250 137 0 / 0.28);
+}
+.ow .ow-map-card[data-tone='neutral'] {
+	--ow-tone: var(--ow-strong);
+	--ow-glow: rgb(142 142 147 / 0.24);
+}
+.ow .ow-map {
+	position: relative;
+	height: 400px;
+	overflow: hidden;
+	background: var(--ow-sea);
+}
+.ow .ow-map:not(:has(.ow-map-node)) {
+	height: 330px;
+}
+.ow .ow-map-svg {
+	position: absolute;
+	inset: 0;
+	display: block;
+}
+.ow .ow-map-land {
+	fill: var(--ow-land);
+	stroke: var(--ow-land-line);
+	stroke-width: 0.8;
+	stroke-linejoin: round;
+	vector-effect: non-scaling-stroke;
+}
+.ow .ow-map-place {
+	fill: var(--ow-place);
+	stroke: rgb(0 0 0 / 0.35);
+	stroke-width: 1;
+}
+.ow :is(.ow-map-mark, .ow-map-halo)[data-tone='good'] {
+	fill: #00d492;
+}
+.ow :is(.ow-map-mark, .ow-map-halo)[data-tone='info'] {
+	fill: #00a6f4;
+}
+.ow :is(.ow-map-mark, .ow-map-halo)[data-tone='bad'] {
+	fill: #fb2c36;
+}
+.ow :is(.ow-map-mark, .ow-map-halo)[data-tone='neutral'] {
+	fill: #8e8e93;
+}
+.ow .ow-map-halo {
+	fill-opacity: 0.18;
+}
+.ow .ow-map-mark {
+	stroke: #fff;
+	stroke-width: 2;
+}
+.ow .ow-map-glow {
+	position: absolute;
+	inset: 0 0 auto;
+	height: 240px;
+	background: linear-gradient(180deg, var(--ow-glow), transparent);
+	opacity: var(--ow-glow-opacity);
+	pointer-events: none;
+}
+.ow .ow-map-status {
+	position: absolute;
+	top: 22px;
+	left: 24px;
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
 	gap: 6px;
+	max-width: 640px;
+}
+.ow .ow-map-card .ow-map-title {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	color: var(--ow-tone);
+	font-size: 28px;
+	line-height: 36px;
+	font-weight: 700;
+}
+.ow .ow-map-line {
+	color: var(--ow-text);
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+}
+.ow .ow-map-note {
+	font-variant-numeric: tabular-nums;
+}
+.ow .ow-map-note:empty {
+	display: none;
+}
+/* The service's problem, with the repairs it offers, in a red bar under the state. */
+.ow .ow-map-problem:not(:empty) {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: auto;
+	max-width: 520px;
+	margin-top: 4px;
+	padding: 8px 10px 8px 12px;
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--ow-danger) 12%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ow-danger) 28%, transparent);
+	color: var(--ow-danger-text);
+}
+.ow .ow-map-problem[data-tone]::before {
+	margin-right: 0;
+}
+.ow .ow-map-problem > .ow-banner-text {
+	flex: 1;
 	min-width: 0;
 }
-.ow .ow-hero-title {
-	font-size: 24px;
-	line-height: 32px;
-	font-weight: 600;
-	overflow-wrap: anywhere;
+.ow .ow-map-problem > button {
+	height: 28px;
+	padding: 0 10px;
+	border-radius: 8px;
+	color: inherit;
+	font-size: 12px;
 }
-.ow .ow-hero-line {
-	color: var(--ow-subtle);
+.ow .ow-map-stats {
+	position: absolute;
+	top: 20px;
+	right: 20px;
+	display: grid;
+	gap: 8px;
+	min-width: 236px;
+	margin: 0;
+	padding: 12px 14px;
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--ow-base) 88%, transparent);
+	box-shadow: 0 0 0 1px var(--ow-line), 0 8px 24px rgb(0 0 0 / 0.25);
 	font-size: 13px;
 	font-variant-numeric: tabular-nums;
 }
-.ow .ow-phone-only {
-	display: none;
-}
-.ow .ow-hero-facts {
+.ow .ow-map-stats > div {
 	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	font-size: 13px;
+	justify-content: space-between;
+	gap: 16px;
 }
-.ow .ow-hero-facts > div {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-}
-.ow .ow-hero-facts > div > span:first-child {
-	flex: none;
-	width: 56px;
+.ow .ow-map-stats dt {
 	color: var(--ow-subtle);
 }
-.ow .ow-plan-label {
+.ow .ow-map-stats dd {
+	margin: 0;
 	color: var(--ow-strong);
 	font-weight: 500;
+}
+.ow .ow-map-panel {
+	position: absolute;
+	left: 24px;
+	bottom: 24px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	width: 400px;
+	padding: 16px;
+	border-radius: 14px;
+	background: var(--ow-base);
+	box-shadow: 0 0 0 1px var(--ow-line), 0 16px 40px rgb(0 0 0 / 0.35);
+}
+.ow .ow-map-panel:not(:has(.ow-map-node)) {
+	bottom: 20px;
+}
+@media (prefers-color-scheme: light) {
+	.ow .ow-map-panel {
+		box-shadow: 0 0 0 1px var(--ow-line), 0 12px 32px rgb(0 0 0 / 0.12);
+	}
+}
+.ow .ow-map-node {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+.ow .ow-map-node > div {
+	display: grid;
+	gap: 1px;
+	flex: 1;
+	min-width: 0;
+}
+.ow .ow-map-node strong {
+	color: var(--ow-strong);
+	font-size: 15px;
+	font-weight: 600;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.ow .ow-graph-block {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	margin-top: auto;
-}
-.ow .ow-total,
-.ow .ow-rate {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
+.ow .ow-map-node small {
 	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
-.ow .ow-total {
-	font-size: 13px;
+.ow .ow-map-node .ow-latency {
+	font-size: inherit;
 }
-.ow .ow-total-values,
-.ow .ow-rate-values {
-	display: flex;
-	align-items: center;
-	gap: 8px;
+.ow .ow-map-panel > .ow-feedback:not(:empty) {
+	margin-top: -4px;
 }
-.ow .ow-rate {
-	color: var(--ow-subtle);
-	font-size: 12px;
-}
-.ow .ow-rate-values > span {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-}
-.ow .ow-dot.ow-down {
-	background: var(--ow-brand);
-}
-.ow .ow-dot.ow-up {
-	background: var(--ow-upload);
-}
-.ow .ow-chart svg {
-	display: block;
+.ow button.ow-map-action {
 	width: 100%;
-	height: 56px;
-}
-.ow .ow-modes {
-	display: flex;
-	flex-direction: column;
+	height: 40px;
 	gap: 8px;
+	border-radius: 8px;
 }
-.ow .ow-field-title {
-	color: var(--ow-text);
-	font-size: 14px;
-	font-weight: 500;
+.ow button.ow-map-action.ow-map-primary {
+	background: var(--ow-brand);
+	color: #fff;
+	box-shadow: none;
 }
-.ow .ow-route-side .ow-card-head h3 {
-	font-size: 14px;
-	font-weight: 500;
-	color: var(--ow-text);
+.ow button.ow-map-action.ow-map-primary:hover {
+	background: var(--ow-brand-hover);
 }
+.ow button.ow-map-action.ow-map-danger {
+	color: var(--ow-danger-text);
+}
+.ow button.ow-map-action[aria-disabled='true']:not([aria-busy]) {
+	opacity: 0.45;
+	cursor: default;
+}
+
+/* ---- Routes ----------------------------------------------------------------------------------- */
 .ow .ow-routes {
 	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+	grid-template-columns: repeat(3, minmax(0, 1fr));
 	gap: 8px;
 	align-content: start;
 }
@@ -160,7 +280,7 @@
 	height: auto;
 	min-width: 0;
 	padding: 10px 12px;
-	border-radius: 8px;
+	border-radius: 12px;
 	background: var(--ow-recessed);
 	box-shadow: inset 0 0 0 1px var(--ow-hair);
 	color: var(--ow-subtle);
@@ -168,13 +288,13 @@
 	font-weight: 400;
 }
 .ow button.ow-route:hover {
-	background: var(--ow-tint);
+	background: color-mix(in srgb, var(--ow-recessed), var(--ow-strong) 5%);
 }
 .ow button.ow-route[aria-pressed='true'] {
 	background: var(--ow-brand-tint);
 	box-shadow: inset 0 0 0 2px var(--ow-brand);
 }
-.ow .ow-route > span {
+.ow .ow-route > span:last-child {
 	display: grid;
 	gap: 1px;
 	min-width: 0;
@@ -224,100 +344,8 @@
 .ow .ow-checks > button {
 	margin-left: auto;
 }
-.ow .ow-hero > .ow-feedback:not(:empty) {
+.ow .ow-map-card > .ow-feedback:not(:empty) {
 	padding: 0 20px 12px;
-}
-.ow .ow-repair {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px 12px;
-}
-/* The service's problem: an alert bar under the status, with a way to the log. */
-.ow .ow-power-problem:not(:empty) {
-	padding: 8px 12px;
-	border-radius: 6px;
-	background: var(--ow-danger-tint);
-	color: var(--ow-danger-text);
-	font-size: 13px;
-	line-height: 18px;
-}
-.ow .ow-power-problem:not(:empty)::before {
-	vertical-align: -3px;
-}
-
-/* ---- The power button ------------------------------------------------------------------------
-   Off it is the primary button; connecting white with a pulsing ring, disconnecting or waiting for
-   the kernel grey; connected, outlined in red. overview.js eases each change over from the look
-   before, across redraws too, and keeps a pulse in step through them. */
-.ow button.ow-power {
-	width: 112px;
-	height: 112px;
-	flex: none;
-	flex-direction: column;
-	gap: 6px;
-	padding: 0;
-	border-radius: 999px;
-	background: var(--ow-brand);
-	color: #fff;
-	box-shadow: 0 10px 24px -12px var(--ow-brand);
-	font-size: 14px;
-	font-weight: 600;
-	transition: background-color 0.15s, box-shadow 0.15s, color 0.15s;
-}
-.ow button.ow-power:hover {
-	background: var(--ow-brand-hover);
-}
-.ow button.ow-power.on {
-	background: var(--ow-base);
-	color: var(--ow-danger-text);
-	box-shadow: 0 0 0 1px color-mix(in srgb, var(--ow-danger) 45%, transparent), 0 1px 2px rgb(0 0 0 / 0.05);
-}
-.ow button.ow-power.on:is(:hover, :active) {
-	background: var(--ow-danger-tint);
-}
-/* Its word and ring show what it is doing, so a press in progress does not dim it. */
-.ow button.ow-power[aria-busy='true'],
-.ow button.ow-power:disabled {
-	opacity: 1;
-}
-.ow button.ow-power[aria-disabled='true'] {
-	cursor: default;
-}
-/* Each pulse rests on this ring, so it starts and stops without a jump. */
-.ow button.ow-power.pulse {
-	background: var(--ow-base);
-	color: var(--ow-strong);
-	box-shadow: 0 0 0 1px var(--ow-line), 0 0 0 10px var(--ow-brand-tint);
-	animation: ow-power-pulse 1.6s ease-in-out infinite;
-}
-.ow button.ow-power.pulse.gentle,
-.ow button.ow-power.wait {
-	background: var(--ow-fill);
-	color: var(--ow-subtle);
-	box-shadow: 0 0 0 0 var(--ow-fill);
-}
-.ow button.ow-power.pulse.gentle {
-	animation-name: ow-power-ebb;
-	animation-duration: 2.4s;
-}
-@keyframes ow-power-pulse {
-	50% {
-		box-shadow: 0 0 0 1px var(--ow-line), 0 0 0 16px color-mix(in srgb, var(--ow-brand-tint) 40%, transparent);
-	}
-}
-@keyframes ow-power-ebb {
-	50% {
-		box-shadow: 0 0 0 8px color-mix(in srgb, var(--ow-fill) 70%, transparent);
-	}
-}
-/* A new word fades in over the old one in the same cell. */
-.ow .ow-power-label {
-	display: grid;
-	justify-items: center;
-}
-.ow .ow-power-label > span {
-	grid-area: 1 / 1;
 }
 
 /* ---- Subscriptions ---------------------------------------------------------------------------- */
@@ -405,25 +433,25 @@
 	justify-content: space-between;
 	gap: 6px;
 	flex: none;
-	height: 30px;
+	height: 32px;
 	padding: 0 10px 0 12px;
-	border-radius: 6px;
-	background: var(--ow-base);
-	box-shadow: 0 0 0 1px var(--ow-line);
+	border-radius: 10px;
+	background: var(--ow-recessed);
+	box-shadow: inset 0 0 0 1px var(--ow-hair);
 	color: var(--ow-strong);
 	font-size: 13px;
 }
 .ow .ow-select-like > .ow-icon {
 	color: var(--ow-subtle);
 }
-/* A Kumo menu, opened under its trigger. */
+/* A menu, opened under its trigger. */
 .ow .ow-menu {
 	display: flex;
 	flex-direction: column;
 	padding: 6px;
-	border-radius: 8px;
+	border-radius: 12px;
 	background: var(--ow-base);
-	box-shadow: 0 0 0 1px var(--ow-line), 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+	box-shadow: 0 0 0 1px var(--ow-line), var(--ow-shadow);
 }
 .ow .ow-source-mobile > .ow-menu {
 	position: absolute;
@@ -434,23 +462,27 @@
 }
 .ow .ow-menu > hr {
 	height: 1px;
-	margin: 4px -6px;
+	margin: 4px 6px;
 	border: 0;
-	background: var(--ow-hairline);
+	background: var(--ow-hair);
 }
 .ow .ow-menu button.ow-menu-item {
 	justify-content: space-between;
-	height: auto;
-	padding: 6px 8px;
-	border-radius: 6px;
+	height: 34px;
+	padding: 0 10px;
+	border-radius: 8px;
 	background: transparent;
 	box-shadow: none;
+	color: var(--ow-strong);
 	font-weight: 400;
 	text-align: left;
 }
 .ow .ow-menu button.ow-menu-item:hover,
 .ow .ow-menu button.ow-menu-item[aria-checked='true'] {
-	background: var(--ow-tint);
+	background: var(--ow-recessed);
+}
+.ow .ow-menu button.ow-menu-item > .ow-icon {
+	color: var(--ow-link);
 }
 
 /* ---- Devices ---------------------------------------------------------------------------------- */
@@ -557,8 +589,8 @@
 	display: flex;
 	flex-direction: column;
 	padding: 4px 12px;
-	border-radius: 8px;
-	box-shadow: 0 0 0 1px var(--ow-line);
+	border-radius: 12px;
+	box-shadow: inset 0 0 0 1px var(--ow-line);
 }
 .ow .ow-upstream {
 	display: flex;
@@ -606,10 +638,13 @@
 		flex: none;
 		max-height: 320px;
 	}
+	.ow .ow-map-stats {
+		display: none;
+	}
 }
 @container (min-width: 961px) {
-	/* The status card and the settings set each row's height; the lists beside them scroll. */
-	.ow .ow-dashboard-top > .ow-sources,
+	/* The routes and the settings set each row's height; the lists beside them scroll. */
+	.ow .ow-dashboard-top > .ow-sources:has(.ow-source-list),
 	.ow .ow-dashboard > .ow-devices {
 		height: 0;
 		min-height: 100%;
@@ -620,9 +655,8 @@
 	}
 }
 @container (max-width: 760px) {
-	.ow .ow-hero-body {
-		grid-template-columns: minmax(0, 1fr);
-		gap: 20px;
+	.ow .ow-routes {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 }
 @container (max-width: 650px) {
@@ -634,55 +668,54 @@
 		flex-direction: column;
 		gap: 12px;
 	}
-	.ow .ow-hero-body {
-		padding: 16px;
-		gap: 14px;
+	/* On a phone the map card fills the width, with the subscription straight under it. */
+	.ow .ow-dashboard-top > .ow-sources {
+		order: -1;
 	}
-	.ow .ow-connection,
-	.ow .ow-route-side {
-		gap: 14px;
+	.ow .ow-map {
+		height: 430px;
 	}
-	.ow .ow-hero-status {
-		gap: 14px;
-	}
-	.ow .ow-hero-text {
+	.ow .ow-map-status {
+		top: 16px;
+		left: 16px;
+		right: 16px;
 		gap: 4px;
 	}
-	.ow .ow-hero-title {
-		font-size: 20px;
-		line-height: 28px;
+	.ow .ow-map-card .ow-map-title {
+		gap: 8px;
+		font-size: 22px;
+		line-height: 30px;
 	}
-	.ow .ow-hero-line {
+	.ow .ow-map-title > .ow-icon {
+		width: 26px;
+		height: 26px;
+	}
+	.ow .ow-map-line {
+		font-size: 13px;
+	}
+	.ow .ow-map-panel {
+		left: 12px;
+		right: 12px;
+		bottom: 12px;
+		width: auto;
+		gap: 10px;
+		padding: 14px;
+	}
+	.ow .ow-map-panel .ow-segment > button {
+		height: 24px;
 		font-size: 12px;
+	}
+	.ow button.ow-map-action {
+		height: 38px;
 	}
 	.ow .ow-phone-only {
 		display: inline;
 	}
-	/* The heading already names the state; the round button keeps only its icon. */
-	.ow button.ow-power {
-		width: 64px;
-		height: 64px;
-		gap: 0;
-	}
-	.ow .ow-power .ow-power-label {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
-	}
-	.ow button.ow-power.pulse {
-		box-shadow: 0 0 0 1px var(--ow-line), 0 0 0 6px var(--ow-brand-tint);
-	}
-	.ow .ow-hero-facts,
-	.ow .ow-modes > .ow-field-title,
-	.ow .ow-chart,
-	.ow .ow-rate,
 	.ow .ow-wide-only {
 		display: none;
 	}
-	.ow .ow-graph-block {
-		margin: 0;
+	.ow .ow-routes:not(.ow-global-nodes) {
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.ow .ow-routes:not(.ow-global-nodes) > .ow-route:nth-child(n + 5) {
 		display: none;
@@ -697,7 +730,7 @@
 	.ow .ow-checks > button {
 		margin-left: 0;
 	}
-	.ow .ow-hero > .ow-feedback:not(:empty) {
+	.ow .ow-map-card > .ow-feedback:not(:empty) {
 		padding: 0 16px 12px;
 	}
 	/* On a phone the subscription card shows only its menu, and its line above it: empty, the line

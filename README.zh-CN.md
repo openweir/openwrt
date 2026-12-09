@@ -51,6 +51,8 @@ apk add --no-network --allow-untrusted ./luci-app-openweir-*.apk  # 25.12
 
 **订阅没有规则，或者部分规则用不了？** 每个订阅都有「分流规则」设置，默认用订阅自带的规则；订阅没有规则、缺少最后的 MATCH，或超过一成规则无法使用时，会自动改用内置规则。也可以设为始终使用内置规则。
 
+**概览会访问哪些地址？** 为了显示出口 IP 和所在地区，会请求 `www.cloudflare.com/cdn-cgi/trace`：已连接时经代理，未连接时直连；最多两分钟一次，而且只在打开 OpenWeir 页面时。地图在本地绘制。
+
 **出问题了怎么办？** 先看「日志」和「连接记录」页面，「导出诊断」可以生成去除隐私信息的报告，附在 issue 里。
 
 ## 构建
@@ -64,4 +66,4 @@ OPENWEIR_FEED_MODE=test OPENWEIR_PACKAGE_ARCH=aarch64_generic packaging/openwrt/
 
 ## 许可证
 
-[GPL-3.0](LICENSE)。内置的国内规则集来自 MetaCubeX 的 [meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat)。
+[GPL-3.0](LICENSE)。内置的国内规则集来自 MetaCubeX 的 [meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat)。地图轮廓来自 [Natural Earth](https://www.naturalearthdata.com)（公有领域）。

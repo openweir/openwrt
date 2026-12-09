@@ -1,4 +1,4 @@
-import { bytes, tlsMessage, datetime, day, say, hush, attach, diagnosticMessage, providerErrors, icon, emptyState, badge as kumoBadge, modeNames } from '../dom.js';
+import { bytes, tlsMessage, datetime, day, say, hush, attach, diagnosticMessage, providerErrors, icon, logo, emptyState, badge as statusBadge, modeNames } from '../dom.js';
 import { installLatest } from './versions.js';
 // Subscription secrets are submitted directly to rpcd and never enter a route, storage key or
 // display label.
@@ -23,7 +23,7 @@ export const ids = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
 export const actions = (u, ...children) => u.h('div', { class: 'ow-actions' }, ...children);
 export const muted = (u, text) => u.h('span', { class: 'ow-muted' }, text);
-export const badge = (u, text, kind) => kumoBadge(text, kind);
+export const badge = (u, text, kind) => statusBadge(text, kind);
 export const field = (u, title, control, hint) =>
     u.h('label', { class: 'ow-field' }, u.h('span', {}, title), control, hint && u.h('small', {}, hint));
 async function write(u, action, args) {
@@ -973,7 +973,7 @@ export async function subscriptions(u) {
             : s.suspended ? badge(u, '套餐暂不可用', 'warning') : u.button('设为当前', () => chooseSource(u, s), 'ow-sm');
         if (!isCurrent && !s.suspended) use.disabled = !!s.login_required || (!s.ready && s.kind === 'file') || importing;
         use.classList.add('ow-source-use');
-        const avatar = u.h('span', { class: 'ow-avatar', 'aria-hidden': 'true' }, Array.from(s.name || '订阅')[0]);
+        const avatar = u.h('span', { class: 'ow-avatar', 'aria-hidden': 'true' }, s.kind === 'platform' ? logo(16) : Array.from(s.name || '订阅')[0]);
         // The kind is named in words with its icon; the subscription in use is ringed in the brand colour.
         const kind = kinds[s.kind] ? u.h('span', { class: 'ow-tag ow-source-kind' }, icon(kindIcons[s.kind], 12), kinds[s.kind]) : null;
         const agentLabel = s.kind === 'external' && (s.custom_agent ? '自定义 UA' : s.agent && 'UA ' + s.agent);

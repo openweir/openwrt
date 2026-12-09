@@ -65,7 +65,9 @@ export function fixture(empty = false, preparing = false) {
 		],
 		providersFail: false,
 		// What status.repair offers, and which repairs ran.
-		repair: null, repairs: [] };
+		repair: null, repairs: [],
+		// What status.exit reports: undefined follows the phase, null leaves it out.
+		exit: undefined };
 	let pendingProbe;
 	const refreshTasks = new Set();
 	const reads = [];
@@ -162,6 +164,10 @@ export function fixture(empty = false, preparing = false) {
 					...(left > 0 ? { confirmation_seconds: left } : {}),
 					...(controls.problem ? { error: controls.problem } : {}),
 					...(controls.repair ? { repair: controls.repair } : {}),
+					// The exit openweird looked up: through the proxy while it runs, else the router's own.
+					...(controls.exit !== null ? { exit: controls.exit || (phase() === 'running'
+						? { ip: '203.0.113.8', country: 'HK', via: 'proxy' }
+						: { ip: '198.51.100.23', country: 'CN', via: 'direct' }) } : {}),
 				};
 			}
 			case 'providers':

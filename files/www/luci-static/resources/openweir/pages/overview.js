@@ -1,81 +1,16 @@
-import { diagnosticMessage, day, pluginName, conflictItem, badge, cardHead, kv, icon, emptyState } from '../dom.js';
+import { diagnosticMessage, day, pluginName, conflictItem, badge, cardHead, kv, icon, logo, emptyState, regionBadge, latencyTone, protocolNames } from '../dom.js';
+import { region, regionOf } from '../regions.js';
+import { worldMap } from '../map.js';
 import { h, card, bytes, empty, segment, modeNames, clock, resultName, say, hush, attach } from '../dom.js';
 import { installLatest, kernelStorage, kernelSummary } from './versions.js';
 import { onboarding } from './sources.js';
 
-// The state badge: a Kumo Badge with a dot, or filled blue while something is under way.
-const states = {
-	running: ['已连接', 'success'],
-	direct: ['未连接', 'neutral'],
-	initializing: ['正在准备', 'info'],
-	starting: ['连接中', 'info'],
-	releasing: ['断开中', 'neutral'],
-	release_failed: ['正在恢复网络', 'info'],
-	fail_open: ['已回退直连', 'warning'],
-	protected: ['故障保护中', 'warning'],
-	state_unavailable: ['状态待修复', 'error'],
-};
-const phaseDetail = {
-	initializing: '正在读取配置',
-	starting: '正在启动代理服务',
-	releasing: '正在释放网络规则',
-	direct: '全屋流量直连',
-	fail_open: '代理故障，局域网已恢复直连',
-	protected: '代理流量已暂停，等待内核恢复',
-	release_failed: '正在检查网络恢复',
-	state_unavailable: '无法读取保存的设置，网络保持直连',
-};
-const headline = {
-	initializing: '正在准备',
-	starting: '正在连接',
-	releasing: '正在断开',
-	direct: '全屋流量直连',
-	fail_open: '代理暂时不可用',
-	protected: '代理流量已暂停',
-	release_failed: '正在恢复网络',
-	state_unavailable: '无法读取设置',
-};
 const modeName = Object.fromEntries(modeNames.map(([id, name]) => [id, name + '模式']));
-const svgNS = 'http://www.w3.org/2000/svg';
-function shape(tag, attrs) {
-	const el = document.createElementNS(svgNS, tag);
-	for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
-	return el;
-}
-function chart(samples) {
-	const svg = shape('svg', {
-		viewBox: '0 0 352 56',
-		preserveAspectRatio: 'none',
-		role: 'img',
-		'aria-label': '近 1 分钟上下行速率',
-	});
-	const end = Date.now(),
-		points = samples.filter((s) => end - s.t <= 60000);
-	if (!points.length) return svg;
-	const max = Math.max(1, ...points.flatMap((s) => [s.down_bytes_per_second, s.up_bytes_per_second]));
-	for (const [key, color, width] of [
-		['down_bytes_per_second', 'var(--ow-brand)', 2],
-		['up_bytes_per_second', 'var(--ow-upload)', 1.5],
-	]) {
-		const line = points.map((s) => [Math.max(0, 352 - (end - s.t) / (60000 / 352)), 52 - (s[key] * 46) / max]);
-		if (line.length === 1) {
-			svg.append(shape('circle', { cx: line[0][0], cy: line[0][1], r: 2, fill: color }));
-			continue;
-		}
-		const d = line.map(([x, y], i) => (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1)).join(' ');
-		if (key === 'down_bytes_per_second')
-			svg.append(shape('path', { d: d + ' L' + line.at(-1)[0] + ' 56 L' + line[0][0] + ' 56 Z', fill: 'var(--ow-brand-tint)' }));
-		svg.append(shape('path', { d, fill: 'none', stroke: color, 'stroke-width': width, 'vector-effect': 'non-scaling-stroke' }));
-	}
-	return svg;
-}
-const pad = (v) => String(v).padStart(2, '0');
-// 已运行 2 天 above, the rest of the time below.
+// How long the proxy has run, in its largest unit.
 function uptime(ms) {
 	const t = Math.max(0, Math.floor(ms / 1000));
 	const days = Math.floor(t / 86400), hours = Math.floor(t / 3600), minutes = Math.floor(t / 60);
-	const words = days ? days + ' 天' : hours ? hours + ' 小时' : minutes ? minutes + ' 分钟' : '';
-	return [words ? '已运行 ' + words : '刚刚连接', [hours % 24, minutes % 60, t % 60].map(pad).join(':')];
+	return days ? '已运行 ' + days + ' 天' : hours ? '已运行 ' + hours + ' 小时' : minutes ? '已运行 ' + minutes + ' 分钟' : '刚刚连接';
 }
 const networkRequirements = new Map([
 	['unsupported capture method', '当前接管方式不受支持'],
@@ -145,7 +80,7 @@ function sourceCard(ui, setup) {
 	box.classList.add('ow-sources');
 	// Switching fails here; a subscription added from the setup reports its import here too.
 	box.append(ui.feedback(box, 'sources'));
-	const avatar = (s) => h('span', { class: 'ow-avatar', 'aria-hidden': 'true' }, Array.from(s.name || '订阅')[0]);
+	const avatar = (s) => h('span', { class: 'ow-avatar', 'aria-hidden': 'true' }, s?.kind === 'platform' ? logo(16) : Array.from(s?.name || '订阅')[0]);
 	const kindNames = { platform: '服务商账户', external: '链接订阅', file: '本地文件' };
 	function item(s) {
 		const active = s.source === current,
@@ -204,7 +139,7 @@ function sourceCard(ui, setup) {
 		);
 		box.append(h('details', { class: 'ow-source-mobile' },
 			h('summary', {},
-				h('span', { class: 'ow-avatar', 'aria-hidden': 'true' }, Array.from(title)[0]),
+				avatar(primary || { name: title }),
 				h('span', { class: 'ow-source-info' }, h('small', {}, '订阅来源'), h('strong', {}, title)),
 				h('span', { class: 'ow-select-like', 'aria-label': '切换订阅' }, '切换订阅', icon('chevron', 14, 2))),
 			menu,
@@ -309,9 +244,8 @@ function deviceCard(ui, devices) {
 	);
 	return section;
 }
-// The power button. Off it is the brand's primary button; connecting it turns white with a pulsing
-// ring and disconnecting grey with an ebbing one; connected, and in every other phase the proxy stays
-// on in (直连 mode, a fault, a failed release), it is the red-outlined disconnect control.
+// What a press on the card's button does: off it connects; connecting, the router is still taking
+// over; on, it disconnects; disconnecting, it waits for the router to let go.
 function powerLook({ intent, phase }) {
 	if (phase === 'releasing') return 'disconnecting';
 	// Until the router takes up a new intent it still reports the phase of the old one.
@@ -321,116 +255,46 @@ function powerLook({ intent, phase }) {
 		return 'connecting';
 	return 'on';
 }
-// The word on the button and its accessible name. Off, the word says what a press does.
-function powerWords(look, off) {
-	return {
-		connecting: ['连接中', '连接中，点按断开'],
-		on: ['断开', '断开'],
-		disconnecting: ['断开中', '断开中'],
-	}[look] || [off, off];
-}
-const pulsing = (look) => look === 'connecting' || look === 'disconnecting';
-// CSS animations run on the document timeline, so a pulse's start is kept on it too.
-const timeline = () => document.timeline?.currentTime ?? performance.now();
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const worn = new WeakMap(),
-	fades = new WeakMap();
-// Puts a look's classes on the button. A pulse that starts here begins `since` into its cycle,
-// through a negative delay; a pulse already running keeps its timing.
-function dress(el, look, since) {
-	const was = worn.get(el);
-	el.classList.toggle('on', look === 'on');
-	el.classList.toggle('pulse', pulsing(look));
-	el.classList.toggle('gentle', look === 'disconnecting');
-	if (was?.look !== look || was?.since !== since)
-		el.style.animationDelay = pulsing(look) ? Math.min(0, since - timeline()) + 'ms' : '';
-	worn.set(el, { look, since });
-}
-const fade = (el, from, to, fill) => {
-	try {
-		return el.animate({ opacity: [from, to] }, { duration: 320, easing: 'ease', fill });
-	} catch (_) {
-		return null;
-	}
-};
-// The icon over the word: what a press does when off, the power symbol otherwise.
-const powerIcons = { 先添加订阅: 'plus', 先选择内核: 'download', 内核准备中: 'download' };
-function powerIcon(el, text) {
-	const name = powerIcons[text] || 'power';
-	if (el.dataset.icon === name) return;
-	el.dataset.icon = name;
-	el.querySelector('svg')?.replaceWith(icon(name, 28, 1.8));
-}
-// Shows a look on the power button. `before` ({look, since, text}) is what was on screen until
-// now: this button's last look, or what the button a redraw replaces showed, which a new button
-// puts on for a moment to measure. With motion the fill, text colour and ring ease over from it
-// and the word fades across. A pulse that carries on keeps its phase either way.
-function paintPower(el, look, [text, name], before, motion) {
-	const since = pulsing(look) ? (before?.look === look ? before.since : timeline()) : null;
-	let from;
-	if (motion && before && before.look !== look) {
-		el.style.transition = 'none';
-		dress(el, before.look, before.since);
-		const style = getComputedStyle(el);
-		from = { offset: 0, backgroundColor: style.backgroundColor, color: style.color, boxShadow: style.boxShadow };
-	}
-	dress(el, look, since);
-	// Off while the kernel downloads, it waits in grey and does not respond.
-	el.classList.toggle('wait', look === 'off' && text === '内核准备中');
-	powerIcon(el, look === 'off' ? text : '');
-	if (from) {
-		getComputedStyle(el).color; // the new look applies while transitions are off
-		el.style.removeProperty('transition');
-		fades.get(el)?.cancel();
-		try {
-			// One keyframe: the animation ends on whatever the look shows, a running pulse included.
-			fades.set(el, el.animate([from], { duration: 420, easing: 'ease' }));
-		} catch (_) {} // without partial keyframes the look simply switches
-	}
-	const word = el.querySelector('.ow-power-label').lastElementChild;
-	if (motion && before && before.text !== text) {
-		const old = h('span', { 'aria-hidden': 'true' }, before.text);
-		word.before(old);
-		const out = fade(old, 1, 0, 'forwards');
-		fade(word, 0, 1);
-		if (out) out.onfinish = out.oncancel = () => old.remove();
-		else old.remove();
-	}
-	word.textContent = text;
-	el.setAttribute('aria-label', name);
-	// Disconnecting, a press would do nothing until the router lets go: the button says so and
-	// stays in the tab order. While its own press runs, the press keeps it marked (app.js button).
-	if (look === 'disconnecting' || el.classList.contains('wait')) el.setAttribute('aria-disabled', 'true');
-	else if (!el.hasAttribute('aria-busy')) el.removeAttribute('aria-disabled');
-	return { look, since, text };
-}
 // A redraw gives the focus back to the control drawn under the same key (app.js render).
 function focusKeys(group, prefix) {
 	for (const b of group.querySelectorAll('button')) b.dataset.focusKey = prefix + ':' + b.textContent;
 	return group;
 }
-// Runs fn on the first frame el is in the page, before that frame is painted. The wait ends when
-// a newer render replaces this one, or after about 20 seconds of frames if the render failed.
-function onFirstFrame(el, signal, fn) {
-	let frames = 1200;
-	const frame = () => {
-		if (el.isConnected) fn();
-		else if (!signal.aborted && --frames > 0) requestAnimationFrame(frame);
-	};
-	requestAnimationFrame(frame);
-}
+// The map card's states: [title, tone of the title and glow, tone of the place on the map].
+const looks = {
+	running: ['全屋已保护', 'good', 'good'],
+	connecting: ['连接中…', 'info', 'info'],
+	off: ['全屋未保护', 'bad', 'bad'],
+	empty: ['还没有订阅', 'neutral', 'neutral'],
+	kernel: ['还没有内核', 'neutral', 'neutral'],
+	preparing: ['正在准备内核', 'info', 'neutral'],
+	releasing: ['正在断开…', 'neutral', 'neutral'],
+	fail_open: ['已回退直连', 'warning', 'neutral'],
+	protected: ['故障保护中', 'warning', 'neutral'],
+	release_failed: ['正在恢复网络', 'info', 'neutral'],
+	direct: ['直连模式', 'neutral', 'neutral'],
+	mend: ['状态待修复', 'bad', 'bad'],
+};
+const shields = { good: 'shieldCheck', bad: 'shieldX' };
+const bypassNames = { mainland: '国内网站直连', overseas: '海外网站直连' };
+// The phone and the wide card lay the map out differently: pixels a degree, and where the place sits.
+const mapLayout = (width) => (width <= 650 ? { scale: 9.5, at: [0.425, 0.565] } : { scale: 7.5, at: [0.45, 0.49] });
+const dotted = (...parts) => parts.filter(Boolean).flatMap((part, i) => (i ? [' · ', part] : [part]));
 // What the takeover's repair buttons say they do while they run.
-const repairs = { rules: ['重新写入规则', '正在重新写入规则…'], restart: ['重启代理', '正在重启代理…'] };
+const repairs = { rules: ['重新写入', '正在重新写入…'], restart: ['重启代理', '正在重启代理…'] };
 export async function overview(ui) {
 	const intent = ui.status.intent,
 		running = ui.status.phase === 'running';
-	const [prefs, devices, initialKernel, cat, routes, env] = await Promise.all([
+	const [prefs, devices, initialKernel, cat, routes, env, picks, speeds, live] = await Promise.all([
 		ui.rpc('network_preferences'),
 		ui.rpc('devices').catch(() => ({unavailable:true,items:[]})),
 		ui.kernelStatus(),
 		ui.catalog(),
 		ui.rpc('routes', { limit: 12 }),
 		ui.rpc('environment').catch(() => null),
+		ui.rpc('groups').catch(() => ({})),
+		ui.rpc('latencies', { method: 'url' }).catch(() => ({})),
+		running ? ui.rpc('live_groups').catch(() => ({ items: [] })) : { items: [] },
 	]);
 	let kernel = initialKernel, nextKernelPoll = 0;
 	const kernelUpdates = new EventTarget();
@@ -455,170 +319,88 @@ export async function overview(ui) {
 		await ui.refresh();
 	};
 	// A broken takeover the router can mend reads 状态待修复, whatever phase it left the proxy in.
-	const mending = (ui.status.repair || []).some((action) => repairs[action]);
-	const [stateName, stateKind] = mending ? states.state_unavailable : states[ui.status.phase] || [ui.status.phase, 'neutral'];
-	const state = h('span', { class: 'ow-badge ow-hero-state', 'data-kind': stateKind }, stateName),
-		title = h('h2', { class: 'ow-hero-title' }),
-		sub = h('span', { class: 'ow-hero-sub' });
-	// Running, the line under the headline names the mode, or on a phone the subscription.
-	const subMode = h('span', { class: 'ow-wide-only' }),
-		subPlan = h('span', { class: 'ow-phone-only' });
-	const deviceCount = devices.unavailable ? '' : devices.items.length + ' 台局域网设备';
-	// Off, the word says what a press does first; while a press downloads the kernel it says so.
+	const offered = (ui.status.repair || []).filter((action) => repairs[action]);
+	const mending = offered.length > 0;
+	const phase = ui.status.phase;
+	// The node the house goes out through: the first group's choice, or the global one, followed
+	// through the groups it picks to a node.
+	const byId = new Map([...cat.nodes, ...cat.groups].map((x) => [x.id, x]));
+	const liveChoice = new Map((live.items || []).map((g) => [g.tag, g.selected]));
+	const entry = intent.mode === 'global' ? '@global' : intent.mode === 'smart' ? cat.groups.find((g) => !g.hidden)?.id : '';
+	let nodeId = entry;
+	for (const seen = new Set(); nodeId && !nodeId.startsWith('node:') && !seen.has(nodeId); ) {
+		seen.add(nodeId);
+		const g = byId.get(nodeId);
+		nodeId = (running && (liveChoice.get(nodeId) || picks[nodeId]?.applied)) || picks[nodeId]?.saved ||
+			(nodeId === '@global' ? cat.nodes[0]?.id : g?.kind === 'selector' ? g.default || g.members[0] : '');
+	}
+	const node = byId.get(nodeId);
+	const nodePlace = regionOf(node?.name);
+	const entryName = entry === '@global' ? '全局' : entry ? ui.name(entry) : '';
+	const proxied = devices.items.filter((d) => {
+		const target = policy.devices?.find((r) => r.address.toLowerCase() === d.mac.toLowerCase())?.target;
+		return target ? target !== '@direct' : !policy.default_direct;
+	}).length;
+	const online = devices.items.filter((d) => d.reachability === 'reachable').length;
+	// Off, the card's button says what a press does first; while a press downloads the kernel it says so.
 	let preparing = false;
-	const offWord = () =>
-		!cat.primary
-			? '先添加订阅'
-			: kernel.selected
-				? '连接'
-				: preparing || kernel.bootstrap?.stage === 'running' ? '内核准备中' : '先选择内核';
-	let look = powerLook(ui.status),
-		shown;
-	// What the next button needs to carry on from this one: its look, word and pulse timing, and
-	// whether it is still on screen. The button itself is held weakly, so a page switch frees it.
-	const remember = () => {
-		ui.memory.power = { ...shown, el: new WeakRef(power) };
-	};
-	// Changes the button where it stands: at once on a press, and back if the router refuses.
-	const show = (next) => {
-		if (!power.isConnected) return;
-		look = next;
-		shown = paintPower(power, next, powerWords(next, offWord()), shown, !reducedMotion());
-		remember();
-	};
-	const start = async () => {
-		// Disconnecting or preparing the kernel: a press waits (the button is aria-disabled).
-		if (look === 'disconnecting' || power.classList.contains('wait')) return;
-		if (look !== 'off') {
-			// The question is left open on its own: the button stays usable while it asks.
-			ui.confirm('断开代理', '断开后全屋设备将直连。', '断开', async () => {
-				const before = look;
-				show('disconnecting');
-				try {
-					// An open dialog holds the page's redraws back, so a change saved
-					// meanwhile is not in the page: the stop names the revision now current.
-					const { saved } = await ui.rpc('status');
-					await ui.run('stop', { revision: saved.revision });
-				} catch (error) {
-					show(before);
-					throw error;
-				}
-			}).then((stopped) => stopped && ui.refresh());
-			return;
-		}
-		if (!cat.primary) {
-			ui.go('subscriptions', 'add');
-			return;
-		}
-		// Connecting again: what stopped the last attempt no longer applies, and what stops this
-		// one is news.
-		hush(powerLine);
-		powerLine.setAttribute('role', 'alert');
-		if (!kernel.selected) {
-			// Connecting needs a kernel: download the newest stable one first.
-			preparing = true;
-			show('off');
+	let look = powerLook(ui.status);
+	function state() {
+		if (mending || phase === 'state_unavailable') return 'mend';
+		if (look === 'disconnecting') return 'releasing';
+		if (phase === 'release_failed') return 'release_failed';
+		if (look === 'connecting') return 'connecting';
+		if (look === 'on') return phase === 'fail_open' || phase === 'protected' ? phase : phase === 'direct' ? 'direct' : 'running';
+		if (!cat.primary) return 'empty';
+		if (!kernel.selected) return preparing || kernel.bootstrap?.stage === 'running' ? 'preparing' : 'kernel';
+		return 'off';
+	}
+	let exit = ui.status.exit || null;
+	const mapCard = h('section', { class: 'ow-card ow-map-card', 'aria-label': '连接状态' });
+	const map = h('div', { class: 'ow-map' });
+	const title = h('h2', { class: 'ow-map-title' }),
+		line = h('p', { class: 'ow-map-line' }),
+		note = h('small', { class: 'ow-map-note' });
+	const stats = h('dl', { class: 'ow-map-stats' });
+	// Under the status line: why the proxy is not running as asked, with the repairs on offer, or
+	// what the last start said. It keeps the proxy from working, so it is announced at once, but
+	// only as news: the page redraws at every phase, and after a fault the router's retries clear the
+	// problem while they start and set it again when they fail; the same problem back in a new line
+	// shows without being read out again, until the proxy runs or stops.
+	const problem = ui.status.error ? diagnosticMessage(ui.status.error) : '',
+		settled = phase === 'running' || phase === 'direct';
+	const action = ui.button('', () => press(), 'ow-map-action');
+	action.dataset.focusKey = 'power';
+	const powerLine = ui.feedback(action, null, { assertive: true });
+	powerLine.classList.add('ow-map-problem');
+	const repairLine = ui.feedback();
+	const fixes = offered.map((name) => {
+		const b = ui.button(repairs[name][0], async () => {
+			b.textContent = repairs[name][1];
 			try {
-				kernel = await installLatest(ui, kernelUpdates);
-			} catch (error) {
-				preparing = false;
-				show('off');
-				if (error.name === 'AbortError') return;
-				throw error;
+				await ui.run('repair', { action: name });
+				await ui.refresh();
+			} finally {
+				if (b.isConnected) b.textContent = repairs[name][0];
 			}
-			preparing = false;
-		}
-		// Connecting shows at once; the refresh confirms it, a refusal rolls it back.
-		show('connecting');
-		try {
-			await ui.run('start', { revision: intent.revision });
-		} catch (error) {
-			show('off');
-			throw error;
-		}
-		await ui.refresh();
-	};
-	const power = ui.button('', start, 'ow-power');
-	power.dataset.focusKey = 'power';
-	power.append(icon('power', 28, 1.8), h('span', { class: 'ow-power-label' }, h('span')));
-	// The poll redraws the page on every phase. The new button shows the right look from the start;
-	// on its first frame it eases over from what the button it replaces showed, its pulse in step.
-	const replacing = !!ui.memory.power?.el?.deref()?.isConnected;
-	shown = paintPower(power, look, powerWords(look, offWord()), ui.memory.power, false);
-	onFirstFrame(power, ui.signal, () => {
-		worn.delete(power); // its pulse starts now: time it afresh
-		shown = paintPower(power, look, powerWords(look, offWord()), ui.memory.power, replacing && !reducedMotion());
-		remember();
+		});
+		b.dataset.focusKey = 'repair:' + name;
+		attach(b, repairLine);
+		return b;
 	});
-	// Off, the word follows the kernel as it finishes downloading.
-	kernelUpdates.addEventListener('change', () => look === 'off' && !preparing && show('off'), { signal: ui.signal });
-	// What runs once the page is on screen.
+	if (problem || mending) {
+		if (ui.memory.problem === problem) powerLine.setAttribute('role', 'status');
+		say(powerLine, [h('span', { class: 'ow-banner-text' }, problem || '代理没有接管流量'), ...fixes], { control: action });
+	}
+	const logLink = (problem || mending) && ui.button('查看日志', () => ui.go('logs'), 'ow-link');
 	const onShown = [];
 	ui.afterRender = () => {
 		for (const fn of onShown) fn();
 	};
-	// Under the status line: why the proxy is not running as asked, or what the last start said.
-	// Either keeps the proxy from working, so it is announced at once, but only as news. The page
-	// redraws at every phase, and after a fault the router's retries clear the problem while they
-	// start and set it again when they fail: the same problem back in a new line shows without
-	// being read out again, until the proxy runs or stops.
-	const problem = ui.status.error ? diagnosticMessage(ui.status.error) : '',
-		settled = ui.status.phase === 'running' || ui.status.phase === 'direct';
-	const powerLine = ui.feedback(power, null, { assertive: true });
-	powerLine.classList.add('ow-power-problem');
-	if (problem) {
-		if (ui.memory.problem === problem) powerLine.setAttribute('role', 'status');
-		// With repairs on offer the problem is the card's headline, and the log sits by the buttons.
-		say(powerLine, mending ? problem : [problem, ' ', ui.button('查看日志', () => ui.go('logs'), 'ow-link')], { control: power });
-		if (mending) powerLine.classList.add('ow-sr-only');
-	}
 	onShown.push(() => {
 		if (problem) ui.memory.problem = problem;
 		else if (settled) delete ui.memory.problem;
 	});
-	// A broken takeover the router can mend: rewrite the firewall rules, or restart the proxy.
-	const repairLine = ui.feedback();
-	const repairRow = (ui.status.repair || []).length
-		? h('div', { class: 'ow-repair' },
-			...(ui.status.repair || []).filter((action) => repairs[action]).map((action, i) => {
-				const b = ui.button(repairs[action][0], async () => {
-					b.textContent = repairs[action][1];
-					try {
-						await ui.run('repair', { action });
-						await ui.refresh();
-					} finally {
-						if (b.isConnected) b.textContent = repairs[action][0];
-					}
-				}, i ? '' : 'ow-primary');
-				b.dataset.focusKey = 'repair:' + action;
-				return attach(b, repairLine) && b;
-			}),
-			ui.button('查看日志', () => ui.go('logs'), 'ow-link'))
-		: null;
-	let history = (ui.memory.traffic ||= []);
-	if (!running || ui.memory.run !== ui.status.running_since) {
-		history.length = 0;
-		ui.memory.run = ui.status.running_since;
-	}
-	const graph = h('div', { class: 'ow-chart' }),
-		total = h('span', { class: 'ow-total-values' }, '—'),
-		rate = h('span', { class: 'ow-rate-values' }, '—');
-	function traffic(t) {
-		if (t?.available) {
-			history.push({ ...t, t: Date.now() });
-			while (history.length && Date.now() - history[0].t > 60000) history.shift();
-		}
-		const last = history.at(-1);
-		total.replaceChildren(
-			h('span', {}, '↓ ' + (last ? bytes(last.down_bytes) : '—')),
-			h('span', { class: 'ow-muted' }, '↑ ' + (last ? bytes(last.up_bytes) : '—')),
-		);
-		rate.replaceChildren(
-			h('span', {}, h('i', { class: 'ow-dot ow-down' }), '下行 ' + (last ? bytes(last.down_bytes_per_second) + '/s' : '—')),
-			h('span', {}, h('i', { class: 'ow-dot ow-up' }), '上行 ' + (last ? bytes(last.up_bytes_per_second) + '/s' : '—')),
-		);
-		graph.replaceChildren(chart(history));
-	}
 	// Once the core runs and the traffic is taken over, the router waits a few seconds for the
 	// core to stay healthy before it counts the start; those seconds count down here every second,
 	// between status reads. The router rounds up, so the earliest end it has given is the closest;
@@ -629,162 +411,180 @@ export async function overview(ui) {
 		const end = Date.now() + st.confirmation_seconds * 1000;
 		confirmEnd = confirmEnd && end <= confirmEnd + 1000 ? Math.min(confirmEnd, end) : end;
 	}
-	const phase = ui.status.phase;
-	function timer() {
-		subMode.textContent = subPlan.textContent = '';
-		if (mending) {
-			title.textContent = problem || '代理没有接管流量';
-			sub.textContent = ui.status.repair.includes('rules') ? '通常是其他插件或手动执行了防火墙重载' : '重启代理通常可以恢复';
-			return;
-		}
-		if (phase === 'starting' && confirmEnd) {
-			const left = Math.ceil((confirmEnd - Date.now()) / 1000);
-			sub.textContent = '已接管流量，确认中' + (left > 0 ? ' ' + left + ' 秒' : '');
-			title.textContent = headline.starting;
-			return;
-		}
-		if (running && ui.status.running_since) {
-			const [words, rest] = uptime(Date.now() - ui.status.running_since);
-			title.textContent = words;
-			sub.textContent = rest;
-			subMode.textContent = ' · ' + (sideRouter ? '旁路由 · ' : '') + (modeName[intent.mode] || '');
-			subPlan.textContent = cat.primary ? ' · ' + cat.primary.name : '';
-			return;
-		}
-		if (phase === 'direct' && !cat.primary) {
-			title.textContent = '尚未选择订阅';
-			sub.textContent = ['全屋流量直连', deviceCount].filter(Boolean).join(' · ');
-			return;
-		}
-		if (phase === 'direct' && intent.enabled && intent.mode === 'direct') {
-			title.textContent = '直连模式';
-			sub.textContent = '所有设备直连，代理保持待命';
-			return;
-		}
-		title.textContent = headline[phase] || stateName;
-		sub.textContent = phase === 'direct' ? (look === 'off' ? '点按电源键连接' : '正在启动代理服务') : phaseDetail[phase] || '';
-	}
+	let traffic = null;
 	const sideRouter = running && ui.status.side_router;
-	confirming(ui.status);
-	timer();
-	ui.poll(timer, 1000);
-	traffic(running ? await ui.rpc('traffic').catch(() => null) : null);
-	const statusSide = h(
-		'div',
-		{ class: 'ow-connection' },
-		h('div', { class: 'ow-hero-status' }, power, h('div', { class: 'ow-hero-text' }, state, title, h('p', { class: 'ow-hero-line' }, sub, subMode, subPlan))),
-		powerLine,
-		repairRow,
-		repairLine,
-		h(
-			'div',
-			{ class: 'ow-hero-facts' },
-			h('div', {}, h('span', {}, '订阅'), h('strong', { class: 'ow-plan-label' }, cat.primary?.name || '尚未选择订阅')),
-			h('div', {}, h('span', {}, '局域网'), h('span', {}, devices.unavailable ? '等待局域网接口' : devices.items.length + ' 台设备')),
-			sideRouter && h('small', {}, '旁路由模式：设备的网关和 DNS 都需要指向本机'),
-		),
-		h(
-			'div',
-			{ class: 'ow-graph-block' },
-			h('div', { class: 'ow-total' }, h('span', { class: 'ow-muted' }, '本次流量'), total),
-			graph,
-			h('div', { class: 'ow-rate' }, h('span', {}, '近 1 分钟'), rate),
-		),
-	);
-	const routeBox = h('div', { class: 'ow-routes' });
-	const routeIcon = (outbound) => icon(outbound === '@direct' ? 'direct' : outbound === '@reject' ? 'block' : 'arrow', 16);
-	function routeRows(rows) {
-		routeBox.replaceChildren(
-			...rows.slice(0, 6).map((r) => {
-				const cell = h(
-					r.group ? 'button' : 'div',
-					r.group
-						? { type: 'button', class: 'ow-route', onClick: () => ui.go('proxy', r.group) }
-						: { class: 'ow-route' },
-					routeIcon(r.outbound),
-					h(
-						'span',
-						{},
-						h('strong', {}, r.group ? ui.name(r.group) : ui.name(r.outbound)),
-						h(
-							'small',
-							{},
-							r.group
-								? ui.name(r.outbound)
-								: r.evidence === 'traffic_observed'
-									? '已建立'
-									: resultName[r.evidence] || '已分流',
-						),
-					),
-				);
-				cell.title = clock(r.time);
-				return cell;
-			}),
-		);
-		if (!rows.length) routeBox.append(empty(running ? '暂无实际代理路线' : '连接后显示实际走的路线'));
-	}
-	routeRows(routes.items || []);
-	const modes = h(
-		'div',
-		{ class: 'ow-modes' },
-		h('span', { class: 'ow-field-title' }, '代理模式'),
-		focusKeys(segment(ui, '代理模式', modeNames, intent.mode, async (mode) => {
-			await ui.run('mode', { mode, revision: intent.revision });
-			await ui.refresh();
-		}, { full: true }), 'mode'),
-	);
-	const right = h('div', { class: 'ow-route-side' }, modes, ui.feedback(modes));
-	if (intent.mode === 'global') {
-		const groups = await ui.rpc('groups'),
-			sel = groups['@global'];
-		const nodes = cat.nodes.filter((n) => n.availability !== 'unsupported');
-		const saved = sel?.saved || nodes[0]?.id;
-		const grid = h('div', { class: 'ow-routes ow-global-nodes', role: 'group', 'aria-label': '全局节点' });
-		const gridLine = ui.feedback(grid);
-		for (const n of nodes) {
-			const cell = h(
-				'button',
-				{ type: 'button', class: 'ow-route', 'aria-pressed': String(n.id === saved), 'data-focus-key': 'node:' + n.id },
-				icon('arrow', 16),
-				h(
-					'span',
-					{},
-					h('strong', {}, n.name),
-					h(
-						'small',
-						{},
-						n.id === sel?.applied ? '实际出口' : n.id === saved ? '已选择 · 启动后生效' : n.protocol || '',
-					),
-				),
-			);
-			cell.addEventListener('click', async () => {
-				if (n.id === saved) return;
-				hush(gridLine);
-				try {
-					await ui.run('select_node', { source: intent.source, group: '@global', node: n.id });
-					await ui.refresh();
-				} catch (e) {
-					if (e.name !== 'AbortError') ui.report(cell, e);
-				}
-			});
-			grid.append(cell);
+	const ip = (via) => (exit?.via === via && exit.ip) || '—';
+	function lines(now) {
+		const words = running && ui.status.running_since ? uptime(now - ui.status.running_since) : '';
+		const flow = traffic?.available ? ['↓ ' + bytes(traffic.down_bytes), '↑ ' + bytes(traffic.up_bytes)] : null;
+		switch (state()) {
+			case 'running':
+				return [
+					[...dotted(node?.name || entryName, '出口 IP ' + ip('proxy')), words && h('span', { class: 'ow-wide-only' }, ' · ' + words)],
+					dotted(proxied + ' 台设备经过代理', sideRouter && '旁路由', modeName[intent.mode], intent.mode === 'smart' && bypassNames[prefs.region_bypass]),
+					dotted(words, flow?.join(' '), '在线 ' + online + ' / ' + devices.items.length),
+				];
+			case 'connecting':
+				return [phase === 'starting' && confirmEnd
+					? '已接管流量，确认中 ' + Math.max(1, Math.ceil((confirmEnd - now) / 1000)) + ' 秒'
+					: dotted('正在启动代理服务', node?.name)];
+			case 'off':
+				return [dotted('本机 IP ' + ip('direct'), '全屋流量直连')];
+			case 'empty':
+				return [dotted('全屋流量直连', !devices.unavailable && devices.items.length + ' 台局域网设备')];
+			case 'kernel':
+				return ['连接前先下载内核'];
+			case 'preparing':
+				return ['正在下载内核'];
+			case 'releasing':
+				return ['正在释放网络规则'];
+			case 'fail_open':
+				return ['代理故障，局域网已恢复直连'];
+			case 'protected':
+				return ['代理流量已暂停，等待内核恢复'];
+			case 'release_failed':
+				return ['正在检查网络恢复'];
+			case 'direct':
+				return ['所有设备直连，代理保持待命'];
+			default:
+				return [mending ? (offered.includes('rules') ? '防火墙规则被清掉，代理没有接管流量' : '代理没有接管流量') : '无法读取保存的设置，网络保持直连'];
 		}
-		right.append(
-			cardHead(h('h3', {}, '全局节点'), ui.button('管理代理', () => ui.go('proxy'), 'ow-link')),
-			...(nodes.length ? [grid, gridLine] : [empty('当前订阅没有可用节点')]),
-		);
-	} else if (intent.mode === 'direct') {
-		right.append(cardHead(h('h3', {}, '全屋直连'), ui.button('管理代理', () => ui.go('proxy'), 'ow-link')),
-			h('p', { class: 'ow-muted ow-direct-note' }, '所有设备直连，规则和节点保持不变；切回智能或全局即恢复代理。'));
-	} else
-		right.append(
-			cardHead(
-				h('h3', {}, '代理路线'),
-				ui.button('管理代理', () => ui.go('proxy'), 'ow-link'),
-				ui.button('连接记录 ›', () => ui.go('connections'), 'ow-link ow-wide-only'),
-			),
-			routeBox,
-		);
+	}
+	function timer() {
+		const [first, wide, phone] = lines(Date.now());
+		line.replaceChildren(...[first].flat().filter(Boolean));
+		note.replaceChildren(...[wide, phone].map((text, i) => text?.length && h('span', { class: i ? 'ow-phone-only' : 'ow-wide-only' }, text)).filter(Boolean));
+		if (running)
+			stats.replaceChildren(
+				h('div', {}, h('dt', {}, '本次流量'), h('dd', {}, traffic?.available ? '↓ ' + bytes(traffic.down_bytes) + ' · ↑ ' + bytes(traffic.up_bytes) : '—')),
+				h('div', {}, h('dt', {}, '实时'), h('dd', {}, traffic?.available ? '↓ ' + bytes(traffic.down_bytes_per_second) + '/s · ↑ ' + bytes(traffic.up_bytes_per_second) + '/s' : '—')),
+				h('div', {}, h('dt', {}, '设备'), h('dd', {}, '在线 ' + online + ' / ' + devices.items.length)),
+			);
+	}
+	// The button: its word, its look, and whether a press does anything now.
+	function paint() {
+		const now = state();
+		const [name, tone, mark] = looks[now];
+		mapCard.dataset.tone = tone;
+		title.replaceChildren(icon(shields[tone] || 'shield', 30, 1.8), name);
+		const [word, kind, glyph, waiting] = {
+			running: ['断开', 'danger', 'power'],
+			direct: ['断开', 'danger', 'power'],
+			fail_open: ['断开', 'danger', 'power'],
+			protected: ['断开', 'danger', 'power'],
+			connecting: ['取消', '', ''],
+			releasing: ['断开中…', '', '', true],
+			release_failed: ['恢复中…', '', '', true],
+			preparing: ['准备中…', '', '', true],
+			off: ['快速连接', 'primary', 'power'],
+			empty: ['添加订阅', 'primary', 'plus'],
+			kernel: ['下载内核并连接', 'primary', 'download'],
+			mend: ['查看日志', '', ''],
+		}[now];
+		action.className = 'ow-map-action' + (kind ? ' ow-map-' + kind : '');
+		action.replaceChildren(...(glyph ? [icon(glyph, 16)] : []), word);
+		if (waiting) action.setAttribute('aria-disabled', 'true');
+		else if (!action.hasAttribute('aria-busy')) action.removeAttribute('aria-disabled');
+		drawMap(mark);
+		timer();
+	}
+	async function press() {
+		const now = state();
+		if (now === 'releasing' || now === 'release_failed' || now === 'preparing') return;
+		if (now === 'mend') return ui.go('logs');
+		if (now === 'empty') return ui.go('subscriptions', 'add');
+		if (look === 'connecting' || look === 'on') {
+			const stop = async () => {
+				const before = look;
+				look = 'disconnecting';
+				paint();
+				try {
+					// An open dialog holds the page's redraws back, so a change saved
+					// meanwhile is not in the page: the stop names the revision now current.
+					const { saved } = await ui.rpc('status');
+					await ui.run('stop', { revision: saved.revision });
+				} catch (error) {
+					look = before;
+					paint();
+					throw error;
+				}
+			};
+			// Cancelling a start needs no question; disconnecting the house does.
+			if (look === 'connecting') {
+				await stop();
+				await ui.refresh();
+			} else ui.confirm('断开代理', '断开后全屋设备将直连。', '断开', stop).then((stopped) => stopped && ui.refresh());
+			return;
+		}
+		// Connecting again: what stopped the last attempt no longer applies, and what stops this
+		// one is news.
+		hush(powerLine);
+		powerLine.setAttribute('role', 'alert');
+		if (!kernel.selected) {
+			// Connecting needs a kernel: download the newest stable one first.
+			preparing = true;
+			paint();
+			try {
+				kernel = await installLatest(ui, kernelUpdates);
+			} catch (error) {
+				preparing = false;
+				paint();
+				if (error.name === 'AbortError') return;
+				throw error;
+			}
+			preparing = false;
+		}
+		// Connecting shows at once; the refresh confirms it, a refusal rolls it back.
+		look = 'connecting';
+		paint();
+		try {
+			await ui.run('start', { revision: intent.revision });
+		} catch (error) {
+			look = 'off';
+			paint();
+			throw error;
+		}
+		await ui.refresh();
+	}
+	// The map is drawn for the size it has, and again when that changes.
+	let markTone = '';
+	function drawMap(tone = markTone) {
+		markTone = tone;
+		const width = map.clientWidth, height = map.clientHeight;
+		if (!width || !height) return;
+		const exitPlace = region(exit?.country);
+		const place = (look === 'off' || state() === 'empty' || state() === 'kernel' ? exitPlace : nodePlace || exitPlace) || null;
+		const center = place?.lon != null ? place : { lon: 114.17, lat: 22.32 };
+		const places = [...new Map(cat.nodes.map((n) => regionOf(n.name)).filter((r) => r?.lon != null && r.code !== place?.code).map((r) => [r.code, r])).values()];
+		map.querySelector('.ow-map-svg')?.remove();
+		map.prepend(worldMap({ width, height, center, ...mapLayout(width), mark: place?.lon != null ? { ...place, tone } : null, places }));
+	}
+	const resize = new ResizeObserver(() => drawMap());
+	resize.observe(map);
+	ui.signal.addEventListener('abort', () => resize.disconnect(), { once: true });
+	// Kernel progress changes what an idle card offers.
+	kernelUpdates.addEventListener('change', () => look === 'off' && !preparing && paint(), { signal: ui.signal });
+	const sample = speeds[nodeId];
+	const nodeRow = intent.mode === 'direct'
+		? h('div', { class: 'ow-map-node' }, h('div', {}, h('strong', {}, '全屋直连'), h('small', {}, '规则和节点保持不变')))
+		: h('div', { class: 'ow-map-node' },
+			regionBadge(nodePlace),
+			h('div', {},
+				h('strong', {}, node?.name || entryName || '尚未选择节点'),
+				h('small', {}, ...dotted(entryName, protocolNames[node?.protocol] || node?.protocol,
+					sample?.latency && h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample) }, sample.latency.delay_ms + ' ms')))),
+			ui.button('更换 ›', () => ui.go('proxy', entry === '@global' ? '' : entry), 'ow-link'));
+	const modes = focusKeys(segment(ui, '代理模式', modeNames, intent.mode, async (mode) => {
+		await ui.run('mode', { mode, revision: intent.revision });
+		await ui.refresh();
+	}, { full: true }), 'mode');
+	const panel = h('div', { class: 'ow-map-panel' }, ...(cat.primary ? [nodeRow, modes, ui.feedback(modes)] : []), action);
+	map.append(
+		h('div', { class: 'ow-map-glow' }),
+		h('div', { class: 'ow-map-status' }, title, line, note, powerLine, repairLine, logLink),
+		...(running ? [stats] : []),
+		panel,
+	);
 	const probes = h('div', { class: 'ow-checks' }),
 		check = ui.button(
 			'检测',
@@ -825,8 +625,97 @@ export async function overview(ui) {
 		check.disabled = !running;
 	}
 	drawChecks();
-	const hero = h('section', { class: 'ow-card ow-hero', 'aria-label': '连接状态' },
-		h('div', { class: 'ow-hero-body' }, statusSide, right), probes, ui.feedback(probes));
+	mapCard.append(map, ...(cat.primary ? [probes, ui.feedback(probes)] : []));
+	confirming(ui.status);
+	if (running) traffic = await ui.rpc('traffic').catch(() => null);
+	paint();
+	ui.poll(timer, 1000);
+	onShown.push(() => drawMap());
+	const routeBox = h('div', { class: 'ow-routes' });
+	const routeIcon = (outbound) => icon(outbound === '@direct' ? 'direct' : outbound === '@reject' ? 'block' : 'arrow', 16);
+	function routeRows(rows) {
+		routeBox.replaceChildren(
+			...rows.slice(0, 9).map((r) => {
+				const cell = h(
+					r.group ? 'button' : 'div',
+					r.group
+						? { type: 'button', class: 'ow-route', onClick: () => ui.go('proxy', r.group) }
+						: { class: 'ow-route' },
+					routeIcon(r.outbound),
+					h(
+						'span',
+						{},
+						h('strong', {}, r.group ? ui.name(r.group) : ui.name(r.outbound)),
+						h(
+							'small',
+							{},
+							r.group
+								? ui.name(r.outbound)
+								: r.evidence === 'traffic_observed'
+									? '已建立'
+									: resultName[r.evidence] || '已分流',
+						),
+					),
+				);
+				cell.title = clock(r.time);
+				return cell;
+			}),
+		);
+		if (!rows.length) routeBox.append(empty(running ? '暂无实际代理路线' : '连接后显示实际走的路线'));
+	}
+	routeRows(routes.items || []);
+	const routesCard = card('');
+	routesCard.classList.add('ow-route-card');
+	if (intent.mode === 'global') {
+		const sel = picks['@global'];
+		const nodes = cat.nodes.filter((n) => n.availability !== 'unsupported');
+		const saved = sel?.saved || nodes[0]?.id;
+		const grid = h('div', { class: 'ow-routes ow-global-nodes', role: 'group', 'aria-label': '全局节点' });
+		const gridLine = ui.feedback(grid);
+		for (const n of nodes) {
+			const cell = h(
+				'button',
+				{ type: 'button', class: 'ow-route', 'aria-pressed': String(n.id === saved), 'data-focus-key': 'node:' + n.id },
+				regionBadge(regionOf(n.name)) || icon('arrow', 16),
+				h(
+					'span',
+					{},
+					h('strong', {}, n.name),
+					h(
+						'small',
+						{},
+						n.id === sel?.applied ? '实际出口' : n.id === saved ? '已选择 · 启动后生效' : protocolNames[n.protocol] || n.protocol || '',
+					),
+				),
+			);
+			cell.addEventListener('click', async () => {
+				if (n.id === saved) return;
+				hush(gridLine);
+				try {
+					await ui.run('select_node', { source: intent.source, group: '@global', node: n.id });
+					await ui.refresh();
+				} catch (e) {
+					if (e.name !== 'AbortError') ui.report(cell, e);
+				}
+			});
+			grid.append(cell);
+		}
+		routesCard.append(
+			cardHead('全局节点', ui.button('管理代理', () => ui.go('proxy'), 'ow-link')),
+			...(nodes.length ? [grid, gridLine] : [empty('当前订阅没有可用节点')]),
+		);
+	} else if (intent.mode === 'direct') {
+		routesCard.append(cardHead('全屋直连', ui.button('管理代理', () => ui.go('proxy'), 'ow-link')),
+			h('p', { class: 'ow-muted ow-direct-note' }, '所有设备直连，规则和节点保持不变；切回智能或全局即恢复代理。'));
+	} else
+		routesCard.append(
+			cardHead(
+				'代理路线',
+				ui.button('管理代理', () => ui.go('proxy'), 'ow-link'),
+				ui.button('连接记录 ›', () => ui.go('connections'), 'ow-link ow-wide-only'),
+			),
+			routeBox,
+		);
 	function toggle(label, value, fn) {
 		const b = ui.button('', () => fn(!value), 'ow-switch');
 		b.dataset.focusKey = 'switch:' + label;
@@ -940,7 +829,8 @@ export async function overview(ui) {
 			try { sessionStorage.setItem(key, '1'); } catch (_) {}
 		});
 	}
-	const top = h('div', { class: 'ow-dashboard ow-dashboard-top' }, hero, sourceCard(ui, setup));
+	// Without a subscription there are no routes yet: the subscription card, with the setup, takes the row.
+	const top = h('div', { class: 'ow-dashboard ow-dashboard-top' }, cat.primary && routesCard, sourceCard(ui, setup));
 	const grid = h(
 		'div',
 		{ class: 'ow-dashboard' },
@@ -953,7 +843,7 @@ export async function overview(ui) {
 		updates,
 	);
 	grid.firstElementChild.classList.add('ow-devices');
-	const content = h('div', { class: 'ow-stack ow-overview' }, top, grid);
+	const content = h('div', { class: 'ow-stack ow-overview' }, mapCard, top, grid);
 	ui.poll(async () => {
 		const st = await ui.rpc('status');
 		if (ui.signal.aborted) return;
@@ -964,13 +854,17 @@ export async function overview(ui) {
 			await ui.refresh();
 			return;
 		}
-		timer();
+		// The exit is looked up in the background; once known it moves the place on the map.
+		const moved = (st.exit?.country || '') !== (exit?.country || '');
+		exit = st.exit || null;
+		if (moved) drawMap();
 		if (running) {
 			const [t, r] = await Promise.all([ui.rpc('traffic'), ui.rpc('routes', { limit: 12 })]);
 			if (ui.signal.aborted) return;
-			traffic(t);
+			traffic = t;
 			routeRows(r.items || []);
 		}
+		timer();
 	}, 2500);
 	return content;
 }

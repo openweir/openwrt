@@ -47,16 +47,13 @@ const browser = await chromium.launch({
 function kernelRow(page) {
 	return page.locator('.ow-kv').filter({ has: page.locator('.ow-label > span', { hasText: /^内核$/ }) });
 }
-// The overview's state, a badge beside the power button.
-function stateBadge(page, text) {
-	return page.locator('.ow-hero-state').filter({ hasText: new RegExp('^' + text + '$') });
+// The overview's state: the title of the map card.
+function stateTitle(page, text) {
+	return page.locator('.ow-map-title').filter({ hasText: new RegExp('^' + text + '$') });
 }
-// Waits for the overview's power button to show a look: on is the red disconnect control, pulse
-// the ring that pulses while the proxy connects or disconnects. The word is the one in view, not
-// one still fading out; a phone hides it, so it only has to be in the page.
-async function powerShows(page, text, { on = false, pulse = false, name = text } = {}) {
-	const look = (on ? '.on' : ':not(.on)') + (pulse ? '.pulse' : ':not(.pulse)');
-	await page.locator('.ow-power' + look + '[aria-label="' + name + '"] .ow-power-label > span:not([aria-hidden])')
+// Waits for the map card's button to read a word; danger is the red 断开.
+async function actionShows(page, text, { danger = false } = {}) {
+	await page.locator('.ow-map-action' + (danger ? '.ow-map-danger' : ':not(.ow-map-danger)'))
 		.filter({ hasText: new RegExp('^' + text + '$') })
 		.waitFor({ state: 'attached' });
 }
@@ -193,7 +190,7 @@ async function checkNotices(browser, base, viewport) {
 		// The outcome is a light toast, which outlives the overview's next re-render.
 		const restored = page.locator('.ow-toast').filter({hasText:'已恢复默认设置'});
 		await restored.waitFor();
-		const hero = await page.locator('.ow-hero').elementHandle();
+		const hero = await page.locator('.ow-map-card').elementHandle();
 		await page.evaluate(() => { window.model.saved.revision++; });
 		await page.waitForFunction(el => !el.isConnected, hero);
 		assert.ok(await restored.isVisible(), 'the toast outlives the re-render');
@@ -236,8 +233,8 @@ async function checkMiddleWidth(browser, base) {
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
-// The overview in the dark scheme, connected: the power button is outlined, its word in the dark
-// scheme's red text, and no text in the status card is drawn in the colour behind it.
+// The overview in the dark scheme, connected: 断开 is the neutral button with the dark scheme's red
+// text, and no text in the map card is drawn in the colour behind it.
 async function checkDarkOverview(browser, base) {
 	const page = await browser.newPage({viewport: {width: 1280, height: 900}});
 	const errors = [];
@@ -245,10 +242,9 @@ async function checkDarkOverview(browser, base) {
 	try {
 		await page.emulateMedia({colorScheme: 'dark'});
 		await page.goto(base);
-		await stateBadge(page, '已连接').waitFor();
-		await powerShows(page, '断开', {on: true});
-		await page.waitForFunction(() => document.querySelector('.ow-power').getAnimations().length === 0);
-		const fill = await page.locator('.ow-power').evaluate(el => {
+		await stateTitle(page, '全屋已保护').waitFor();
+		await actionShows(page, '断开', {danger: true});
+		const fill = await page.locator('.ow-map-action').evaluate(el => {
 			// A custom property computes to its text; a probe inside the button resolves it as a colour.
 			const resolve = (value) => {
 				const probe = document.createElement('i');
@@ -263,15 +259,14 @@ async function checkDarkOverview(browser, base) {
 				dark: matchMedia('(prefers-color-scheme: dark)').matches,
 				background: style.backgroundColor,
 				color: style.color,
-				base: resolve('var(--ow-base)'),
+				base: resolve('var(--ow-recessed)'),
 				red: resolve('var(--ow-danger-text)'),
 			};
 		});
 		assert.ok(fill.dark, 'the page renders in the dark scheme');
-		// Connected, the button is the card's surface with a red word and ring: 断开 in red.
-		assert.equal(fill.background, fill.base, 'the connected power button keeps the card surface');
-		assert.equal(fill.color, fill.red, 'the connected power button reads in the dark scheme\'s red text');
-		const clashes = await page.locator('.ow-hero').evaluate(hero => {
+		assert.equal(fill.background, fill.base, 'the connected button keeps the neutral fill');
+		assert.equal(fill.color, fill.red, 'the connected button reads in the dark scheme\'s red text');
+		const clashes = await page.locator('.ow-map-card').evaluate(hero => {
 			const behind = (el) => {
 				for (let node = el; node; node = node.parentElement) {
 					const color = getComputedStyle(node).backgroundColor;
@@ -284,24 +279,23 @@ async function checkDarkOverview(browser, base) {
 				.map(el => [el.textContent.trim(), getComputedStyle(el).color, behind(el)])
 				.filter(([, color, background]) => color === background);
 		});
-		assert.deepEqual(clashes, [], 'status card text drawn in the colour behind it');
+		assert.deepEqual(clashes, [], 'map card text drawn in the colour behind it');
 		await page.screenshot({path: path.join(output, 'overview-dark-1280.png')});
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
 // Advance the browser clock through ten minutes of normal overview polling.
-// Measuring document and chart bounds catches cumulative layout growth that
+// Measuring the document and the map card catches cumulative layout growth that
 // a screenshot taken immediately after mount does not show.
 async function checkOverviewPolling(page, base, width) {
 	await page.clock.install();
 	await page.goto(base);
-	await stateBadge(page, '已连接').waitFor();
+	await stateTitle(page, '全屋已保护').waitFor();
 	const metrics = () => page.evaluate(() => ({
 		document: document.documentElement.scrollHeight,
 		scrollY: window.scrollY,
-		hero: document.querySelector('.ow-hero').getBoundingClientRect().height,
-		chart: document.querySelector('.ow-chart').getBoundingClientRect().height,
-		svgs: document.querySelectorAll('.ow-chart svg').length,
+		hero: document.querySelector('.ow-map-card').getBoundingClientRect().height,
+		maps: document.querySelectorAll('.ow-map-svg').length,
 		polls: window.model.trace.filter(x => x === 'traffic').length,
 	}));
 	await page.clock.runFor(5000);
@@ -313,18 +307,17 @@ async function checkOverviewPolling(page, base, width) {
 		assert.equal(state.document, first.document, 'LuCI document grows across polls');
 		assert.equal(state.scrollY, first.scrollY, 'polling moves the scroll position');
 		assert.equal(state.hero, first.hero, 'overview changes height across polls');
-		assert.equal(state.chart, first.chart, 'traffic chart grows across polls');
-		assert.equal(state.svgs, 1, 'traffic chart accumulates SVG elements');
+		assert.equal(state.maps, 1, 'the map accumulates SVG elements');
 		assert.ok(state.polls >= first.polls + 20 * (i+1), 'live data was actually refreshed');
 	}
-	for (const [phase, heading] of [['protected', '故障保护中'], ['fail_open', '已回退直连'], ['direct', '未连接'], ['running', '已连接']]) {
+	for (const [phase, heading] of [['protected', '故障保护中'], ['fail_open', '已回退直连'], ['direct', '连接中…'], ['running', '全屋已保护']]) {
 		await page.evaluate(phase => { window.model.controls.phase = phase; }, phase);
 		await page.clock.runFor(3500);
-		await stateBadge(page, heading).waitFor();
-		// A fault keeps the proxy on: the steady red 断开. Asked to proxy, a router still reporting
-		// direct has yet to take up the start, so the button reads 连接中.
-		if (phase === 'direct') await powerShows(page, '连接中', {pulse: true, name: '连接中，点按断开'});
-		else await powerShows(page, '断开', {on: true});
+		await stateTitle(page, heading).waitFor();
+		// A fault keeps the proxy on: the red 断开. Asked to proxy, a router still reporting direct has
+		// yet to take up the start, so the card reads 连接中… and its button 取消.
+		if (phase === 'direct') await actionShows(page, '取消');
+		else await actionShows(page, '断开', {danger: true});
 		assert.equal((await metrics()).hero, first.hero, 'fault and stop states keep the card height');
 		if (phase === 'protected') {
 			await page.getByText('代理流量已暂停，等待内核恢复').waitFor();
@@ -337,12 +330,12 @@ async function checkOverviewPolling(page, base, width) {
 		window.model.controls.problem = 'network takeover blocked by: service openclash';
 	});
 	await page.clock.runFor(3500);
-	await stateBadge(page, '已回退直连').waitFor();
-	const problem = page.locator('.ow-connection [role=alert]');
+	await stateTitle(page, '已回退直连').waitFor();
+	const problem = page.locator('.ow-map-status [role=alert]');
 	await problem.filter({hasText: '仍有无法自动处理的冲突：服务 OpenClash'}).waitFor();
-	await problem.getByRole('button', {name: '查看日志'}).waitFor();
-	await powerShows(page, '断开', {on: true});
-	assert.equal(await page.locator('.ow-power').getAttribute('aria-describedby'), await problem.getAttribute('id'));
+	await page.locator('.ow-map-status').getByRole('button', {name: '查看日志'}).waitFor();
+	await actionShows(page, '断开', {danger: true});
+	assert.equal(await page.locator('.ow-map-action').getAttribute('aria-describedby'), await problem.getAttribute('id'));
 	assert.equal(await page.locator('.ow-main .ow-warning').count(), 0, 'no banner above the overview');
 	await page.screenshot({ path: path.join(output, 'service-problem-' + width + '.png') });
 	// The router's retries clear the problem while they start again and set it when they fail: the
@@ -353,14 +346,14 @@ async function checkOverviewPolling(page, base, width) {
 		delete window.model.controls.problem;
 	});
 	await page.clock.runFor(3500);
-	await stateBadge(page, '连接中').waitFor();
+	await stateTitle(page, '连接中…').waitFor();
 	await page.evaluate(() => {
 		window.model.controls.phase = 'fail_open';
 		window.model.controls.problem = 'network takeover blocked by: service openclash';
 	});
 	await page.clock.runFor(3500);
-	await stateBadge(page, '已回退直连').waitFor();
-	const retold = page.locator('.ow-connection > .ow-power-problem');
+	await stateTitle(page, '已回退直连').waitFor();
+	const retold = page.locator('.ow-map-status > .ow-map-problem');
 	await retold.filter({hasText: '仍有无法自动处理的冲突：服务 OpenClash'}).waitFor();
 	assert.ok(await announced.evaluate(line => !line.isConnected), 'the problem is in a new line');
 	assert.equal(await retold.getAttribute('role'), 'status', 'an unchanged problem is not announced again');
@@ -369,7 +362,7 @@ async function checkOverviewPolling(page, base, width) {
 		delete window.model.controls.problem;
 	});
 	await page.clock.runFor(3500);
-	await stateBadge(page, '已连接').waitFor();
+	await stateTitle(page, '全屋已保护').waitFor();
 	assert.equal(await problem.textContent(), '');
 }
 // What the redesign added: the pending count on 订阅, a device's records, a rule added from a
@@ -382,7 +375,7 @@ async function checkRedesign(browser, base) {
 	page.on('pageerror', (e) => errors.push(e.message));
 	try {
 		await page.goto(base);
-		await stateBadge(page, '已连接').waitFor();
+		await stateTitle(page, '全屋已保护').waitFor();
 		// 订阅 counts the subscriptions whose update waits for a confirmation.
 		assert.equal(await page.locator('nav a[href="#subscriptions"] .ow-count').textContent(), '1');
 		assert.equal(await page.getByRole('link', {name:'订阅', exact:true}).count(), 1, 'the count leaves the link\'s name');
@@ -450,15 +443,15 @@ async function checkRedesign(browser, base) {
 		// A broken takeover offers to write the rules again or restart the proxy.
 		await page.getByRole('link', {name:'概览', exact:true}).click();
 		await page.evaluate(() => Object.assign(window.model.controls, {phase: 'fail_open', problem: 'network ownership lost', repair: ['rules', 'restart']}));
-		const rewrite = page.getByRole('button', {name:'重新写入规则'});
+		const rewrite = page.getByRole('button', {name:'重新写入'});
 		await rewrite.waitFor();
 		await page.getByRole('button', {name:'重启代理'}).waitFor();
 		await page.screenshot({path: path.join(output, 'repair-1280.png')});
 		await rewrite.click();
-		await stateBadge(page, '已连接').waitFor();
+		await stateTitle(page, '全屋已保护').waitFor();
 		assert.deepEqual(await page.evaluate(() => window.model.controls.repairs), ['rules']);
 		// 断开 asks first, and 取消 leaves it connected.
-		await page.locator('.ow-power').click();
+		await page.locator('.ow-map-action').click();
 		const disconnect = page.getByRole('dialog', {name:'断开代理'});
 		await disconnect.getByRole('button', {name:'取消'}).click();
 		await disconnect.waitFor({state:'detached'});
@@ -466,12 +459,22 @@ async function checkRedesign(browser, base) {
 		// Deleting a local group asks first.
 		await page.getByRole('link', {name:'代理', exact:true}).click();
 		await page.getByRole('button', {name:'本地策略组'}).click();
-		const groups = page.getByRole('dialog', {name:'本地策略组'});
-		await groups.getByLabel('名称').fill('LAN QA');
-		await groups.getByRole('checkbox').first().check();
-		await groups.getByRole('button', {name:'保存'}).click();
-		await groups.waitFor({state:'detached'});
+		// Without a group the dialog makes a new one: a name, how it picks, and nodes by region.
+		const fresh = page.getByRole('dialog', {name:'新建本地策略组'});
+		await fresh.getByLabel('名称').fill('LAN QA');
+		await fresh.getByRole('combobox', {name:'选择方式'}).selectOption('fallback');
+		await fresh.locator('.ow-region-head').filter({hasText:'香港'}).getByText(/^已选 0 \/ \d+$/).waitFor();
+		await fresh.getByRole('searchbox', {name:'搜索节点或地区'}).fill('JP');
+		assert.ok(await fresh.locator('label.ow-pick').evaluateAll(rows => rows.length > 0 && rows.every(r => r.textContent.includes('日本'))), 'a search by region code keeps its nodes');
+		await fresh.getByRole('searchbox', {name:'搜索节点或地区'}).fill('');
+		await fresh.getByRole('checkbox').first().check();
+		await fresh.getByText('已选 1 个 · 按顺序转移').waitFor();
+		await page.screenshot({path: path.join(output, 'local-group-1280.png')});
+		await fresh.getByRole('button', {name:'创建'}).click();
+		await fresh.waitFor({state:'detached'});
+		assert.equal(await page.evaluate(() => window.model.saved.policy.groups[0].kind), 'fallback');
 		await page.getByRole('button', {name:'本地策略组'}).click();
+		const groups = page.getByRole('dialog', {name:'本地策略组'});
 		await groups.getByRole('combobox', {name:'本地策略组'}).selectOption({label:'LAN QA'});
 		await groups.getByRole('button', {name:'删除'}).click();
 		const remove = page.getByRole('dialog', {name:'删除本地策略组'});
@@ -500,7 +503,7 @@ async function checkRedesign(browser, base) {
 		await page.screenshot({path: path.join(output, 'onboarding-connected-1280.png')});
 		await setup.getByRole('button', {name:'完成'}).click();
 		await setup.waitFor({state:'detached'});
-		await stateBadge(page, '已连接').waitFor();
+		await stateTitle(page, '全屋已保护').waitFor();
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
@@ -544,15 +547,16 @@ try {
 		await page.screenshot({ path: path.join(output, 'onboarding-imported-' + width + '.png') });
 		await setup.getByRole('button', {name:'稍后'}).click();
 		await setup.waitFor({ state: 'hidden' });
-		// A phone names the subscription in the line under the headline instead.
-		await page.locator('.ow-plan-label').filter({ hasText: 'router-fixture.txt' }).waitFor({ state: 'attached' });
+		// Back on the overview the subscription is named under the map, and the card offers 快速连接.
+		await page.locator('.ow-sources').getByText('router-fixture.txt').first().waitFor({ state: 'attached' });
+		await actionShows(page, '快速连接');
 		assert.equal(await page.evaluate(() => window.model.trace.includes('source')), false, 'first file uses backend default');
 		await checkAccountSelection(page, base);
 		await checkAccountSelection(page, base, {retry:true});
 		await checkAccountSelection(page, base, {count:2});
 		await checkAccountSelection(page, base, {existing:true});
 		await page.goto(base);
-		await stateBadge(page, '已连接').waitFor();
+		await stateTitle(page, '全屋已保护').waitFor();
 		const inspect = page.getByRole('button', { name: '检查运行环境' });
 		const firewall = page.getByRole('dialog', { name: '防火墙运行环境' });
 		await inspect.click();
@@ -577,7 +581,7 @@ try {
 		await page.keyboard.press('Escape');
 		await page.evaluate(() => delete window.model.controls.environment);
 		assert.equal(await page.locator('dialog[open]').count(), 0);
-		await stateBadge(page, '已连接').waitFor();
+		await stateTitle(page, '全屋已保护').waitFor();
 		const fallbackLabel = '代理无响应时回退直连';
 		const fallback = page.getByRole('switch', {name: fallbackLabel});
 		assert.equal(await fallback.getAttribute('aria-checked'), 'true', 'legacy preferences default to fail-open');
@@ -624,7 +628,7 @@ try {
 		await region.getByRole('button', {name: '关闭'}).click();
 		await region.getByRole('button', {name: '关闭', pressed: true}).waitFor();
 		await page.locator('.ow-kv', {hasText: '其他域名'}).getByText(/^经代理加密解析 · /).waitFor();
-		const hero = page.locator('.ow-connection'),
+		const hero = page.locator('.ow-map-card'),
 			fixed = (await hero.boundingBox()).height;
 		await page.screenshot({ path: path.join(output, 'overview-' + width + '.png'), fullPage: true });
 		await page.locator('.ow-kv', { hasText: '国内域名' }).getByRole('button', { name: '管理' }).click();
@@ -684,15 +688,16 @@ try {
 		await page.getByRole('button', { name: /香港 01/ }).first().getByText('87 ms').waitFor();
 		assert.equal(await page.getByText('context canceled', { exact: true }).count(), 0);
 		await page.getByRole('link', { name: '概览', exact: true }).click();
-		// Connected, the whole button is the red disconnect control and holds still; 直连 mode keeps it so.
-		const power = page.locator('.ow-power');
-		await powerShows(page, '断开', { on: true });
+		// Connected, the card's button is the red 断开; 直连 mode keeps it so.
+		const power = page.locator('.ow-map-action');
+		await actionShows(page, '断开', { danger: true });
 		const modes = page.getByRole('group', { name: '代理模式' });
 		await modes.getByRole('button', { name: '直连', exact: true }).click();
 		await page.getByRole('heading', { name: '全屋直连', exact: true }).waitFor();
-		await powerShows(page, '断开', { on: true });
+		await stateTitle(page, '直连模式').waitFor();
+		await actionShows(page, '断开', { danger: true });
 		await modes.getByRole('button', { name: '智能', exact: true }).click();
-		await stateBadge(page, '已连接').waitFor();
+		await stateTitle(page, '全屋已保护').waitFor();
 		// 断开 asks first. A double click asks once: its second click, outside the question, leaves it open.
 		const disconnect = page.getByRole('dialog', { name: '断开代理' });
 		const focused = () => power.evaluate(el => el === document.activeElement);
@@ -703,14 +708,14 @@ try {
 		await page.evaluate(() => { window.model.controls.fail = { stop: 'configuration revision changed' }; });
 		await disconnect.getByRole('button', { name: '断开', exact: true }).click();
 		await disconnect.locator('.ow-modal-status').filter({ hasText: '配置已被其他操作修改，请刷新后重试' }).waitFor();
-		await powerShows(page, '断开', { on: true });
+		await actionShows(page, '断开', { danger: true });
 		assert.equal(await power.getAttribute('aria-disabled'), null, 'a refused stop leaves 断开 usable');
 		await page.evaluate(() => { delete window.model.controls.fail; });
 		await page.keyboard.press('Escape');
 		await disconnect.waitFor({ state: 'detached' });
 		// The stop names the revision current when it is confirmed: a change saved while the question
-		// was open does not fail it. While the router lets go the button reads 断开中, its ring ebbs,
-		// and it is marked unavailable: a press does nothing. The focus stays on it through the redraws.
+		// was open does not fail it. While the router lets go the button reads 断开中… and is marked
+		// unavailable: a press does nothing. The focus stays on it through the redraws.
 		await power.focus();
 		await page.keyboard.press('Enter');
 		await disconnect.waitFor();
@@ -720,67 +725,63 @@ try {
 		});
 		await disconnect.getByRole('button', { name: '断开', exact: true }).click();
 		await disconnect.waitFor({ state: 'detached' });
-		await stateBadge(page, '断开中').waitFor();
-		await powerShows(page, '断开中', { pulse: true });
-		assert.ok(await power.evaluate(el => el.classList.contains('gentle') && el.getAnimations().some(a => a.animationName === 'ow-power-ebb')), 'the ring ebbs while disconnecting');
+		await stateTitle(page, '正在断开…').waitFor();
+		await actionShows(page, '断开中…');
 		assert.equal(await power.getAttribute('aria-disabled'), 'true', '断开中 is marked unavailable');
-		assert.ok(await focused(), 'the focus returns to the power button after the question');
+		assert.ok(await focused(), 'the focus returns to the button after the question');
 		await page.keyboard.press('Enter');
 		assert.equal(await page.locator('dialog[open]').count(), 0, 'a press while disconnecting opens nothing');
 		assert.equal(await power.getAttribute('aria-disabled'), 'true', 'a press while disconnecting keeps it unavailable');
 		await page.evaluate(() => { window.model.controls.holdStop = false; });
-		await stateBadge(page, '未连接').waitFor();
-		await powerShows(page, '连接');
+		await stateTitle(page, '全屋未保护').waitFor();
+		await actionShows(page, '快速连接');
 		assert.equal(await power.getAttribute('aria-disabled'), null);
-		assert.ok(await focused(), 'the focus stays on the power button once disconnected');
+		assert.ok(await focused(), 'the focus stays on the button once disconnected');
 		assert.equal((await hero.boundingBox()).height, fixed);
-		// Connecting keeps the theme colour and pulses the ring until the core runs, then turns red.
-		// Pressed from the keyboard, the button keeps the focus through every redraw.
+		// Disconnected, the card names the router's own address.
+		await page.locator('.ow-map-line').filter({ hasText: '本机 IP 198.51.100.23 · 全屋流量直连' }).waitFor();
+		// Connecting reads 连接中… with 取消 until the core runs. Pressed from the keyboard, the button
+		// keeps the focus through every redraw.
 		await page.evaluate(() => { window.model.controls.holdStart = true; });
 		await power.focus();
 		await page.keyboard.press('Enter');
 		// The router's confirmation counts down every second, between its status reads (every 2.5 s).
-		const confirmation = page.locator('.ow-hero-sub'),
+		const confirmation = page.locator('.ow-map-line'),
 			statusReads = () => page.evaluate(() => window.model.trace.filter(m => m === 'status').length);
 		await confirmation.filter({ hasText: /^已接管流量，确认中 3 秒$/ }).waitFor();
 		const reads = await statusReads();
 		await confirmation.filter({ hasText: /^已接管流量，确认中 [12] 秒$/ }).waitFor();
 		assert.equal(await statusReads(), reads, 'the countdown ticks between status reads');
-		await stateBadge(page, '连接中').waitFor();
-		await powerShows(page, '连接中', { pulse: true, name: '连接中，点按断开' });
-		assert.ok(await power.evaluate(el => el.getAnimations().some(a => a.animationName === 'ow-power-pulse')), 'the ring pulses while connecting');
-		assert.ok(await focused(), 'the focus follows the power button into the redraw');
-		// A redraw keeps the pulse in step: the new ring's cycles start when the old one's did.
-		const pulseOrigin = (el) => page.waitForFunction(el => {
-			const a = el.getAnimations().find(a => a.animationName === 'ow-power-pulse');
-			return a?.startTime != null && a.startTime + a.effect.getTiming().delay;
-		}, el).then(v => v.jsonValue());
-		const pulsing = await power.elementHandle(),
-			origin = await pulseOrigin(pulsing);
+		await stateTitle(page, '连接中…').waitFor();
+		await actionShows(page, '取消');
+		assert.ok(await focused(), 'the focus follows the button into the redraw');
+		const connecting = await power.elementHandle();
 		await page.evaluate(() => { window.model.saved.revision++; });
-		await page.waitForFunction(el => !el.isConnected, pulsing);
-		await powerShows(page, '连接中', { pulse: true, name: '连接中，点按断开' });
-		const carried = await pulseOrigin(await power.elementHandle());
-		assert.ok(Math.abs(carried - origin) < 34, 'the pulse keeps its timing across a redraw (' + origin + ' → ' + carried + ')');
+		await page.waitForFunction(el => !el.isConnected, connecting);
+		await actionShows(page, '取消');
+		assert.ok(await focused(), 'a redraw keeps the focus on the button');
 		await page.evaluate(() => { window.model.controls.holdStart = false; });
-		await stateBadge(page, '已连接').waitFor();
-		await powerShows(page, '断开', { on: true });
-		assert.ok(await focused(), 'a connect pressed from the keyboard keeps the focus on the power button');
-		// With reduced motion the button changes at once: no pulse, no fades.
-		await page.emulateMedia({ reducedMotion: 'reduce' });
+		await stateTitle(page, '全屋已保护').waitFor();
+		await actionShows(page, '断开', { danger: true });
+		await page.locator('.ow-map-line').filter({ hasText: /^香港 01 · 出口 IP 203\.0\.113\.8/ }).waitFor();
+		assert.ok(await focused(), 'a connect pressed from the keyboard keeps the focus on the button');
+		// 取消 stops a start without a question.
 		await power.click();
 		await page.getByRole('dialog', { name: '断开代理' }).getByRole('button', { name: '断开', exact: true }).click();
-		await stateBadge(page, '未连接').waitFor();
-		await powerShows(page, '连接');
-		assert.equal(await power.evaluate(el => el.getAnimations({ subtree: true }).length), 0, 'reduced motion runs no animation');
-		await page.emulateMedia({ reducedMotion: null });
-		// A start the router refuses says why under the status line, beside the power button, which
-		// reads 连接 again.
+		await stateTitle(page, '全屋未保护').waitFor();
+		await page.evaluate(() => { window.model.controls.holdStart = true; });
+		await power.click();
+		await actionShows(page, '取消');
+		await power.click();
+		await stateTitle(page, '全屋未保护').waitFor();
+		assert.equal(await page.locator('dialog[open]').count(), 0, '取消 asks nothing');
+		await page.evaluate(() => { window.model.controls.holdStart = false; });
+		// A start the router refuses says why under the status line, and the button reads 快速连接 again.
 		await page.evaluate(() => { window.model.controls.fail = { start: 'no authorized primary source' }; });
 		await power.click();
-		const startLine = page.locator('.ow-connection [role=alert]');
+		const startLine = page.locator('.ow-map-status [role=alert]');
 		await startLine.filter({ hasText: '没有可用的主订阅' }).waitFor();
-		await powerShows(page, '连接');
+		await actionShows(page, '快速连接');
 		assert.equal(await power.getAttribute('aria-describedby'), await startLine.getAttribute('id'));
 		assert.ok(await page.locator('.ow-alert').isHidden(), 'no alert above the page');
 		await page.screenshot({ path: path.join(output, 'start-failure-' + width + '.png') });
@@ -1217,7 +1218,7 @@ try {
 	await checkMiddleWidth(browser, base);
 	console.log('800×900 two subscription cards a row, stacked rule columns and two rule-set cards a row passed');
 	await checkDarkOverview(browser, base);
-	console.log('1280×900 dark overview: the outlined power button and legible status text passed');
+	console.log('1280×900 dark overview: the red 断开 and legible map card text passed');
 	await checkRedesign(browser, base);
 	console.log('1280×900 pending count, device records, rule from a connection, hit test, test progress, paused follow, repair, setup connect and confirmations passed');
 } finally {

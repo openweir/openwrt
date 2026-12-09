@@ -169,7 +169,7 @@
 	display: flex;
 	flex-direction: column;
 	padding: 0 12px;
-	border-radius: 8px;
+	border-radius: 12px;
 	box-shadow: 0 0 0 1px var(--ow-line);
 }
 .ow .ow-change {
@@ -250,7 +250,7 @@
 	height: auto;
 	min-width: 0;
 	padding: 12px 8px;
-	border-radius: 8px;
+	border-radius: 12px;
 	background: var(--ow-base);
 	box-shadow: inset 0 0 0 1px var(--ow-line);
 	font-weight: 400;
@@ -278,13 +278,18 @@
 	font-size: 13px;
 	font-weight: 500;
 }
+/* A provider's logo; without one, the first character of its name on a neutral square. */
 .ow .ow-avatar.ow-provider-logo {
 	width: 32px;
 	height: 32px;
+	border-radius: 10px;
+	font-size: 14px;
+	font-weight: 700;
+	overflow: hidden;
+}
+.ow .ow-avatar.ow-provider-logo:has(img) {
 	background: var(--ow-base);
 	box-shadow: inset 0 0 0 1px var(--ow-line);
-	font-size: 14px;
-	overflow: hidden;
 }
 .ow button.ow-link.ow-center {
 	align-self: center;
@@ -302,7 +307,7 @@
 	align-items: center;
 	gap: 10px;
 	padding: 10px 12px;
-	border-radius: 8px;
+	border-radius: 12px;
 	background: var(--ow-recessed);
 }
 .ow .ow-provider-picked > span:nth-child(2) {
@@ -328,7 +333,7 @@
 	width: 28px;
 	height: 28px;
 	padding: 0;
-	border-radius: 6px;
+	border-radius: 8px;
 	background: transparent;
 	box-shadow: none;
 	color: var(--ow-subtle);
@@ -348,7 +353,7 @@
 	display: flex;
 	flex-direction: column;
 	padding: 0 12px;
-	border-radius: 8px;
+	border-radius: 12px;
 	box-shadow: 0 0 0 1px var(--ow-line);
 }
 .ow .ow-plan {
@@ -463,10 +468,10 @@
 		display: none;
 	}
 	.ow .ow-page-head > .ow-actions > button {
-		height: 26px;
-		padding: 0 8px;
+		height: 28px;
+		padding: 0 10px;
 		gap: 4px;
-		border-radius: 6px;
+		border-radius: 8px;
 		font-size: 12px;
 	}
 	.ow .ow-page-head > .ow-actions > button > .ow-icon {

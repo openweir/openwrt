@@ -53,6 +53,8 @@ If the start is refused, **Check environment** tells you why.
 
 **My subscription has no rules, or some don't work.** Each subscription's **Routing rules** setting defaults to the subscription's own rules and switches to the built-in rules when it has none, has no final MATCH, or more than 10% can't be used. You can also always use the built-in rules.
 
+**What does the overview contact?** To show the exit IP and its country it asks `www.cloudflare.com/cdn-cgi/trace`, through the proxy while connected and directly otherwise, at most every two minutes and only while the OpenWeir pages are open. The map is drawn locally.
+
 **Something is wrong.** Check the **Logs** and **Connections** pages; **Export diagnostics** saves a redacted report for an issue.
 
 ## Building
@@ -66,4 +68,4 @@ OPENWEIR_FEED_MODE=test OPENWEIR_PACKAGE_ARCH=aarch64_generic packaging/openwrt/
 
 ## License
 
-[GPL-3.0](LICENSE). Bundled China rule sets © MetaCubeX ([meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat)).
+[GPL-3.0](LICENSE). Bundled China rule sets © MetaCubeX ([meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat)). Map outlines from [Natural Earth](https://www.naturalearthdata.com) (public domain).

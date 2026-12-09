@@ -1,26 +1,7 @@
-import { h, field, select, segment, pages, attach, icon, badge, tag, emptyState } from '../dom.js';
+import { h, field, select, segment, pages, attach, icon, badge, tag, emptyState, regionBadge, latencyTone, protocolNames } from '../dom.js';
+import { regionOf } from '../regions.js';
 
 const kindName = { selector: '手选', urltest: '自动', loadbalance: '负载均衡', fallback: '故障转移' };
-const protocolNames = {
-	vless: 'VLESS',
-	vmess: 'VMess',
-	trojan: 'Trojan',
-	snell: 'Snell',
-	anytls: 'AnyTLS',
-	hysteria2: 'Hysteria2',
-	tuic: 'TUIC',
-	shadowsocks: 'Shadowsocks',
-	shadowsocksr: 'ShadowsocksR',
-	socks: 'SOCKS5',
-	socks5: 'SOCKS5',
-	http: 'HTTP',
-	https: 'HTTPS',
-	naive: 'Naive',
-	mieru: 'Mieru',
-	nowhere: 'Nowhere',
-};
-// A latency under 150 ms reads green, slower orange, no answer red.
-const speed = (sample) => (sample?.latency ? (sample.latency.delay_ms < 150 ? 'good' : 'warn') : sample?.error ? 'bad' : '');
 
 export async function proxy(ui) {
 	const { nodes, groups: allGroups, primary } = await ui.catalog();
@@ -174,13 +155,14 @@ export async function proxy(ui) {
 				? '未响应'
 				: '';
 	};
-	// The latency with its dot: green, orange, red, or grey while it is measured or unsupported.
+	// The latency in its colour: green, orange, red, or grey while it is measured or unsupported.
 	const latency = (id) => {
 		const text = measured(id);
 		if (!text) return null;
 		const known = text.endsWith(' ms') || text === '未响应';
-		return h('span', { class: 'ow-latency' + (known ? '' : ' ow-muted') }, h('i', { class: 'ow-dot ' + (known ? speed(timings[id]) : '') }), text);
+		return h('span', { class: 'ow-latency' + (known ? '' : ' ow-muted'), 'data-tone': known ? latencyTone(timings[id]) || null : null }, text);
 	};
+	const place = (id) => (id?.startsWith('node:') ? regionOf(label(id)) : null);
 	function tile(id, g, chosen, actual) {
 		const node = data.get(id),
 			picked = chosen === id,
@@ -210,7 +192,7 @@ export async function proxy(ui) {
 						(id === '@direct' ? '直连' : id === '@reject' ? '拦截' : '策略组')),
 		);
 		const content = [
-			h('span', { class: 'ow-node-name' }, name, status && badge(status, active ? 'info' : null)),
+			h('span', { class: 'ow-node-name' }, regionBadge(place(id)), name, status && badge(status, active ? 'info' : null)),
 			h('span', { class: 'ow-node-copy' }, detail, latency(used)),
 		];
 		if (g.kind !== 'selector') return h('div', { class: 'ow-node' + (active ? ' is-active' : '') }, content);
@@ -248,10 +230,39 @@ export async function proxy(ui) {
 				(a, b) => (timings[a]?.latency?.delay_ms ?? Infinity) - (timings[b]?.latency?.delay_ms ?? Infinity),
 			);
 		const limit = displayLimits.get(g.id) || initialLimit();
+		// Nodes go under the region their names say, in the order the regions first come, or by the
+		// fastest when sorting by latency; members no name places go last, under 其他.
+		const regions = new Map();
+		for (const id of ids) {
+			const where = place(id);
+			const key = where?.code || '';
+			if (!regions.has(key)) regions.set(key, { where, ids: [] });
+			regions.get(key).ids.push(id);
+		}
+		const fastest = (r) => Math.min(...r.ids.map((id) => timings[id]?.latency?.delay_ms ?? Infinity));
+		let blocks = [...regions.values()];
+		if (state.sort === 'delay') blocks.sort((x, y) => fastest(x) - fastest(y));
+		if (state.sort === 'name') blocks.sort((x, y) => (x.where?.name || '').localeCompare(y.where?.name || ''));
+		blocks = [...blocks.filter((r) => r.where), ...blocks.filter((r) => !r.where)];
+		const grouped = blocks.some((r) => r.where);
+		let left = limit;
+		const cells = [];
+		for (const r of grouped ? blocks : [{ ids }]) {
+			if (left <= 0) break;
+			if (grouped) {
+				const best = fastest(r);
+				cells.push(h('div', { class: 'ow-region-head' },
+					r.where ? regionBadge(r.where) : null,
+					h('strong', {}, r.where?.name || '其他'),
+					h('small', {}, r.ids.length + ' 个节点 · 最快 ' + (Number.isFinite(best) ? best + ' ms' : '—'))));
+			}
+			for (const id of r.ids.slice(0, left)) cells.push(tile(id, g, chosen, actual));
+			left -= r.ids.length;
+		}
 		return h(
 			'div',
 			{ class: 'ow-node-grid' },
-			ids.slice(0, limit).map((id) => tile(id, g, chosen, actual)),
+			cells,
 			ids.length > limit &&
 				ui.button(
 					'显示更多节点（' + (ids.length - limit) + '）',
@@ -310,7 +321,9 @@ export async function proxy(ui) {
 					icon('chevron', 16),
 					h('span', { class: 'ow-group-title' },
 						h('span', { class: 'ow-group-name' }, h('strong', {}, '全局'), tag(nodes.length + ' 个节点 · ' + (primary.name || primary.source))),
-						h('small', {}, [saved?.saved && '已保存 · ' + label(saved.saved), actual && '当前出口 · ' + label(actual)].filter(Boolean).join(' · ') || '未连接时保存选择，连接后生效')),
+						h('small', { class: 'ow-group-route' }, saved?.saved || actual
+							? [saved?.saved && '已保存 · ', regionBadge(place(actual || saved.saved)), label(actual || saved.saved), actual && ' · 当前出口']
+							: '未连接时保存选择，连接后生效')),
 					latency(actual),
 					testButton(group, '全局'),
 				),
@@ -328,7 +341,7 @@ export async function proxy(ui) {
 				const chosen = selections[g.id],
 					chain = route(preferred(g.id));
 				const routeText = chain.length
-					? '→ ' + chain.map(label).join(' → ')
+					? chain.map(label).join(' → ')
 					: chosen?.saved
 						? '已保存 · ' + label(chosen.saved)
 						: '';
@@ -346,13 +359,13 @@ export async function proxy(ui) {
 							h('strong', {}, g.name),
 							tag((kindName[g.kind] || g.kind) + ' · ' + g.members.length),
 							g.id.startsWith('local:') ? tag('本地', true) : null),
-						h('small', { class: 'ow-truncate ow-group-route', title: routeText }, routeText),
+						h('small', { class: 'ow-truncate ow-group-route', title: routeText }, regionBadge(place(chain.at(-1) || chosen?.saved)), routeText),
 					),
 					h('span', { class: 'ow-group-delay' }, latency(chain.at(-1))),
 				);
 				// Member dots, by each member's last measurement.
 				const indicator = h('span', { class: 'ow-group-dots', 'aria-hidden': 'true' });
-				for (const id of g.members.slice(0, 24)) indicator.append(h('i', { class: speed(timings[route(id).at(-1)]) }));
+				for (const id of g.members.slice(0, 24)) indicator.append(h('i', { class: latencyTone(timings[route(id).at(-1)]) }));
 				summary.append(indicator);
 				summary.addEventListener('click', () => {
 					if (state.query.trim()) return;
@@ -457,36 +470,67 @@ export async function proxy(ui) {
 	// 全部测速, the test method and the entry dialogs report under the toolbar.
 	return h('div', { class: 'ow-proxy-page' }, toolbar, progress, ui.feedback(toolbar), body);
 }
+const localKinds = [['selector', '手动选择'], ['urltest', '自动选择'], ['fallback', '故障转移'], ['loadbalance', '负载均衡']];
+const kindNote = { selector: '手动选择', urltest: '按延迟自动选择', fallback: '按顺序转移', loadbalance: '负载均衡' };
 async function localGroups(ui) {
 	const policy = ui.status.intent.policy || {},
 		existing = policy.groups || [];
 	const all = [];
 	for (const s of ui.sources.filter((x) => x.ready))
 		for (const n of await pages(ui, s.source, 'nodes')) if (n.availability !== 'unsupported') all.push({ s, n });
+	const speeds = await ui.rpc('latencies', { method: 'url' }).catch(() => ({}));
 	const title = h('input', { required: true, maxlength: 128 }),
-		members = h('div', { class: 'ow-picker' }),
-		count = h('small', { class: 'ow-hint' }),
+		kind = select('选择方式', localKinds, 'selector', () => counted()),
+		query = h('input', { type: 'search', class: 'ow-sm', placeholder: '搜索节点或地区', 'aria-label': '搜索节点或地区' }),
+		members = h('div', { class: 'ow-picker ow-region-picker' }),
+		count = h('small', {}),
 		choices = [];
 	const several = new Set(all.map(({ s }) => s.source)).size > 1;
-	const counted = () => {
-		const n = choices.filter((c) => c.b.checked).length;
-		count.textContent = n ? '已选 ' + n + ' 个，负载均衡' : '至少选择一个节点';
-	};
+	// Nodes under their regions, each region saying how many of its nodes are picked.
+	const regions = new Map();
 	for (const { s, n } of all) {
+		const where = regionOf(n.name);
+		const key = where?.code || '';
+		if (!regions.has(key)) regions.set(key, { where, rows: [] });
 		const b = h('input', { type: 'checkbox' });
 		b.addEventListener('change', counted);
-		choices.push({ b, ref: { source: s.source, node: n.id } });
-		members.append(h('label', {}, b, n.name, several ? h('small', {}, s.name || s.source) : null));
+		const sample = speeds[n.id];
+		const row = h('label', { class: 'ow-pick' }, b, regionBadge(where),
+			h('span', {}, h('strong', {}, n.name), h('small', {}, [protocolNames[n.protocol] || n.protocol, several && (s.name || s.source)].filter(Boolean).join(' · '))),
+			sample?.latency ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample) }, sample.latency.delay_ms + ' ms') : h('span'));
+		const choice = { b, row, text: (n.name + ' ' + (where?.name || '') + ' ' + (where?.code || '')).toLowerCase(), ref: { source: s.source, node: n.id } };
+		choices.push(choice);
+		regions.get(key).rows.push(choice);
 	}
-	const edit = select('本地策略组', [['', '新建策略组'], ...existing.map((g) => [g.id, g.name])], '', (id) => {
-		const g = existing.find((x) => x.id === id);
+	const blocks = [...regions.values()].sort((x, y) => Number(!x.where) - Number(!y.where));
+	const heads = blocks.map((r) => h('div', { class: 'ow-region-head' }, r.where ? regionBadge(r.where) : null, h('strong', {}, r.where?.name || '其他'), h('small', {})));
+	function counted() {
+		const n = choices.filter((c) => c.b.checked).length;
+		count.textContent = n ? '已选 ' + n + ' 个 · ' + kindNote[kind.value] : '至少选择一个节点';
+		blocks.forEach((r, i) => (heads[i].lastChild.textContent = '已选 ' + r.rows.filter((c) => c.b.checked).length + ' / ' + r.rows.length));
+	}
+	function draw() {
+		const q = query.value.trim().toLowerCase();
+		members.replaceChildren(...blocks.flatMap((r, i) => {
+			const rows = r.rows.filter((c) => !q || c.text.includes(q));
+			return rows.length ? [heads[i], ...rows.map((c) => c.row)] : [];
+		}));
+		if (!members.firstChild) members.append(h('p', { class: 'ow-empty' }, '没有匹配的节点'));
+	}
+	query.addEventListener('input', draw);
+	const fill = (g) => {
 		title.value = g?.name || '';
+		kind.value = g?.kind || 'selector';
 		for (const { b, ref } of choices)
 			b.checked = !!g?.members.some((r) => r.node === ref.node && r.source === ref.source);
-		remove.hidden = !id;
-		cancel.hidden = !!id;
+		remove.hidden = !g;
+		cancel.hidden = !!g;
+		confirm.textContent = g ? '保存' : '创建';
 		counted();
-	});
+	};
+	const edit = existing.length
+		? select('本地策略组', [['', '新建策略组'], ...existing.map((g) => [g.id, g.name])], existing[0].id, (id) => fill(existing.find((x) => x.id === id)))
+		: null;
 	const apply = async (groups) => {
 		await ui.run('policy', { revision: ui.status.intent.revision, policy: { ...policy, groups } });
 		d.close();
@@ -494,40 +538,34 @@ async function localGroups(ui) {
 	};
 	// Deleting asks first.
 	const remove = ui.button('删除', async () => {
-		if (!edit.value) return;
+		if (!edit?.value) return;
 		const name = existing.find((x) => x.id === edit.value)?.name || '';
 		await ui.confirm('删除本地策略组', '删除本地策略组「' + name + '」。', '删除', () => apply(existing.filter((x) => x.id !== edit.value)));
 	}, 'ow-quiet-danger');
-	remove.hidden = true;
-	// A new group pairs 保存 with 取消; an existing one with 删除.
+	// A new group pairs 创建 with 取消; an existing one 保存 with 删除.
 	const cancel = ui.button('取消', () => d.close());
+	const confirm = ui.button('创建', async () => {
+		if (!title.reportValidity()) return;
+		const selected = choices.filter((c) => c.b.checked).map((c) => c.ref);
+		if (!selected.length) throw Error('请至少选择一个节点');
+		const id =
+			edit?.value ||
+			'local:' + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(16)).join('');
+		const group = { id, name: title.value.trim(), members: selected };
+		if (kind.value !== 'selector') group.kind = kind.value;
+		await apply([...existing.filter((x) => x.id !== id), group]);
+	}, 'ow-primary');
 	const form = h(
 		'div',
 		{ class: 'ow-stack' },
-		field('策略组', edit, '选「新建策略组」新增一个'),
-		field('名称', title),
-		h('div', { class: 'ow-field' }, h('span', {}, '节点'), members, count),
-		ui.foot(
-			remove,
-			cancel,
-			ui.button(
-				'保存',
-				async () => {
-					if (!title.reportValidity()) return;
-					const selected = choices.filter((c) => c.b.checked).map((c) => c.ref);
-					if (!selected.length) throw Error('请至少选择一个节点');
-					const id =
-						edit.value ||
-						'local:' + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(16)).join('');
-					await apply([
-						...existing.filter((x) => x.id !== id),
-						{ id, name: title.value.trim(), members: selected },
-					]);
-				},
-				'ow-primary',
-			),
-		),
+		edit && field('策略组', edit, '选「新建策略组」新增一个'),
+		h('div', { class: 'ow-field-pair' }, field('名称', title), field('选择方式', kind)),
+		h('div', { class: 'ow-field' }, h('span', { class: 'ow-row' }, '节点', count), query, members),
+		ui.foot(remove, cancel, confirm),
 	);
-	counted();
-	const d = ui.dialog('本地策略组', form);
+	fill(existing[0]);
+	draw();
+	const d = existing.length
+		? ui.dialog('本地策略组', form)
+		: ui.dialog('新建本地策略组', form, { description: '只在这台路由器上生效，订阅更新时保留' });
 }
