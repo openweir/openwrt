@@ -16,7 +16,7 @@
 	align-items: center;
 	gap: 8px;
 	color: var(--ow-text);
-	font-size: 14px;
+	font-size: 13px;
 	font-weight: 500;
 	white-space: nowrap;
 }
@@ -32,7 +32,6 @@
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	flex: 1;
 	min-width: 0;
 }
 .ow .ow-records-toolbar > .ow-records-filters {
@@ -40,14 +39,13 @@
 }
 .ow .ow-records-filters > select {
 	width: 112px;
+	height: 30px;
 	flex: none;
+	border-radius: 6px;
+	font-size: 13px;
 }
 .ow .ow-records-filters > .ow-search {
 	flex: 0 1 260px;
-	height: 30px;
-}
-.ow .ow-records-header .ow-page-title > .ow-segment > a {
-	height: 28px;
 }
 .ow .ow-records-body {
 	display: grid;
@@ -115,6 +113,7 @@
 	left: 50%;
 	bottom: 60px;
 	transform: translateX(-50%);
+	background: var(--ow-raise);
 	box-shadow: 0 0 0 1px var(--ow-line), 0 12px 24px -12px rgb(0 0 0 / 0.35);
 	z-index: 2;
 }
@@ -209,8 +208,8 @@
 	height: 40px;
 	border-top: 0;
 	border-bottom: 1px solid var(--ow-line);
-	background: var(--ow-base);
-	background-image: linear-gradient(var(--ow-head), var(--ow-head));
+	background: var(--ow-host);
+	background-image: linear-gradient(var(--ow-head), var(--ow-head)), linear-gradient(var(--ow-base), var(--ow-base));
 	font-size: 13px;
 	font-weight: 600;
 	white-space: nowrap;
@@ -267,26 +266,34 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+/* The columns as the boards set them; 目标 takes one and a half times what 命中规则 takes. The table
+   is the plugin's width less the rail and the page's margins (140 px). */
 .ow .ow-connections th:nth-child(1) {
 	width: 100px;
 }
 .ow .ow-connections th:nth-child(2) {
 	width: 170px;
 }
+.ow .ow-connections th:nth-child(3) {
+	width: calc((100cqw - 754px) * 0.6);
+}
 .ow .ow-connections th:nth-child(4) {
 	width: 112px;
 }
 .ow .ow-connections th:nth-child(5) {
-	width: 104px;
+	width: 140px;
 }
 .ow .ow-connections th:nth-child(7) {
-	width: 96px;
+	width: 110px;
 }
 .ow .ow-connections th:nth-child(8) {
-	width: 72px;
+	width: 80px;
 }
 .ow .ow-connections th:nth-child(9) {
 	width: 92px;
+}
+.ow .ow-connections [data-column] {
+	white-space: nowrap;
 }
 .ow .ow-connections td[data-result='failed'] {
 	color: var(--ow-danger-text);
@@ -295,13 +302,13 @@
 /* ---- Connection details, beside the list ------------------------------------------------------- */
 .ow .ow-drawer {
 	position: fixed;
-	top: 0;
+	top: var(--ow-top);
 	right: 0;
 	bottom: 0;
 	z-index: 1000;
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: 16px;
 	width: min(440px, 100vw);
 	padding: 20px 24px;
 	overflow-y: auto;
@@ -323,6 +330,8 @@
 	min-width: 0;
 }
 .ow .ow-drawer-head h2 {
+	font-size: 15px;
+	line-height: 22px;
 	overflow-wrap: anywhere;
 }
 .ow .ow-facts-list .ow-kv {
@@ -341,7 +350,7 @@
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	padding-top: 18px;
+	padding-top: 16px;
 	border-top: 1px solid var(--ow-line);
 }
 .ow .ow-drawer-rule > h3 {
@@ -378,6 +387,24 @@
 	.ow .ow-connections [data-column] {
 		display: table-cell;
 	}
+	.ow .ow-connections th:nth-child(2) {
+		width: 180px;
+	}
+	.ow .ow-connections th:nth-child(3) {
+		width: calc((100cqw - 976px) * 1.6 / 2.6);
+	}
+	.ow .ow-records-body:has(> .ow-drawer:not([hidden])) .ow-connections th:nth-child(3) {
+		width: calc((100cqw - 1432px) * 1.6 / 2.6);
+	}
+	.ow .ow-connections th:nth-child(4) {
+		width: 120px;
+	}
+	.ow .ow-connections th:nth-child(5) {
+		width: 150px;
+	}
+	.ow .ow-connections th:nth-child(9) {
+		width: 96px;
+	}
 	.ow .ow-records-body:has(> .ow-drawer:not([hidden])) {
 		grid-template-columns: minmax(0, 1fr) 440px;
 	}
@@ -406,12 +433,17 @@
 	.ow .ow-follow > span:not(.ow-switch) {
 		display: none;
 	}
+	.ow .ow-records-header .ow-page-title > .ow-segment > a {
+		height: 24px;
+		padding: 0 10px;
+		border-radius: 7px;
+		font-size: 12px;
+	}
 	.ow .ow-records-toolbar {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: start;
 		gap: 8px;
-		padding: 0;
 	}
 	.ow .ow-records-toolbar > .ow-spacer {
 		display: none;
@@ -436,10 +468,6 @@
 	}
 	.ow .ow-records-filters > select {
 		display: none;
-	}
-	.ow .ow-records-page .ow-records-filters > .ow-search {
-		width: 100%;
-		flex-basis: auto;
 	}
 	.ow .ow-records-scroll {
 		max-height: none;
@@ -541,9 +569,15 @@
 		transform: none;
 		align-self: center;
 	}
+	/* On a phone a connection's details rise from the bottom as a sheet. */
 	.ow .ow-drawer {
+		top: auto;
+		left: 0;
 		width: 100vw;
-		padding: 16px;
+		max-height: 85dvh;
+		padding: 18px 18px 26px;
+		border-radius: 22px 22px 0 0;
+		box-shadow: 0 -1px 0 var(--ow-line), 0 -16px 40px rgb(0 0 0 / 0.35);
 	}
 }
 .ow .ow-exit {

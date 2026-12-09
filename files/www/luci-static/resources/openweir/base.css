@@ -34,7 +34,21 @@
 	--ow-frost: rgb(255 255 255 / 0.55);
 	--ow-frost-line: rgb(0 0 0 / 0.08);
 	--ow-frost-fill: rgb(0 0 0 / 0.05);
+	--ow-frost-ring: rgb(0 0 0 / 0.06);
+	--ow-frost-tile: rgb(0 0 0 / 0.05);
+	--ow-frost-button: rgb(0 0 0 / 0.05);
+	--ow-frost-button-ring: rgb(0 0 0 / 0.06);
 	--ow-frost-on: rgb(255 255 255 / 0.92);
+	--ow-stats-shadow: 0 8px 24px rgb(0 0 0 / 0.1);
+	--ow-panel-shadow: 0 12px 32px rgb(0 0 0 / 0.12);
+	--ow-modal-shadow: 0 24px 48px -12px rgb(0 0 0 / 0.18);
+	--ow-chosen-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+	--ow-rail-current: var(--ow-brand);
+	--ow-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b6e78' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+	--ow-top: 48px;
+	--ow-icon-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M12 11v5 M12 8h.01'/%3E%3C/svg%3E");
+	--ow-icon-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4l9 16H3z M12 10v4 M12 17h.01'/%3E%3C/svg%3E");
+	--ow-icon-error: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M9 9l6 6 M15 9l-6 6'/%3E%3C/svg%3E");
 	--ow-sea: #eef0f4;
 	--ow-land: #d2d6df;
 	--ow-land-line: #fff;
@@ -76,8 +90,18 @@
 	--ow-card-shadow: 0 0 0 1px var(--ow-line);
 	--ow-frost: color-mix(in srgb, #2a2b2f 42%, transparent);
 	--ow-frost-line: rgb(255 255 255 / 0.12);
-	--ow-frost-fill: rgb(255 255 255 / 0.07);
+	--ow-frost-fill: rgb(255 255 255 / 0.06);
+	--ow-frost-ring: rgb(255 255 255 / 0.08);
+	--ow-frost-tile: rgb(255 255 255 / 0.08);
+	--ow-frost-button: rgb(255 255 255 / 0.07);
+	--ow-frost-button-ring: rgb(255 255 255 / 0.1);
 	--ow-frost-on: rgb(255 255 255 / 0.14);
+	--ow-stats-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+	--ow-panel-shadow: 0 16px 40px rgb(0 0 0 / 0.35);
+	--ow-modal-shadow: 0 24px 48px -12px rgb(0 0 0 / 0.5);
+	--ow-chosen-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
+	--ow-rail-current: var(--ow-link);
+	--ow-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a1a3ad' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 	--ow-sea: #0b0c0f;
 	--ow-land: #25262d;
 	--ow-land-line: #33343c;
@@ -288,6 +312,11 @@
 	border-color: var(--ow-fill);
 	border-top-color: var(--ow-brand);
 }
+.ow .ow-spinner.ow-sm {
+	width: 12px;
+	height: 12px;
+	border-width: 1.5px;
+}
 /* Spinning, a busy button's icon steps aside. */
 .ow button[aria-busy='true']:not(.ow-more, .ow-icon-button, .ow-switch, .ow-link, .ow-text, .ow-map-action, .ow-segment > button, .ow-menu > button) > .ow-icon {
 	display: none;
@@ -338,7 +367,7 @@
 	background: var(--ow-raise);
 	color: var(--ow-strong);
 	font-weight: 600;
-	box-shadow: 0 1px 3px rgb(0 0 0 / 0.18), 0 0 0 1px var(--ow-hair);
+	box-shadow: var(--ow-chosen-shadow), 0 0 0 1px var(--ow-hair);
 }
 .ow .ow-segment.ow-sm {
 	border-radius: 10px;
@@ -356,9 +385,6 @@
 .ow .ow-segment.ow-full > :is(button, a) {
 	flex: 1 1 0;
 	min-width: 0;
-}
-.ow:not([data-scheme='dark']) .ow-segment > :is(button[aria-pressed='true'], a[aria-current='page']) {
-	box-shadow: 0 1px 3px rgb(0 0 0 / 0.12), 0 0 0 1px var(--ow-hair);
 }
 
 /* ---- Badges and tags -------------------------------------------------------------------------
@@ -521,7 +547,7 @@
 }
 
 /* ---- Fields: recessed boxes, a blue ring when focused, a red one when wrong ------------------ */
-.ow input:where(:not([type='checkbox'], [type='radio'], [type='file'])),
+.ow input:where(:not([type='checkbox'], [type='radio'], [type='file'], .ow-search > input)),
 .ow select,
 .ow textarea {
 	appearance: none;
@@ -538,7 +564,7 @@
 	font-size: 14px;
 	line-height: 20px;
 }
-.ow :is(input, select, textarea):where(:not([type='checkbox'], [type='radio'])):focus {
+.ow :is(input, select, textarea):where(:not([type='checkbox'], [type='radio'], .ow-search > input)):focus {
 	outline: none;
 	box-shadow: inset 0 0 0 1.5px var(--ow-brand);
 }
@@ -560,16 +586,42 @@
 }
 .ow select {
 	padding-right: 32px;
-	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23767676' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+	background-image: var(--ow-select-arrow);
 	background-position: right 10px center;
 	background-repeat: no-repeat;
 	cursor: pointer;
 }
-.ow input[type='search'] {
-	padding-left: 34px;
-	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23767676' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M20 20l-4-4'/%3E%3C/svg%3E");
-	background-position: 12px center;
-	background-repeat: no-repeat;
+/* A search field: the icon, then the text, in one recessed box. */
+.ow .ow-search {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	height: 30px;
+	padding: 0 12px;
+	border-radius: 10px;
+	background: var(--ow-recessed);
+	box-shadow: inset 0 0 0 1px var(--ow-hair);
+	color: var(--ow-subtle);
+}
+.ow .ow-search:focus-within {
+	box-shadow: inset 0 0 0 1.5px var(--ow-brand);
+}
+.ow .ow-search > input {
+	appearance: none;
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--ow-strong);
+	font-size: 13px;
+	outline: none;
+}
+.ow .ow-search.ow-search-lg {
+	height: 36px;
 }
 .ow input[type='search']::-webkit-search-decoration {
 	-webkit-appearance: none;
@@ -709,26 +761,6 @@
 	background: var(--ow-base);
 	box-shadow: var(--ow-card-shadow);
 }
-.ow .ow-card-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	min-height: 28px;
-	min-width: 0;
-}
-.ow .ow-card-head > :is(h2, h3) {
-	font-size: 16px;
-	line-height: 24px;
-	min-width: 0;
-}
-.ow .ow-card-head > .ow-actions {
-	gap: 12px;
-	flex-wrap: nowrap;
-}
-.ow .ow-card-head small {
-	font-size: 13px;
-}
 /* A setting: its title and note on the left, the control on the right. */
 .ow .ow-kv {
 	display: flex;
@@ -756,10 +788,6 @@
 	font-size: 14px;
 	font-weight: 500;
 	line-height: 21px;
-}
-.ow .ow-label > small {
-	font-size: 12px;
-	line-height: 1.5;
 }
 .ow .ow-label > small:empty {
 	display: none;
@@ -846,7 +874,7 @@
 	position: relative;
 	display: grid;
 	grid-template-columns: 76px minmax(0, 1fr);
-	min-height: calc(100vh - 48px);
+	min-height: calc(100vh - var(--ow-top));
 }
 .ow .ow-frame::before {
 	content: '';
@@ -860,13 +888,13 @@
 }
 .ow .ow-rail {
 	position: sticky;
-	top: 0;
+	top: var(--ow-top);
 	align-self: start;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	gap: 4px;
-	height: calc(100vh - 48px);
+	height: calc(100vh - var(--ow-top));
 	min-height: 360px;
 	padding: 14px 7px 12px;
 }
@@ -917,10 +945,7 @@
 	color: var(--ow-strong);
 }
 .ow .ow-rail-items > a[aria-current='page'] > .ow-icon {
-	color: var(--ow-link);
-}
-.ow:not([data-scheme='dark']) .ow-rail-items > a[aria-current='page'] > .ow-icon {
-	color: var(--ow-brand);
+	color: var(--ow-rail-current);
 }
 .ow .ow-rail-items > a.ow-rail-foot {
 	margin-top: auto;
@@ -976,9 +1001,6 @@
 	min-width: 0;
 }
 .ow .ow-page-head h1 {
-	font-size: 20px;
-	line-height: 28px;
-	font-weight: 600;
 	white-space: nowrap;
 }
 .ow .ow-page-head .ow-page-note {
@@ -993,10 +1015,12 @@
 	flex-wrap: nowrap;
 }
 
-/* ---- Banners: the page's alert under the header, a dialog's error at its top ------------------ */
+/* ---- Banners: the page's alert under the head, a dialog's warning at its top, the home page's
+   problem under the state -------------------------------------------------------------------------- */
 .ow .ow-banner,
 .ow .ow-alert,
-.ow .ow-modal-status {
+.ow .ow-modal-status,
+.ow .ow-map-problem:not(:empty) {
 	display: flex;
 	align-items: flex-start;
 	gap: 10px;
@@ -1018,38 +1042,34 @@
 	margin-top: 2px;
 	background: currentColor;
 	mask: var(--ow-banner-icon) center / contain no-repeat;
-	--ow-banner-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M12 11v5 M12 8h.01'/%3E%3C/svg%3E");
+	--ow-banner-icon: var(--ow-icon-info);
 }
-.ow .ow-banner > .ow-banner-text {
+.ow :is(.ow-banner, .ow-modal-status, .ow-map-problem) > .ow-banner-text {
 	flex: 1;
 	min-width: 0;
 }
-.ow :is(.ow-banner, .ow-alert)[data-tone='warning'] {
-	background: color-mix(in srgb, var(--ow-warning) 12%, transparent);
-	color: var(--ow-warning-text);
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ow-warning) 28%, transparent);
-}
-.ow :is(.ow-banner, .ow-alert)[data-tone='warning']::before {
-	--ow-banner-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4l9 16H3z M12 10v4 M12 17h.01'/%3E%3C/svg%3E");
-}
+.ow :is(.ow-banner, .ow-alert)[data-tone='warning'],
 .ow .ow-modal-status {
 	background: color-mix(in srgb, var(--ow-warning) 12%, transparent);
 	color: var(--ow-warning-text);
 	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ow-warning) 28%, transparent);
 }
+.ow :is(.ow-banner, .ow-alert)[data-tone='warning']::before,
 .ow .ow-modal-status::before {
-	--ow-banner-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4l9 16H3z M12 10v4 M12 17h.01'/%3E%3C/svg%3E");
+	--ow-banner-icon: var(--ow-icon-warning);
 }
-.ow :is(.ow-banner, .ow-alert)[data-tone='error'] {
+.ow :is(.ow-banner, .ow-alert)[data-tone='error'],
+.ow .ow-map-problem:not(:empty) {
 	background: color-mix(in srgb, var(--ow-danger) 12%, transparent);
 	color: var(--ow-danger-text);
 	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ow-danger) 28%, transparent);
 }
 .ow :is(.ow-banner, .ow-alert)[data-tone='error']::before {
-	--ow-banner-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M9 9l6 6 M15 9l-6 6'/%3E%3C/svg%3E");
+	--ow-banner-icon: var(--ow-icon-error);
 }
 .ow .ow-banner.ow-sm,
-.ow .ow-modal-status {
+.ow .ow-modal-status,
+.ow .ow-map-problem:not(:empty) {
 	align-items: center;
 	padding: 8px 10px 8px 12px;
 }
@@ -1057,7 +1077,10 @@
 .ow .ow-modal-status::before {
 	margin-top: 0;
 }
-.ow :is(.ow-banner, .ow-alert, .ow-modal-status) button:not(.ow-link) {
+.ow .ow-map-problem[data-tone]::before {
+	margin-right: 0;
+}
+.ow :is(.ow-banner, .ow-alert, .ow-modal-status, .ow-map-problem) button:not(.ow-link) {
 	height: 28px;
 	margin-left: auto;
 	padding: 0 10px;
@@ -1143,13 +1166,13 @@
 	gap: 12px;
 	padding: 12px 14px;
 	border-radius: 14px;
-	background: var(--ow-base);
+	background: var(--ow-raise);
 	color: var(--ow-text);
 	box-shadow: 0 0 0 1px var(--ow-line), var(--ow-shadow);
 	pointer-events: auto;
 	animation: ow-toast-in 0.2s ease-out;
 }
-.ow .ow-toast > .ow-toast-icon {
+.ow .ow-toast-icon {
 	display: grid;
 	place-items: center;
 	flex: none;
@@ -1212,10 +1235,7 @@
 	background: var(--ow-raise);
 	color: var(--ow-text);
 	font: inherit;
-	box-shadow: 0 0 0 1px var(--ow-line), 0 24px 48px -12px rgb(0 0 0 / 0.5);
-}
-.ow:not([data-scheme='dark']) dialog.ow-modal {
-	box-shadow: 0 0 0 1px var(--ow-line), 0 24px 48px -12px rgb(0 0 0 / 0.18);
+	box-shadow: 0 0 0 1px var(--ow-line), var(--ow-modal-shadow);
 }
 .ow dialog.ow-modal.ow-s {
 	width: min(400px, calc(100vw - 32px));
@@ -1260,6 +1280,9 @@
 	color: var(--ow-subtle);
 	font-size: 13px;
 	line-height: 19px;
+}
+.ow .ow-modal.ow-s .ow-modal-head > div {
+	gap: 8px;
 }
 .ow .ow-modal.ow-s .ow-modal-head p {
 	font-size: 14px;
@@ -1330,11 +1353,11 @@
 	align-items: center;
 	justify-content: flex-end;
 	gap: 8px;
-	margin: 2px -20px -20px;
+	margin: -10px -20px -20px;
 	padding: 16px 20px 20px;
 	background: var(--ow-raise);
 }
-.ow .ow-modal-foot::before {
+.ow .ow-modal-body[data-more] .ow-modal-foot::before {
 	content: '';
 	position: absolute;
 	left: 0;
@@ -1519,7 +1542,7 @@
 	margin-right: 6px;
 	vertical-align: -2px;
 	background: var(--ow-danger);
-	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M9 9l6 6 M15 9l-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+	mask: var(--ow-icon-error) center / contain no-repeat;
 }
 .ow .ow-feedback[data-tone='done']::before {
 	background: var(--ow-success);
@@ -1613,12 +1636,10 @@
 	.ow .ow-rail {
 		position: static;
 		align-items: stretch;
-		gap: 14px;
+		gap: 12px;
 		height: auto;
 		min-height: 0;
-		max-height: none;
 		padding: 16px 16px 0;
-		box-shadow: none;
 	}
 	.ow .ow-rail-mark {
 		justify-content: flex-start;
@@ -1667,8 +1688,8 @@
 	}
 	.ow .ow-page,
 	.ow .ow-page.ow-flush {
-		gap: 14px;
-		padding: 14px 16px 16px;
+		gap: 12px;
+		padding: 12px 16px 16px;
 	}
 	.ow .ow-page.ow-flush > .ow-alert {
 		margin: 0;
@@ -1710,7 +1731,7 @@
 	}
 	.ow .ow-modal-head,
 	.ow .ow-modal.ow-s .ow-modal-head {
-		padding: 10px 18px 0;
+		padding: 18px 18px 0;
 	}
 	.ow .ow-modal-head h2 {
 		font-size: 17px;
@@ -1722,7 +1743,7 @@
 		bottom: -26px;
 		flex-direction: column;
 		align-items: stretch;
-		margin: 2px -18px -26px;
+		margin: -8px -18px -26px;
 		padding: 14px 18px 26px;
 	}
 	.ow .ow-modal-foot > button,
