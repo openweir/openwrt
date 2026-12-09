@@ -368,23 +368,26 @@ func (f Fetcher) Login(ctx context.Context, origin, email, password string) (Acc
 		return Account{}, e
 	}
 	if e = statusErr(r); e != nil {
+		if errors.Is(e, ErrLoginRequired) {
+			return Account{}, errors.New("invalid_credentials")
+		}
 		return Account{}, e
 	}
 	var auth struct {
-		Token string
-		User  struct{ ID string }
+		User struct{ ID string }
 	}
 	if json.Unmarshal(r.body, &auth) != nil || !safeLabel(auth.User.ID) {
 		return Account{}, errors.New("invalid_login_response")
 	}
+	// Only the signed token passes as a bearer; the one in the body never does.
 	token := r.header.Get("Set-Auth-Token")
-	if token == "" {
-		token = auth.Token
-	}
 	if token == "" || len(token) > 8192 || strings.ContainsAny(token, "\r\n\x00") {
 		return Account{}, errors.New("invalid_login_token")
 	}
 	plans, e := f.ownedPlans(ctx, origin, token, auth.User.ID)
+	if errors.Is(e, ErrLoginRequired) {
+		return Account{}, errors.New("invalid_login_token")
+	}
 	if e != nil {
 		return Account{}, e
 	}

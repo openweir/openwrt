@@ -463,3 +463,44 @@ func TestIdenticalRefreshUpdatesUsageAndHonorsNewerIntent(t *testing.T) {
 		t.Fatal("late download reported another withdrawal", withdrawErr, err)
 	}
 }
+
+func TestSignInFailuresNameTheirCause(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		signIn, plans int
+		token         string
+		want          string
+	}{
+		{"wrong password", 401, 200, "signed", "invalid_credentials"},
+		{"no signed token", 200, 200, "", "invalid_login_token"},
+		{"token refused", 200, 401, "signed", "invalid_login_token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/app/site":
+					fmt.Fprint(w, `{"name":"Fixture"}`)
+				case "/api/auth/sign-in/email":
+					if tc.token != "" {
+						w.Header().Set("Set-Auth-Token", tc.token)
+					}
+					w.WriteHeader(tc.signIn)
+					fmt.Fprint(w, `{"token":"unsigned","user":{"id":"member"}}`)
+				case "/api/v1/app/billing/subscriptions":
+					if r.Header.Get("Authorization") != "Bearer signed" {
+						t.Error("owner API did not use the signed token")
+					}
+					w.WriteHeader(tc.plans)
+					fmt.Fprint(w, `[]`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer host.Close()
+			_, err := Fetcher{Client: host.Client()}.Login(t.Context(), host.URL, "member@example.invalid", "fixture")
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+		})
+	}
+}
