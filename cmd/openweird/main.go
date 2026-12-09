@@ -323,17 +323,23 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 	}
 	switch method {
 	case "save_network":
-		var prefs router.Preferences
-		if json.Unmarshal(r.Args, &prefs) != nil {
-			return nil, errors.New("invalid network preferences")
-		}
-		// The capture method is chosen automatically at startup, not by the page.
-		prefs.Method = router.StoredMethod(ctx)
-		if prefs.Validate() != nil {
+		var probe router.Preferences
+		if json.Unmarshal(r.Args, &probe) != nil {
 			return nil, errors.New("invalid network preferences")
 		}
 		return s.runJob("uci", "save_network", func(ctx context.Context) (json.RawMessage, error) {
 			old, oldErr := router.ReadPreferences(ctx)
+			// The fields sent lie over the stored settings, so a change made elsewhere in between
+			// to another setting stays.
+			prefs := old.Clone()
+			if json.Unmarshal(r.Args, &prefs) != nil {
+				return nil, errors.New("invalid network preferences")
+			}
+			// The capture method is chosen automatically at startup, not by the page.
+			prefs.Method = router.StoredMethod(ctx)
+			if prefs.Validate() != nil {
+				return nil, errors.New("invalid network preferences")
+			}
 			prefs.SettleRegion(old)
 			if e := router.SavePreferences(ctx, prefs); e != nil {
 				return nil, e

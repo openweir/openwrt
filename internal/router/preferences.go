@@ -82,6 +82,23 @@ func validRegion(v string) bool { return v == BypassOff || v == BypassMainland |
 // it asks for. Such a page left open across the upgrade sends back the saved region it read
 // along with its switch: when the two disagree and that region is still the saved one, the
 // switch is what changed.
+// Clone copies the lists and switches too, so decoding over the copy leaves p as it was.
+func (p Preferences) Clone() Preferences {
+	c := p
+	c.DNSDomestic, c.DNSForeign, c.Networks = slices.Clone(p.DNSDomestic), slices.Clone(p.DNSForeign), slices.Clone(p.Networks)
+	for _, f := range []**bool{&c.FailOpen, &c.BypassCN} {
+		if *f != nil {
+			v := **f
+			*f = &v
+		}
+	}
+	if c.RegionBypass != nil {
+		v := *c.RegionBypass
+		c.RegionBypass = &v
+	}
+	return c
+}
+
 func (p *Preferences) SettleRegion(saved Preferences) {
 	if p.BypassCN == nil {
 		return
