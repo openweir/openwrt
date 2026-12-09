@@ -1,0 +1,1346 @@
+/* Kumo, the web design system, for the plugin: tokens, base elements and shared components. */
+/* Kumo tokens, light and dark; the plugin follows the system's colour scheme. */
+.ow {
+	--ow-canvas: oklch(98.75% 0 0);
+	--ow-base: #fff;
+	--ow-recessed: oklch(96% 0 0);
+	--ow-tint: oklch(97% 0 0);
+	--ow-fill: oklch(92.2% 0 0);
+	--ow-line: oklch(14.5% 0 0 / 0.1);
+	--ow-hair: color-mix(in srgb, var(--ow-line) 65%, transparent);
+	--ow-hairline: oklch(93.5% 0 0);
+	--ow-interact: oklch(87% 0 0);
+	--ow-contrast: oklch(14% 0.01 265);
+	--ow-text: oklch(21% 0.006 285.885);
+	--ow-strong: oklch(14.5% 0 0);
+	--ow-subtle: oklch(48% 0 0);
+	--ow-inverse: oklch(97% 0 0);
+	--ow-link: oklch(42.4% 0.199 265.638);
+	--ow-brand: #365ff5;
+	--ow-brand-hover: #2449d8;
+	--ow-brand-tint: color-mix(in srgb, var(--ow-brand) 10%, var(--ow-base));
+	--ow-success: oklch(59.6% 0.145 163.225);
+	--ow-success-text: oklch(43.2% 0.095 166.913);
+	--ow-warning: oklch(73.9% 0.177 58.2);
+	--ow-warning-dot: oklch(81.5% 0.197 76);
+	--ow-warning-text: oklch(59.7% 0.144 57.5);
+	--ow-warning-tint: oklch(93.1% 0.107 94.6 / 0.2);
+	--ow-danger: oklch(57.7% 0.245 27.325);
+	--ow-danger-text: oklch(50.5% 0.213 27.518);
+	--ow-danger-tint: oklch(93.6% 0.032 17.7 / 0.42);
+	--ow-danger-button: oklch(63.7% 0.237 25.331);
+	--ow-info: oklch(68.5% 0.169 237.323);
+	--ow-info-tint: oklch(93.2% 0.032 255.6 / 0.45);
+	--ow-upload: #00a6f4;
+	--ow-neutral-dot: oklch(55.6% 0 0);
+	--ow-badge: oklch(96.5% 0 0);
+	--ow-badge-text: oklch(26.9% 0 0);
+	--ow-switch-on: oklch(62.3% 0.214 259.815);
+	--ow-switch-ring: oklch(54.6% 0.245 262.881);
+	--ow-switch-off: oklch(93.5% 0 0);
+	--ow-thumb: #fff;
+	--ow-thumb-on: #fff;
+	--ow-head: color-mix(in srgb, var(--ow-recessed) 50%, var(--ow-base));
+	--ow-page: var(--ow-recessed);
+	--ow-scrim: rgb(0 0 0 / 0.34);
+	--ow-shadow-edge: oklch(0% 0 0 / 0.12);
+	--ow-card-shadow: 0 0 0 1px var(--ow-line), 0 1px 2px rgb(0 0 0 / 0.05);
+	--ow-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+	color-scheme: light;
+	color: var(--ow-text);
+	background: var(--ow-page);
+	font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+	min-width: 0;
+	padding: 24px 32px 32px;
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	container-type: inline-size;
+}
+@media (prefers-color-scheme: dark) {
+	.ow {
+		--ow-canvas: oklch(10% 0 0);
+		--ow-base: oklch(17% 0 0);
+		--ow-recessed: oklch(15% 0 0);
+		--ow-tint: oklch(26.9% 0 0);
+		--ow-fill: oklch(26.9% 0 0);
+		--ow-line: oklch(32% 0 0);
+		--ow-hair: color-mix(in srgb, var(--ow-line) 80%, transparent);
+		--ow-hairline: oklch(26.9% 0 0);
+		--ow-interact: oklch(37.1% 0 0);
+		--ow-contrast: oklch(97% 0.004 265);
+		--ow-text: oklch(92% 0 0);
+		--ow-strong: oklch(99% 0 0);
+		--ow-subtle: oklch(72% 0 0);
+		--ow-inverse: oklch(20.5% 0 0);
+		--ow-link: oklch(70.7% 0.165 254.624);
+		--ow-brand-tint: color-mix(in srgb, var(--ow-brand) 16%, var(--ow-base));
+		--ow-success: oklch(76.5% 0.177 163.223);
+		--ow-success-text: oklch(90.5% 0.093 164.15);
+		--ow-warning-text: oklch(75% 0.183 55.934);
+		--ow-warning-tint: oklch(35.3% 0.079 65 / 0.37);
+		--ow-danger: oklch(63.7% 0.237 25.331);
+		--ow-danger-text: oklch(70.4% 0.191 22.216);
+		--ow-danger-tint: oklch(42.9% 0.176 28.7 / 0.17);
+		--ow-danger-button: oklch(57.7% 0.245 27.325);
+		--ow-info-tint: oklch(38% 0.145 265.5 / 0.22);
+		--ow-neutral-dot: oklch(43.9% 0 0);
+		--ow-badge: oklch(26.9% 0 0);
+		--ow-badge-text: oklch(92.2% 0 0);
+		--ow-switch-on: oklch(54.6% 0.245 262.881);
+		--ow-switch-ring: oklch(62.3% 0.214 259.815);
+		--ow-switch-off: oklch(17% 0 0);
+		--ow-thumb: oklch(70.8% 0 0);
+		--ow-thumb-on: oklch(80.9% 0.105 251.813);
+		--ow-head: color-mix(in srgb, var(--ow-text) 4%, transparent);
+		--ow-page: var(--ow-canvas);
+		--ow-shadow-edge: oklch(100% 0 0 / 0.1);
+		color-scheme: dark;
+	}
+}
+
+/* LuCI themes style bare elements; inside the plugin they read as Kumo. */
+.ow *,
+.ow *::before,
+.ow *::after {
+	box-sizing: border-box;
+}
+.ow [hidden] {
+	display: none !important;
+}
+.ow :is(h1, h2, h3, h4, p, ul, ol, dl, dd, figure, fieldset, details, summary, table, label) {
+	margin: 0;
+}
+.ow :is(h1, h2, h3, h4) {
+	color: var(--ow-strong);
+	font-family: inherit;
+	letter-spacing: 0;
+	text-transform: none;
+	border: 0;
+	background: none;
+	padding: 0;
+	width: auto;
+}
+.ow h1 {
+	font-size: 20px;
+	line-height: 28px;
+	font-weight: 600;
+}
+.ow h2 {
+	font-size: 16px;
+	line-height: 24px;
+	font-weight: 600;
+}
+.ow h3 {
+	font-size: 14px;
+	line-height: 21px;
+	font-weight: 600;
+}
+.ow a {
+	color: var(--ow-link);
+}
+.ow :is(input, select, textarea, button) {
+	font: inherit;
+	color: inherit;
+	max-width: 100%;
+	margin: 0;
+	text-shadow: none;
+	text-transform: none;
+	letter-spacing: 0;
+}
+.ow :is(code, .ow-mono, time) {
+	font-family: var(--ow-mono);
+}
+.ow :is(.ow-num, .ow-mono, time) {
+	font-variant-numeric: tabular-nums;
+}
+.ow :is(small, .ow-muted) {
+	color: var(--ow-subtle);
+	font-size: 12px;
+	line-height: 1.5;
+}
+.ow .ow-sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+.ow svg.ow-icon {
+	flex: none;
+	display: block;
+}
+
+/* ---- Buttons ---------------------------------------------------------------------------------
+   Kumo's: secondary by default; primary (brand) for the one main action; destructive (red) only
+   inside a confirmation; a link for light actions in a card's corner. */
+.ow button {
+	box-sizing: border-box;
+	appearance: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	flex: none;
+	height: 36px;
+	min-height: 0;
+	min-width: 0;
+	width: auto;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 8px;
+	background: var(--ow-base);
+	color: var(--ow-text);
+	box-shadow: 0 0 0 1px var(--ow-line);
+	font-size: 14px;
+	font-weight: 500;
+	line-height: 20px;
+	white-space: nowrap;
+	text-decoration: none;
+	cursor: pointer;
+	transition: background-color 0.12s, box-shadow 0.12s, color 0.12s;
+}
+.ow button:hover {
+	background: var(--ow-tint);
+}
+.ow button.ow-primary {
+	background: linear-gradient(to bottom, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0)), var(--ow-brand);
+	color: #fff;
+	box-shadow: 0 0 0 1px var(--ow-brand-hover);
+}
+.ow button.ow-primary:hover {
+	background: linear-gradient(to bottom, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0)), var(--ow-brand-hover);
+}
+.ow button.ow-danger {
+	background: linear-gradient(to bottom, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0)), var(--ow-danger-button);
+	color: #fff;
+	box-shadow: 0 0 0 1px color-mix(in oklch, var(--ow-danger-button), black 15%);
+}
+.ow button.ow-danger:hover {
+	background: linear-gradient(to bottom, rgb(255 255 255 / 0.06), rgb(255 255 255 / 0)), color-mix(in oklch, var(--ow-danger-button), black 8%);
+}
+.ow button.ow-quiet-danger {
+	color: var(--ow-danger-text);
+}
+.ow button.ow-quiet-danger:hover {
+	background: var(--ow-base);
+	box-shadow: 0 0 0 1px color-mix(in oklch, var(--ow-danger) 30%, transparent);
+}
+.ow button.ow-ghost {
+	background: transparent;
+	box-shadow: none;
+}
+.ow button.ow-ghost:hover {
+	background: var(--ow-tint);
+}
+.ow button.ow-sm {
+	height: 26px;
+	padding: 0 8px;
+	gap: 4px;
+	border-radius: 6px;
+	font-size: 12px;
+}
+.ow button.ow-icon-button {
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border-radius: 6px;
+	color: var(--ow-strong);
+}
+.ow button.ow-icon-button.ow-sm {
+	width: 26px;
+	height: 26px;
+}
+.ow button.ow-link {
+	height: auto;
+	min-height: 0;
+	padding: 0;
+	border-radius: 4px;
+	background: none;
+	box-shadow: none;
+	color: var(--ow-link);
+	font-size: 13px;
+	font-weight: 500;
+}
+.ow button.ow-link:hover {
+	background: none;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.ow button.ow-link.ow-danger {
+	color: var(--ow-danger-text);
+}
+.ow button:disabled,
+.ow button[aria-busy='true'] {
+	cursor: default;
+}
+.ow button:disabled {
+	opacity: 0.7;
+}
+.ow button:is(.ow-primary, .ow-danger):disabled {
+	opacity: 0.5;
+}
+.ow button:disabled:hover {
+	background: var(--ow-base);
+}
+.ow button.ow-link:disabled {
+	opacity: 0.55;
+	text-decoration: none;
+}
+.ow button:is(.ow-primary, .ow-danger):disabled:hover {
+	background: linear-gradient(to bottom, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0)), var(--ow-brand);
+}
+.ow button.ow-danger:disabled:hover {
+	background: linear-gradient(to bottom, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0)), var(--ow-danger-button);
+}
+.ow :is(button, a, summary, input, textarea, select, [tabindex]):focus-visible {
+	outline: 2px solid var(--ow-brand);
+	outline-offset: 2px;
+}
+/* A button busy with its own action spins in place of its icon. */
+.ow button.ow-spin::before,
+.ow .ow-spinner {
+	content: '';
+	flex: none;
+	width: 14px;
+	height: 14px;
+	border-radius: 50%;
+	border: 2px solid currentColor;
+	border-top-color: transparent;
+	animation: ow-spin 0.8s linear infinite;
+}
+.ow .ow-spinner {
+	display: inline-block;
+	width: 16px;
+	height: 16px;
+	border-color: color-mix(in oklch, var(--ow-subtle) 25%, transparent);
+	border-top-color: var(--ow-subtle);
+}
+@keyframes ow-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* ---- Segmented control (Kumo Tabs) ---------------------------------------------------------- */
+.ow .ow-segment {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	flex: none;
+	height: 36px;
+	max-width: 100%;
+	padding: 0 2px;
+	border-radius: 8px;
+	background: var(--ow-recessed);
+	box-shadow: 0 0 0 1px color-mix(in oklch, var(--ow-hairline) 70%, transparent);
+	font-size: 14px;
+	line-height: 20px;
+}
+.ow .ow-segment > button,
+.ow .ow-segment > a {
+	flex: 0 1 auto;
+	height: 30px;
+	padding: 0 10px;
+	gap: 6px;
+	border-radius: 6px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--ow-subtle);
+	font-size: inherit;
+	font-weight: 400;
+	text-decoration: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	white-space: nowrap;
+}
+.ow .ow-segment > :is(button, a):hover {
+	background: transparent;
+	color: var(--ow-text);
+}
+.ow .ow-segment > :is(button[aria-pressed='true'], a[aria-current='page']) {
+	background: var(--ow-base);
+	color: var(--ow-text);
+	font-weight: 500;
+	box-shadow: 0 0 0 1px var(--ow-line), 0 1px 2px rgb(0 0 0 / 0.05);
+}
+.ow .ow-segment.ow-sm {
+	height: 26px;
+	border-radius: 6px;
+	font-size: 12px;
+}
+.ow .ow-segment.ow-sm > :is(button, a) {
+	height: 22px;
+	padding: 0 8px;
+	border-radius: 4px;
+}
+.ow .ow-segment.ow-full {
+	display: flex;
+	width: 100%;
+}
+.ow .ow-segment.ow-full > :is(button, a) {
+	flex: 1 1 0;
+	min-width: 0;
+}
+.ow .ow-segment .ow-count {
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: var(--ow-subtle);
+}
+
+/* ---- Badges and tags -------------------------------------------------------------------------
+   Status reads as a Kumo Badge with a dot; a neutral or informative label is a filled badge. */
+.ow .ow-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex: none;
+	height: 20px;
+	padding: 0 8px;
+	border-radius: 999px;
+	background: var(--ow-badge);
+	color: var(--ow-badge-text);
+	font-size: 12px;
+	line-height: 16px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+.ow .ow-badge[data-kind='info'] {
+	background: var(--ow-info-tint);
+	color: var(--ow-link);
+}
+.ow .ow-badge:is([data-kind='success'], [data-kind='warning'], [data-kind='error'], [data-kind='neutral']) {
+	gap: 6px;
+	background: transparent;
+	color: var(--ow-text);
+	box-shadow: 0 0 0 1px var(--ow-hairline);
+}
+.ow .ow-badge:is([data-kind='success'], [data-kind='warning'], [data-kind='error'], [data-kind='neutral'])::before {
+	content: '';
+	width: 6px;
+	height: 6px;
+	flex: none;
+	border-radius: 50%;
+	background: var(--ow-neutral-dot);
+}
+.ow .ow-badge[data-kind='success']::before {
+	background: var(--ow-success);
+}
+.ow .ow-badge[data-kind='warning']::before {
+	background: var(--ow-warning-dot);
+}
+.ow .ow-badge[data-kind='error']::before {
+	background: var(--ow-danger);
+}
+.ow .ow-tag {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex: none;
+	height: 20px;
+	padding: 0 7px;
+	border-radius: 999px;
+	background: var(--ow-recessed);
+	color: var(--ow-text);
+	box-shadow: inset 0 0 0 1px var(--ow-hair);
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.ow .ow-tag.ow-tag-blue {
+	background: var(--ow-brand-tint);
+	color: var(--ow-link);
+	box-shadow: none;
+}
+.ow .ow-tag .ow-icon {
+	width: 12px;
+	height: 12px;
+}
+.ow .ow-dot {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	flex: none;
+	border-radius: 50%;
+	background: var(--ow-fill);
+}
+.ow .ow-dot.good {
+	background: var(--ow-success);
+}
+.ow .ow-dot.warn {
+	background: var(--ow-warning);
+}
+.ow .ow-dot.bad {
+	background: var(--ow-danger);
+}
+
+/* ---- Switch (Kumo Switch) -------------------------------------------------------------------- */
+.ow button.ow-switch {
+	position: relative;
+	flex: none;
+	width: 42px;
+	height: 26px;
+	padding: 0;
+	border-radius: 5px;
+	background: var(--ow-switch-off);
+	box-shadow: 0 0 0 1px var(--ow-hairline);
+}
+.ow button.ow-switch:hover {
+	background: var(--ow-switch-off);
+}
+.ow button.ow-switch::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 26px;
+	border-radius: 5px;
+	background: var(--ow-thumb);
+	box-shadow: 0 0 1px 0.5px var(--ow-shadow-edge), 0 1px 2px rgb(0 0 0 / 0.08);
+	transition: left 0.15s;
+}
+.ow button.ow-switch[aria-checked='true'] {
+	background: var(--ow-switch-on);
+	box-shadow: 0 0 0 1px var(--ow-switch-ring);
+}
+.ow button.ow-switch[aria-checked='true']::before {
+	left: 16px;
+	background: var(--ow-thumb-on);
+}
+
+/* ---- Fields (Kumo Input, Select, Checkbox) --------------------------------------------------- */
+.ow input:where(:not([type='checkbox'], [type='radio'], [type='file'])),
+.ow select,
+.ow textarea {
+	appearance: none;
+	height: 36px;
+	min-height: 0;
+	min-width: 0;
+	width: 100%;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 8px;
+	background-color: var(--ow-base);
+	color: var(--ow-text);
+	box-shadow: 0 0 0 1px var(--ow-line);
+	font-size: 14px;
+	line-height: 20px;
+}
+.ow :is(input, select, textarea):where(:not([type='checkbox'], [type='radio'])):focus {
+	outline: none;
+	box-shadow: 0 0 0 1.5px var(--ow-brand);
+}
+.ow :is(input, select, textarea)[aria-invalid='true'] {
+	box-shadow: 0 0 0 1px var(--ow-danger);
+}
+.ow input::placeholder,
+.ow textarea::placeholder {
+	color: var(--ow-subtle);
+	opacity: 1;
+}
+.ow textarea {
+	height: auto;
+	min-height: 84px;
+	padding: 7px 12px;
+	resize: vertical;
+	font-family: var(--ow-mono);
+	font-size: 13px;
+}
+.ow select {
+	padding-right: 32px;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23767676' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+	background-position: right 10px center;
+	background-repeat: no-repeat;
+	cursor: pointer;
+}
+.ow input[type='search'] {
+	padding-left: 34px;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23767676' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M20 20l-4-4'/%3E%3C/svg%3E");
+	background-position: 12px center;
+	background-repeat: no-repeat;
+}
+.ow input[type='search']::-webkit-search-decoration {
+	-webkit-appearance: none;
+}
+.ow :is(input, select).ow-sm {
+	height: 30px;
+	font-size: 13px;
+	border-radius: 8px;
+}
+.ow input[type='checkbox'] {
+	appearance: none;
+	position: static;
+	flex: none;
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	border: 0;
+	border-radius: 4px;
+	background: var(--ow-base);
+	box-shadow: 0 0 0 1px var(--ow-line);
+	display: inline-grid;
+	place-content: center;
+	vertical-align: middle;
+	cursor: pointer;
+}
+.ow input[type='checkbox']:checked {
+	background: var(--ow-contrast);
+	box-shadow: 0 0 0 1px var(--ow-contrast);
+}
+.ow input[type='checkbox']:checked::before {
+	content: '';
+	width: 10px;
+	height: 6px;
+	margin-top: -2px;
+	border: solid var(--ow-inverse);
+	border-width: 0 0 2px 2px;
+	transform: rotate(-45deg);
+}
+.ow input[type='file']::file-selector-button {
+	font: inherit;
+	height: 30px;
+	margin-right: 10px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 6px;
+	background: var(--ow-base);
+	color: var(--ow-text);
+	box-shadow: 0 0 0 1px var(--ow-line);
+	cursor: pointer;
+}
+.ow input.ow-hours {
+	width: 52px;
+	height: 26px;
+	padding: 0 6px;
+	border-radius: 6px;
+	text-align: center;
+	font-size: 13px;
+	appearance: textfield;
+	-moz-appearance: textfield;
+}
+.ow input.ow-hours::-webkit-inner-spin-button,
+.ow input.ow-hours::-webkit-outer-spin-button {
+	-webkit-appearance: none;
+	margin: 0;
+}
+.ow .ow-field {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+}
+.ow .ow-field > span:first-child {
+	color: var(--ow-text);
+	font-size: 14px;
+	font-weight: 500;
+	line-height: 21px;
+}
+.ow .ow-field > small,
+.ow .ow-hint {
+	color: var(--ow-subtle);
+	font-size: 13px;
+	line-height: 1.5;
+}
+.ow .ow-field-error {
+	color: var(--ow-danger-text);
+	font-size: 13px;
+	line-height: 18px;
+}
+/* A checkbox field reads as one line: the box, then its label. */
+.ow .ow-check {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 14px;
+	line-height: 21px;
+	cursor: pointer;
+}
+
+/* ---- Layout helpers -------------------------------------------------------------------------- */
+.ow .ow-row,
+.ow .ow-actions,
+.ow .ow-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.ow .ow-row {
+	justify-content: space-between;
+}
+.ow .ow-actions,
+.ow .ow-toolbar {
+	flex-wrap: wrap;
+}
+.ow .ow-stack,
+.ow .ow-main {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	min-width: 0;
+}
+.ow .ow-main {
+	gap: 20px;
+}
+.ow .ow-spacer {
+	flex: 1;
+}
+
+/* ---- Cards ----------------------------------------------------------------------------------- */
+.ow .ow-card {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	min-width: 0;
+	padding: 20px;
+	border: 0;
+	border-radius: 8px;
+	background: var(--ow-base);
+	box-shadow: var(--ow-card-shadow);
+}
+.ow .ow-card-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 28px;
+	min-width: 0;
+}
+.ow .ow-card-head > :is(h2, h3) {
+	font-size: 16px;
+	line-height: 24px;
+	min-width: 0;
+}
+.ow .ow-card-head > .ow-actions {
+	gap: 12px;
+	flex-wrap: nowrap;
+}
+.ow .ow-card-head small {
+	font-size: 13px;
+}
+/* A setting: its title and note on the left, the control on the right. */
+.ow .ow-kv {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	min-height: 52px;
+	padding: 10px 0;
+	border-top: 1px solid var(--ow-hair);
+}
+.ow .ow-kv-list > .ow-kv:first-of-type {
+	border-top: 0;
+}
+.ow .ow-kv + .ow-feedback:not(:empty) {
+	padding: 0 0 10px;
+}
+.ow .ow-kv.ow-kv-wide {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 8px;
+}
+.ow .ow-label {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	flex: 1 1 0;
+}
+.ow .ow-label > :first-child {
+	color: var(--ow-strong);
+	font-size: 14px;
+	font-weight: 500;
+	line-height: 21px;
+}
+.ow .ow-label > small {
+	font-size: 12px;
+	line-height: 1.5;
+}
+.ow .ow-label > small:empty {
+	display: none;
+}
+.ow .ow-kv > :not(.ow-label) {
+	flex: none;
+}
+.ow .ow-kv-value {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--ow-strong);
+	font-size: 14px;
+}
+.ow .ow-avatar {
+	width: 28px;
+	height: 28px;
+	flex: none;
+	display: inline-grid;
+	place-items: center;
+	border-radius: 8px;
+	background: var(--ow-recessed);
+	box-shadow: inset 0 0 0 1px var(--ow-hair);
+	color: var(--ow-strong);
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1;
+}
+.ow .ow-avatar img {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	border-radius: 8px;
+}
+.ow .ow-meter {
+	height: 6px;
+	border-radius: 999px;
+	background: var(--ow-fill);
+	overflow: hidden;
+}
+.ow .ow-meter > i {
+	display: block;
+	height: 100%;
+	border-radius: 999px;
+	background: var(--ow-brand);
+}
+.ow .ow-meter.warn > i {
+	background: var(--ow-warning);
+}
+.ow .ow-meter.bad > i {
+	background: var(--ow-danger);
+}
+.ow .ow-skeleton {
+	display: grid;
+	gap: 10px;
+}
+.ow .ow-skeleton > i {
+	display: block;
+	height: 10px;
+	border-radius: 4px;
+	background: var(--ow-fill);
+}
+.ow .ow-skeleton > i:first-child {
+	height: 14px;
+	width: 40%;
+}
+.ow .ow-skeleton > i:nth-child(2) {
+	width: 92%;
+}
+.ow .ow-skeleton > i:nth-child(3) {
+	width: 78%;
+}
+.ow .ow-skeleton > i:nth-child(4) {
+	width: 60%;
+}
+
+/* ---- Header ---------------------------------------------------------------------------------- */
+.ow .ow-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	min-width: 0;
+}
+.ow .ow-brand {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	color: var(--ow-strong);
+}
+.ow nav.ow-segment {
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.ow nav.ow-segment::-webkit-scrollbar {
+	display: none;
+}
+
+/* ---- Banners (Kumo Banner): the page's alert under the header, a dialog's error at its top ---- */
+.ow .ow-banner,
+.ow .ow-alert,
+.ow .ow-modal-status {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+	padding: 12px 16px;
+	border-radius: 8px;
+	background: var(--ow-info-tint);
+	color: var(--ow-link);
+	font-size: 14px;
+	line-height: 21px;
+	overflow-wrap: anywhere;
+}
+.ow .ow-banner::before,
+.ow .ow-alert::before,
+.ow .ow-modal-status::before {
+	content: '';
+	flex: none;
+	width: 16px;
+	height: 16px;
+	margin-top: 2.5px;
+	background: var(--ow-info);
+	mask: var(--ow-banner-icon) center / contain no-repeat;
+	--ow-banner-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M12 11v5 M12 8h.01'/%3E%3C/svg%3E");
+}
+.ow .ow-banner > .ow-banner-text {
+	flex: 1;
+	min-width: 0;
+}
+.ow :is(.ow-banner, .ow-alert)[data-tone='warning'] {
+	background: var(--ow-warning-tint);
+	color: var(--ow-warning-text);
+}
+.ow :is(.ow-banner, .ow-alert)[data-tone='warning']::before {
+	background: var(--ow-warning);
+	--ow-banner-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4l9 16H3z M12 10v4 M12 17h.01'/%3E%3C/svg%3E");
+}
+.ow :is(.ow-banner, .ow-alert)[data-tone='error'],
+.ow .ow-modal-status {
+	background: var(--ow-danger-tint);
+	color: var(--ow-danger-text);
+}
+.ow :is(.ow-banner, .ow-alert)[data-tone='error']::before,
+.ow .ow-modal-status::before {
+	background: var(--ow-danger);
+	--ow-banner-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M9 9l6 6 M15 9l-6 6'/%3E%3C/svg%3E");
+}
+.ow .ow-banner.ow-sm,
+.ow .ow-modal-status {
+	align-items: center;
+	gap: 8px;
+	padding: 8px 12px;
+	border-radius: 6px;
+	font-size: 13px;
+	line-height: 18px;
+}
+.ow .ow-banner.ow-sm::before,
+.ow .ow-modal-status::before {
+	margin-top: 0;
+}
+.ow :is(.ow-banner, .ow-modal-status) button {
+	height: 26px;
+	padding: 0 8px;
+	border-radius: 6px;
+	background: transparent;
+	color: inherit;
+	font-size: 12px;
+	box-shadow: 0 0 0 1px color-mix(in oklch, currentColor 40%, transparent);
+}
+.ow :is(.ow-banner, .ow-modal-status) button:hover {
+	background: color-mix(in oklch, currentColor 8%, transparent);
+}
+
+/* ---- Empty state (Kumo Empty) ---------------------------------------------------------------- */
+.ow .ow-empty-state {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 16px;
+	padding: 32px 24px;
+	border-radius: 12px;
+	border: 1px solid var(--ow-fill);
+	background: var(--ow-base);
+	color: var(--ow-text);
+	text-align: center;
+}
+.ow .ow-empty-state > .ow-icon {
+	width: 32px;
+	height: 32px;
+	color: var(--ow-subtle);
+}
+.ow .ow-empty-state > div {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 10px;
+}
+.ow .ow-empty-state strong {
+	color: var(--ow-strong);
+	font-size: 16px;
+	line-height: 24px;
+	font-weight: 600;
+}
+.ow .ow-empty-state p {
+	max-width: 360px;
+	color: var(--ow-subtle);
+	font-size: 14px;
+	line-height: 21px;
+}
+.ow .ow-empty-state.ow-flat {
+	border: 0;
+	border-radius: 0;
+	padding: 32px 16px;
+}
+.ow .ow-empty {
+	padding: 20px 8px;
+	color: var(--ow-subtle);
+	text-align: center;
+	font-size: 13px;
+	grid-column: 1 / -1;
+}
+
+/* ---- Toast (Kumo Toast): a short outcome, bottom right ----------------------------------------- */
+.ow .ow-toasts {
+	position: fixed;
+	right: 16px;
+	bottom: 16px;
+	z-index: 2147483000;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: min(356px, calc(100vw - 32px));
+	pointer-events: none;
+}
+.ow .ow-toast {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 16px 36px 16px 16px;
+	border-radius: 12px;
+	background: var(--ow-base);
+	color: var(--ow-text);
+	box-shadow: 0 0 0 1px var(--ow-fill), 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+	pointer-events: auto;
+	animation: ow-toast-in 0.2s ease-out;
+}
+.ow .ow-toast > strong {
+	font-size: 15px;
+	line-height: 20px;
+	font-weight: 500;
+}
+.ow .ow-toast > span {
+	color: var(--ow-subtle);
+	font-size: 14px;
+	line-height: 20px;
+}
+.ow .ow-toast > button {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border-radius: 4px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--ow-subtle);
+}
+@keyframes ow-toast-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+}
+
+/* ---- Dialogs (Kumo Dialog): radius 12, title 16/600, buttons share the width ------------------ */
+.ow dialog.ow-modal {
+	position: fixed;
+	inset: 0;
+	margin: auto;
+	transform: none;
+	height: fit-content;
+	width: min(420px, calc(100vw - 32px));
+	max-width: calc(100vw - 32px);
+	max-height: calc(100dvh - 32px);
+	overflow: hidden;
+	padding: 0;
+	border: 0;
+	border-radius: 12px;
+	background: var(--ow-base);
+	color: var(--ow-text);
+	font: inherit;
+	box-shadow: 0 0 0 1px var(--ow-line), 0 12px 32px -12px rgb(0 0 0 / 0.35);
+}
+.ow dialog.ow-modal.ow-wide {
+	width: min(512px, calc(100vw - 32px));
+}
+.ow dialog.ow-modal.ow-narrow {
+	width: min(340px, calc(100vw - 32px));
+}
+.ow dialog.ow-modal:focus {
+	outline: none;
+}
+.ow dialog.ow-modal[open] {
+	display: flex;
+	flex-direction: column;
+}
+.ow .ow-modal::backdrop {
+	background: var(--ow-scrim);
+}
+.ow .ow-modal-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	flex: none;
+	padding: 20px 20px 0;
+}
+.ow .ow-modal-head > div {
+	display: grid;
+	gap: 4px;
+	min-width: 0;
+}
+.ow .ow-modal-head h2 {
+	font-size: 16px;
+	line-height: 24px;
+	overflow-wrap: anywhere;
+}
+.ow .ow-modal-head p {
+	color: var(--ow-subtle);
+	font-size: 14px;
+	line-height: 21px;
+}
+.ow .ow-modal-body {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	min-height: 0;
+	padding: 16px 20px 20px;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.ow .ow-modal-body > .ow-stack,
+.ow .ow-modal-body > form {
+	gap: 16px;
+}
+.ow button.ow-close {
+	width: 28px;
+	height: 28px;
+	margin: -2px -4px 0 0;
+	padding: 0;
+	border-radius: 6px;
+	background: transparent;
+	box-shadow: none;
+	color: var(--ow-subtle);
+}
+.ow button.ow-close:hover {
+	background: var(--ow-tint);
+	color: var(--ow-text);
+}
+.ow .ow-modal-foot {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: minmax(0, 1fr);
+	gap: 8px;
+	margin-top: 4px;
+}
+.ow .ow-modal-foot > button {
+	width: 100%;
+}
+.ow .ow-modal-section {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 16px;
+	border-radius: 8px;
+	background: var(--ow-recessed);
+	box-shadow: inset 0 0 0 1px var(--ow-hair);
+}
+.ow .ow-modal-section > h3 {
+	font-size: 14px;
+	font-weight: 600;
+}
+.ow .ow-picker {
+	display: flex;
+	flex-direction: column;
+	max-height: 40vh;
+	overflow: auto;
+	padding: 4px 12px;
+	border-radius: 8px;
+	box-shadow: 0 0 0 1px var(--ow-line);
+}
+.ow .ow-picker > label {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 40px;
+	padding: 8px 0;
+	border-top: 1px solid var(--ow-hair);
+	cursor: pointer;
+}
+.ow .ow-picker > label:first-child {
+	border-top: 0;
+}
+.ow .ow-picker > label > small {
+	margin-left: auto;
+}
+.ow .ow-facts {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+}
+.ow .ow-facts > div {
+	display: grid;
+	gap: 4px;
+	min-width: 0;
+}
+.ow .ow-facts dt {
+	color: var(--ow-subtle);
+	font-size: 12px;
+}
+.ow .ow-facts dd {
+	color: var(--ow-strong);
+	font-size: 14px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.ow .ow-environment {
+	display: flex;
+	flex-direction: column;
+}
+.ow .ow-environment > div {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 40px;
+	padding: 8px 0;
+	border-top: 1px solid var(--ow-hair);
+}
+.ow .ow-environment > div:first-child {
+	border-top: 0;
+}
+.ow .ow-environment > div > span {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+	color: var(--ow-strong);
+	font-weight: 500;
+}
+.ow .ow-environment > div > span > small {
+	font-weight: 400;
+}
+.ow .ow-environment > div > strong {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 6px;
+	color: var(--ow-strong);
+	font-weight: 400;
+	text-align: end;
+	overflow-wrap: anywhere;
+}
+.ow .ow-environment > div.ow-environment-block {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 4px;
+}
+.ow .ow-environment > div.ow-environment-block > strong {
+	justify-content: flex-start;
+	color: var(--ow-subtle);
+	font-size: 13px;
+	text-align: start;
+}
+
+/* ---- Inline feedback -------------------------------------------------------------------------
+   A line under the row, card or control whose action it reports (dom.js feedback()), in place of
+   the alert at the top of the page. Empty, it is hidden only visually, so screen readers keep the
+   live region and announce what is written into it, and it takes no room: not even a flex or grid
+   gap. The tone is named by an icon as well as a colour, and the words say what happened. */
+.ow .ow-feedback {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--ow-subtle);
+	overflow-wrap: anywhere;
+}
+.ow .ow-feedback:empty {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	border: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+.ow .ow-feedback:not(:empty) {
+	width: 100%;
+}
+.ow :is(.ow-feedback, .ow-muted)[data-tone='error'] {
+	color: var(--ow-danger-text);
+}
+.ow .ow-muted[data-tone='error'] details > :not(summary) {
+	color: var(--ow-subtle);
+}
+.ow .ow-feedback[data-tone='done'] {
+	color: var(--ow-success-text);
+}
+.ow .ow-feedback[data-tone]::before {
+	content: '';
+	display: inline-block;
+	width: 14px;
+	height: 14px;
+	margin-right: 6px;
+	vertical-align: -2px;
+	background: var(--ow-danger);
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M9 9l6 6 M15 9l-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.ow .ow-feedback[data-tone='done']::before {
+	background: var(--ow-success);
+	mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M8.5 12.5l2.5 2.5 4.5-5'/%3E%3C/svg%3E");
+}
+.ow .ow-feedback > button.ow-link {
+	vertical-align: baseline;
+}
+.ow details > summary {
+	cursor: pointer;
+}
+.ow .ow-warning {
+	padding: 8px 12px;
+	border-radius: 6px;
+	background: var(--ow-warning-tint);
+	color: var(--ow-warning-text);
+	font-size: 13px;
+	line-height: 18px;
+	overflow-wrap: anywhere;
+}
+
+/* ---- Phone width: the plugin panel at 650px or less ------------------------------------------ */
+@media (max-width: 700px) {
+	.ow {
+		padding: 16px;
+		gap: 12px;
+	}
+}
+@container (max-width: 650px) {
+	.ow .ow-header {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 12px;
+	}
+	.ow .ow-brand h1 {
+		font-size: 18px;
+		line-height: 26px;
+	}
+	.ow nav.ow-segment {
+		align-self: flex-start;
+		height: 26px;
+		border-radius: 6px;
+		font-size: 12px;
+	}
+	.ow nav.ow-segment > a {
+		height: 22px;
+		padding: 0 8px;
+		border-radius: 4px;
+	}
+	.ow .ow-card {
+		padding: 16px;
+	}
+	.ow .ow-toasts {
+		right: 16px;
+		left: 16px;
+		width: auto;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.ow * {
+		scroll-behavior: auto !important;
+		transition: none !important;
+		animation: none !important;
+	}
+}

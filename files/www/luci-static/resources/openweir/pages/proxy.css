@@ -1,0 +1,316 @@
+/* Proxy: the toolbar, then the policy groups in two columns (one on a phone). A group opens to its
+   nodes; closed, a row of dots shows how its members measured. */
+.ow .ow-proxy-page {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	min-width: 0;
+}
+.ow .ow-proxy-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-width: 0;
+}
+.ow .ow-proxy-filters {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex: 1;
+	min-width: 0;
+}
+.ow .ow-proxy-filters > select {
+	width: 104px;
+	flex: none;
+}
+.ow .ow-proxy-filters > input[type='search'] {
+	flex: 1;
+	max-width: 320px;
+}
+.ow .ow-method-label {
+	color: var(--ow-subtle);
+	font-size: 13px;
+	white-space: nowrap;
+}
+.ow .ow-proxy-tools,
+.ow .ow-proxy-extra {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+}
+.ow .ow-probe-progress {
+	margin-top: -4px;
+}
+.ow .ow-group-columns {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px;
+	align-items: start;
+}
+.ow .ow-group-column {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	min-width: 0;
+}
+.ow .ow-group-panel {
+	position: relative;
+	min-width: 0;
+	border-radius: 8px;
+	background: var(--ow-base);
+	box-shadow: var(--ow-card-shadow);
+	overflow: hidden;
+}
+.ow .ow-group-panel > .ow-feedback:not(:empty) {
+	padding: 0 16px 12px;
+}
+.ow .ow-group-panel .ow-selection-error {
+	margin: 12px 16px 0;
+}
+.ow .ow-accordion > .ow-selection-error + .ow-node-grid {
+	border-top: 0;
+}
+.ow .ow-proxy-page .ow-accordion {
+	border: 0;
+}
+.ow .ow-proxy-page .ow-accordion > summary,
+.ow .ow-group-head {
+	display: grid;
+	grid-template-columns: 16px minmax(0, 1fr) auto 30px;
+	align-items: center;
+	column-gap: 10px;
+	min-height: 56px;
+	padding: 10px 12px 10px 16px;
+	list-style: none;
+	color: var(--ow-subtle);
+}
+.ow .ow-proxy-page .ow-accordion > summary::-webkit-details-marker {
+	display: none;
+}
+.ow .ow-proxy-page .ow-accordion > summary > .ow-icon {
+	transition: transform 0.15s;
+}
+.ow .ow-proxy-page .ow-accordion[open] > summary > .ow-icon {
+	transform: rotate(90deg);
+}
+.ow .ow-group-title {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+.ow .ow-group-name {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.ow .ow-group-name > .ow-tag {
+	display: block;
+	line-height: 20px;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	flex: 0 1 auto;
+}
+.ow .ow-group-name > strong {
+	flex: 0 0 auto;
+	max-width: 70%;
+	min-width: 0;
+	color: var(--ow-strong);
+	font-size: 14px;
+	font-weight: 600;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ow .ow-group-title > small {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ow .ow-latency {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--ow-text);
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.ow .ow-latency.ow-muted {
+	color: var(--ow-subtle);
+}
+.ow .ow-group-dots {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 5px;
+	grid-column: 1 / -1;
+	margin-top: 8px;
+	padding-bottom: 4px;
+}
+.ow .ow-accordion[open] .ow-group-dots,
+.ow .ow-group-dots:empty {
+	display: none;
+}
+.ow .ow-group-dots i {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--ow-fill);
+}
+.ow .ow-group-dots i.good {
+	background: var(--ow-success);
+}
+.ow .ow-group-dots i.warn {
+	background: var(--ow-warning);
+}
+.ow .ow-group-dots i.bad {
+	background: var(--ow-danger);
+}
+.ow .ow-proxy-page .ow-group-test {
+	position: absolute;
+	top: 13px;
+	right: 12px;
+}
+.ow .ow-group-head > .ow-group-test {
+	position: static;
+}
+.ow .ow-proxy-page .ow-node-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+	padding: 12px 16px 16px;
+	border-top: 1px solid var(--ow-hair);
+}
+.ow .ow-global-body .ow-node-grid {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.ow .ow-proxy-page .ow-node,
+.ow .ow-proxy-page button.ow-node {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	justify-content: flex-start;
+	gap: 4px;
+	height: auto;
+	min-width: 0;
+	padding: 10px 12px;
+	border-radius: 8px;
+	background: var(--ow-base);
+	box-shadow: inset 0 0 0 1px var(--ow-line);
+	color: var(--ow-text);
+	font-weight: 400;
+	text-align: left;
+}
+.ow .ow-proxy-page button.ow-node:hover {
+	background: var(--ow-tint);
+}
+.ow .ow-proxy-page .ow-node.is-active {
+	background: var(--ow-brand-tint);
+	box-shadow: inset 0 0 0 2px var(--ow-brand);
+}
+.ow .ow-node-name {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-width: 0;
+}
+.ow .ow-node-name > strong {
+	min-width: 0;
+	color: var(--ow-strong);
+	font-size: 14px;
+	font-weight: 500;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ow .ow-node-copy {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-width: 0;
+}
+.ow .ow-node-detail {
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ow .ow-node-more {
+	grid-column: 1 / -1;
+	justify-self: start;
+	margin-top: 4px;
+}
+@container (max-width: 960px) {
+	.ow .ow-proxy-page .ow-group-columns {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.ow .ow-global-body .ow-node-grid {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	.ow .ow-proxy-toolbar {
+		flex-wrap: wrap;
+	}
+}
+@container (max-width: 650px) {
+	.ow .ow-proxy-page {
+		gap: 12px;
+	}
+	.ow .ow-proxy-toolbar {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 8px;
+	}
+	.ow .ow-proxy-filters {
+		display: contents;
+	}
+	.ow .ow-method-label,
+	.ow .ow-proxy-extra {
+		display: none;
+	}
+	.ow .ow-proxy-toolbar > .ow-proxy-filters > .ow-segment {
+		grid-row: 1;
+		grid-column: 1;
+		justify-self: start;
+	}
+	.ow .ow-proxy-filters > select {
+		grid-row: 1;
+		grid-column: 1;
+		margin-left: 98px;
+		width: 96px;
+	}
+	.ow .ow-proxy-tools {
+		grid-row: 1;
+		grid-column: 2;
+	}
+	.ow .ow-proxy-tools > button {
+		height: 26px;
+		padding: 0 8px;
+		border-radius: 6px;
+		font-size: 12px;
+	}
+	.ow .ow-proxy-filters > input[type='search'] {
+		grid-row: 2;
+		grid-column: 1 / -1;
+		max-width: none;
+	}
+	.ow .ow-proxy-page .ow-node-grid,
+	.ow .ow-global-body .ow-node-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	/* On a phone the active node's status takes the place of its protocol. */
+	.ow .ow-node-name .ow-badge {
+		display: none;
+	}
+	.ow .ow-node-detail[data-status] {
+		font-size: 0;
+	}
+	.ow .ow-node-detail[data-status]::before {
+		content: attr(data-status);
+		font-size: 12px;
+	}
+}
