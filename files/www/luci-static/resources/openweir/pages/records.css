@@ -403,12 +403,21 @@
 	.ow .ow-records-page {
 		gap: 12px;
 	}
-	.ow .ow-records-header .ow-page-title > h2 {
-		font-size: 18px;
-		line-height: 26px;
+	.ow .ow-follow > span:not(.ow-switch) {
+		display: none;
 	}
-	.ow .ow-follow {
-		font-size: 13px;
+	.ow .ow-records-toolbar {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: start;
+		gap: 8px;
+		padding: 0;
+	}
+	.ow .ow-records-toolbar > .ow-spacer {
+		display: none;
+	}
+	.ow .ow-records-toolbar > .ow-more {
+		margin-top: 4px;
 	}
 	.ow .ow-records-tools > button {
 		display: none;
