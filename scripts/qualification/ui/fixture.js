@@ -98,7 +98,7 @@ export function fixture(empty = false, preparing = false) {
 				chain: [nodes[0].id, 'group:watch'],
 				outbound: nodes[0].id,
 				network: 'tcp',
-				rule: 'domain_suffix',
+				rule: 'DomainSuffix,media.example',
 				result: 'traffic_observed',
 				download: 412 * 2 ** 20,
 				upload: 3.1 * 2 ** 20,
@@ -113,6 +113,7 @@ export function fixture(empty = false, preparing = false) {
 			{
 				id: 'c-cn', created_at: Date.now(), device: '192.168.1.31', destination: 'www.baidu.com:443',
 				chain: ['@direct'], outbound: '@direct', network: 'tcp', rule: 'RuleSet,openweir-dns-cn', result: 'traffic_observed',
+				upload: 2 * 2 ** 20,
 			},
 			{
 				id: 'c-quic', created_at: Date.now(), device: '192.168.1.23', destination: 'video.example:443',
@@ -122,6 +123,8 @@ export function fixture(empty = false, preparing = false) {
 		];
 	// controls.log(entry) adds a newer log entry, as the router would.
 	controls.log = (entry) => { logs = [entry, ...logs]; };
+	// controls.grow(bytes) lets the first connection carry more, as the core reports it.
+	controls.grow = (bytes) => { connections[0] = { ...connections[0], download: connections[0].download + bytes }; };
 	let prefs = {
 		method: 'tproxy',
 		dns: true,
@@ -177,6 +180,15 @@ export function fixture(empty = false, preparing = false) {
 					const task = 'job-' + ++serial;
 					tasks.set(task, { stage: 'failed', error: 'provider list unavailable' });
 					return { task };
+				}
+				// controls.holdProviders keeps the list coming until controls.releaseProviders().
+				if (controls.holdProviders) {
+					controls.holdProviders = false;
+					const held = job({ providers: controls.providers });
+					const done = tasks.get(held.task);
+					tasks.set(held.task, { stage: 'running' });
+					controls.releaseProviders = () => tasks.set(held.task, done);
+					return held;
 				}
 				return job({ providers: controls.providers });
 			case 'rule_test': {
@@ -267,8 +279,10 @@ export function fixture(empty = false, preparing = false) {
 					return job({ok:true,data:{site:{name:'本地服务商'}, plans, sources:ids}});
 				}
 				if (r.action === 'configure') {
-					const { id, kind, name } = r.args.config;
-					sources.push({ source: id, kind, name, ready: false });
+					controls.configured = r.args.config;
+					// Unnamed, a link takes its host for a name until its own title arrives.
+					const { id, kind, name, url } = r.args.config;
+					sources.push({ source: id, kind, name: name || (url ? new URL(url).hostname : ''), ready: false });
 				}
 				// The helper decodes requests strictly. A routing choice is no preference: it comes
 				// with the refresh read with it, and is saved with the update that applies.
@@ -391,6 +405,7 @@ export function fixture(empty = false, preparing = false) {
 				kernel.selected = r.args.tag;
 				return job({ selected: kernel.selected });
 			case 'conflicts':
+				if (controls.conflicts) return controls.conflicts;
 				// A fresh router often still runs the plugin it replaces.
 				return empty
 					? { blocked: true, resources: [
@@ -401,16 +416,6 @@ export function fixture(empty = false, preparing = false) {
 			case 'rule_hits':
 				// The core counts the mainland list's hits under the built-in set's name.
 				return { Streaming: { count: 3, last: Date.now() }, 'openweir-dns-cn': { count: 2, last: Date.now() } };
-			case 'routes':
-				// The overview's recent route: the first connection's.
-				return {
-					items: connections.slice(0, 1).map((v) => ({
-						group: 'group:watch',
-						outbound: v.outbound,
-						time: v.created_at,
-						evidence: v.result,
-					})),
-				};
 			case 'traffic':
 				return {
 					available: true,
@@ -438,6 +443,12 @@ export function fixture(empty = false, preparing = false) {
 					controls.holdProbe = false;
 					pendingProbe = job({}).task;
 					tasks.set(pendingProbe, { stage: 'running' });
+					// controls.answer() lets the held batch's next node answer, as results come in one by one.
+					const waiting = [...r.args.nodes];
+					controls.answer = () => {
+						const id = waiting.shift();
+						if (id) probes[r.method][id] = { node: id, latency: { measured_at: Date.now(), delay_ms: 64 } };
+					};
 					return {task: pendingProbe};
 				}
 				for (const id of r.args.nodes) {

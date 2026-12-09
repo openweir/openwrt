@@ -74,7 +74,7 @@ function stateTitle(page, text) {
 async function actionShows(page, text, { danger = false } = {}) {
 	await page.locator('.ow-map-action' + (danger ? '.ow-map-danger' : ':not(.ow-map-danger)'))
 		.filter({ hasText: new RegExp('^' + text + '$') })
-		.waitFor({ state: 'attached' });
+		.waitFor();
 }
 // A row's ⋯ and an item of the menu it opens.
 async function choose(page, trigger, item) {
@@ -179,6 +179,19 @@ async function checkKernelPreparation(browser, base, viewport) {
 		await page.clock.runFor(4000);
 		await page.getByRole('button', { name: '使用 v0.1.5' }).click();
 		await kernelRow(page).getByText('当前 v0.1.5', { exact: true }).waitFor();
+		// Without a kernel and without a download, the page asks the router at most every 30 seconds.
+		await page.evaluate(() => {
+			const kernel = window.model.kernel;
+			kernel.selected = '';
+			delete kernel.staged;
+			delete kernel.bootstrap;
+		});
+		await go(page, '首页');
+		await go(page, '设置');
+		const kernelReads = () => page.evaluate(() => window.model.trace.filter((op) => op === 'kernel_read').length);
+		const before = await kernelReads();
+		await page.clock.runFor(12000);
+		assert.ok(await kernelReads() <= before + 1, 'an idle router without a kernel is asked every 30 seconds');
 	} finally { await page.close(); }
 }
 // Outcomes stay where they can be seen: a dialog shows a failure in its warning bar with 重试 and
@@ -332,6 +345,14 @@ async function checkWide(browser, base) {
 		assert.deepEqual(head, ['时间', '设备', '目标', '策略组', '出口', '命中规则', '流量', '时长', '结果']);
 		const cell = page.locator('.ow-connections tbody tr').filter({ hasText: 'media.example:443' });
 		assert.equal(await cell.locator('td[data-column="traffic"]').textContent(), '↓ 412 MB');
+		const trafficOf = (target) => page.locator('.ow-connections tbody tr').filter({ hasText: target }).locator('td[data-column="traffic"]').textContent();
+		assert.equal(await trafficOf('www.baidu.com:443'), '↑ 2 MB', 'an upload-heavy connection shows what it sent');
+		assert.equal(await trafficOf('video.example:443'), '—', 'a refused connection carried nothing');
+		// The traffic follows the core's counters through the polls, and the focus stays on its row.
+		await cell.focus();
+		await page.evaluate(() => window.model.controls.grow(100 * 2 ** 20));
+		await cell.locator('td[data-column="traffic"]').filter({ hasText: '↓ 512 MB' }).waitFor({ timeout: 6000 });
+		assert.ok(await cell.evaluate((row) => row === document.activeElement), 'a poll keeps the focus on its row');
 		await cell.click();
 		const drawer = page.getByRole('dialog', { name: '连接详情' });
 		await drawer.getByText('为这个目标添加规则').waitFor();
@@ -399,7 +420,7 @@ async function checkDarkOverview(browser, base) {
 				dark: el.closest('.ow').dataset.scheme === 'dark',
 				background: style.backgroundColor,
 				color: style.color,
-				base: resolve('var(--ow-frost-fill)'),
+				base: resolve('var(--ow-frost-button)'),
 				red: resolve('var(--ow-danger-text)'),
 				blur: getComputedStyle(el.closest('.ow-map-panel')).backdropFilter,
 			};
@@ -615,15 +636,20 @@ async function checkRedesign(browser, base) {
 		const panel = page.getByRole('complementary', { name: '策略组与节点' });
 		await page.evaluate(() => { window.model.controls.holdProbe = true; });
 		await panel.getByRole('button', { name: '测速', exact: true }).click();
-		await panel.locator('.ow-panel-title small').filter({ hasText: /^正在测速 \d+ \/ \d+$/ }).waitFor();
+		const counted = panel.locator('.ow-panel-title small');
+		await counted.filter({ hasText: /^正在测速 0 \/ \d+$/ }).waitFor();
 		assert.ok(await panel.locator('.ow-probe-progress').isVisible(), 'the batch shows its progress');
+		// Results count up as they come in, while the batch still runs.
+		await page.evaluate(() => window.model.controls.answer());
+		await counted.filter({ hasText: /^正在测速 1 \/ \d+$/ }).waitFor({ timeout: 3000 });
 		await page.screenshot({ path: path.join(output, 'speed-test-1280.png') });
 		await panel.getByRole('button', { name: '取消', exact: true }).click();
 		await panel.getByRole('button', { name: '测速', exact: true }).waitFor();
 		assert.ok(await panel.locator('.ow-probe-progress').isHidden());
 		// A finished batch says how it went in a toast.
 		await panel.getByRole('button', { name: '测速', exact: true }).click();
-		await page.locator('.ow-toast').filter({ hasText: '测速完成' }).filter({ hasText: /最快 .+ 87 ms/ }).waitFor();
+		await panel.locator('.ow-panel-notice').filter({ hasText: '测速完成' }).filter({ hasText: /最快 .+ \d+ ms/ }).waitFor();
+		assert.equal(await page.locator('.ow-toast').count(), 0, 'the result stays in the panel, off the summaries');
 		// Looking back down the log pauses 实时跟随; what arrives is counted until 回到最新.
 		await page.evaluate(() => { for (let i = 0; i < 40; i++) window.model.controls.log({ time: Date.now() - 60000 - i, source: 'service', level: 'info', message: 'running' }); });
 		await go(page, '活动');
@@ -645,8 +671,13 @@ async function checkRedesign(browser, base) {
 		await go(page, '规则');
 		await go(page, '活动');
 		await page.getByRole('navigation', { name: '活动' }).locator('a[aria-current="page"]').filter({ hasText: /^日志$/ }).waitFor();
-		// A broken takeover offers to write the rules again or restart the proxy.
+		// A menu open when the page redraws goes with it.
 		await go(page, '首页');
+		await panel.getByRole('button', { name: '节点排序' }).click();
+		await page.getByRole('menu').waitFor();
+		await page.evaluate(() => { window.model.saved.revision++; });
+		await page.getByRole('menu').waitFor({ state: 'detached', timeout: 6000 });
+		// A broken takeover offers to write the rules again or restart the proxy.
 		await page.evaluate(() => Object.assign(window.model.controls, { phase: 'fail_open', problem: 'network ownership lost', repair: ['rules', 'restart'] }));
 		const rewrite = page.getByRole('button', { name: '重新写入' });
 		await rewrite.waitFor();
@@ -706,12 +737,36 @@ async function checkRedesign(browser, base) {
 		await page.goto(base + '/?empty');
 		const setup = page.getByRole('dialog', { name: '启用全屋代理' });
 		await setup.getByText('第 1 步，共 3 步 · 检查运行环境').waitFor();
+		// Conflicts the router leaves to the person are named apart from the plugins it stops.
+		await page.keyboard.press('Escape');
+		await page.evaluate(() => { window.model.controls.conflicts = { blocked: true, resources: [{ kind: 'nft', name: 'inet table fw4_extra' }] }; });
+		await go(page, '设置');
+		await go(page, '首页');
+		await page.locator('.ow-map-action').click();
+		await setup.locator('.ow-banner').filter({ hasText: /^启动前需要手动处理其他代理留下的设置：/ }).waitFor();
+		assert.equal(await setup.locator('.ow-banner').filter({ hasText: '启动时会自动停用' }).count(), 0);
+		await page.evaluate(() => { delete window.model.controls.conflicts; window.model.controls.holdProviders = true; });
 		await setup.getByRole('button', { name: '下一步' }).click();
 		await setup.getByText('第 2 步，共 3 步 · 添加订阅').waitFor();
+		await setup.getByText('正在获取服务商列表…').waitFor();
+		// The provider list arriving late leaves the step the person moved on to as it is.
+		await setup.getByRole('button', { name: /^粘贴订阅链接/ }).click();
+		await setup.getByLabel('订阅链接', { exact: true }).fill('https://sub.example/feed');
+		await page.evaluate(() => window.model.controls.releaseProviders());
+		await page.waitForTimeout(1500);
+		assert.equal(await setup.getByLabel('订阅链接', { exact: true }).inputValue(), 'https://sub.example/feed', 'the list does not replace the link step');
+		// Back on step 2 the list is there, read once for the dialog.
+		const providerReads = () => page.evaluate(() => window.model.trace.filter((m) => m === 'providers').length);
+		const reads = await providerReads();
+		await setup.getByRole('button', { name: '返回' }).click();
+		await setup.getByRole('radio', { name: /^示例服务商，/ }).waitFor();
+		assert.equal(await providerReads(), reads, 'the list is read once a dialog');
 		await setup.getByRole('button', { name: /^粘贴订阅链接/ }).click();
 		await setup.getByLabel('订阅链接', { exact: true }).fill('https://sub.example/feed');
 		await setup.getByRole('button', { name: '导入', exact: true }).click();
 		await setup.getByText('已导入 sub.example', { exact: true }).waitFor();
+		// Left empty, the name is the router's to choose: the subscription's own title, else its host.
+		assert.equal(await page.evaluate(() => window.model.controls.configured.name), '');
 		await setup.getByText('第 3 步，共 3 步 · 连接').waitFor();
 		await setup.getByRole('button', { name: '现在连接' }).click();
 		await setup.getByText('全屋设备已经通过 OpenWeir 上网').waitFor({ timeout: 20000 });
@@ -806,8 +861,25 @@ try {
 		assert.match(await firewall.innerText(), /dnsmasq 实例 lan · 存在 OpenWeir 无法自动接管的默认上游/);
 		assert.match(await firewall.innerText(), /fw4 缺少 TProxy 透明代理支持[\s\S]+缺少用于检查 DNS 解析的命令[\s\S]+按流量标记查询路由[\s\S]+kmod-nft-tproxy、nslookup、ip-tiny \/ ip-full/);
 		await page.keyboard.press('Escape');
-		await page.evaluate(() => delete window.model.controls.environment);
+		// A check that fails says so at the dialog's top, with 重试.
+		await page.evaluate(() => { window.model.controls.fail = { environment: 'context deadline exceeded' }; });
+		await inspect.click();
+		await firewall.getByText('没有检查完').waitFor();
+		const envStatus = firewall.locator('.ow-modal-status');
+		await envStatus.filter({ hasText: '操作超时' }).waitFor();
+		await page.evaluate(() => { delete window.model.controls.fail; delete window.model.controls.environment; });
+		await envStatus.getByRole('button', { name: '重试' }).click();
+		await firewall.getByText('上次检查 刚刚').waitFor();
+		await page.keyboard.press('Escape');
 		assert.equal(await page.locator('dialog[open]').count(), 0);
+		// Without TProxy or TUN the environment is not ready, the same test the setup uses.
+		await page.evaluate(() => { window.model.controls.environment = { firewall_tproxy: false, firewall_tun: false }; });
+		await go(page, '首页');
+		await go(page, '设置');
+		await page.locator('.ow-kv').filter({ hasText: '防火墙' }).getByText(/需要处理$/).waitFor();
+		await page.evaluate(() => delete window.model.controls.environment);
+		await go(page, '首页');
+		await go(page, '设置');
 		const fallbackLabel = '代理无响应时回退直连';
 		const fallback = page.getByRole('switch', { name: fallbackLabel });
 		assert.equal(await fallback.getAttribute('aria-checked'), 'true', 'legacy preferences default to fail-open');
@@ -927,6 +999,12 @@ try {
 		await actionShows(page, '断开', { danger: true });
 		await modes.getByRole('button', { name: '智能', exact: true }).click();
 		await stateTitle(page, '全屋已保护').waitFor();
+		// The option already chosen asks nothing of the router.
+		const modeWrites = () => page.evaluate(() => window.model.trace.filter((m) => m === 'mode').length);
+		const writes = await modeWrites();
+		await modes.getByRole('button', { name: '智能', exact: true }).click();
+		await page.waitForTimeout(300);
+		assert.equal(await modeWrites(), writes, 'pressing the chosen mode sends nothing');
 		const focused = () => power.evaluate((el) => el === document.activeElement);
 		// 断开 acts at once: the card's change is the answer. A stop the router refuses says why under
 		// the status line, and the button is the red 断开 again.
@@ -1415,9 +1493,11 @@ try {
 				await row.locator('summary').click();
 				await row.getByText(/代理内核 · .*network_unreachable/).waitFor();
 				const filter = page.getByRole('searchbox', { name: '搜索日志', exact: true });
-				for (const query of ['network_unreachable', '网络不可达']) {
+				// The search filters the records the page holds, through the polls that follow.
+				for (const query of ['network_unreachable', '网络不可达', '代理内核']) {
 					await filter.fill(query);
-					await page.waitForFunction(() => document.querySelectorAll('.ow-log').length === 1);
+					await page.waitForTimeout(4000);
+					assert.equal(await page.locator('.ow-log').count(), query === '代理内核' ? 2 : 1, 'a search keeps its matches: ' + query);
 					await row.waitFor();
 				}
 				await filter.fill('');
