@@ -124,8 +124,8 @@ func (c Client) Connections(ctx context.Context, wait func(context.Context) erro
 		}
 		for id, item := range previous {
 			if _, ok := active[id]; !ok {
-				item.Closed = time.Now().UnixMilli()
-				record(item)
+				// As with the counters, a close ends a kept record and never brings back a dropped one.
+				record(Connection{ID: id, Result: item.Result, Upload: item.Upload, Download: item.Download, Closed: time.Now().UnixMilli()})
 			}
 		}
 		previous = active

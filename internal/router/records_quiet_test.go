@@ -44,8 +44,8 @@ func TestFailedDialsStayOutWhenRecordingIsOff(t *testing.T) {
 	}
 }
 
-// Traffic on a connection whose record has been dropped neither brings it back nor counts its
-// rule again; on a kept record it updates the counters in place.
+// Traffic on or the close of a connection whose record has been dropped neither brings it back
+// nor counts its rule again; on a kept record traffic updates the counters in place.
 func TestTrafficUpdatesOnlyKeptRecords(t *testing.T) {
 	r := NewRecords()
 	r.Observe(control.Connection{ID: "long", Destination: "video.example:443", Rule: "RuleSet,Streaming", Created: 1})
@@ -53,6 +53,7 @@ func TestTrafficUpdatesOnlyKeptRecords(t *testing.T) {
 		r.Observe(control.Connection{ID: fmt.Sprint(i), Destination: "example.com:443", Created: int64(i + 2)})
 	}
 	r.Observe(control.Connection{ID: "long", Result: "traffic_observed", Download: 1 << 20})
+	r.Observe(control.Connection{ID: "long", Result: "traffic_observed", Download: 2 << 20, Closed: 9})
 	for _, c := range r.Connections(0, 100) {
 		if c.ID == "long" {
 			t.Fatal("a dropped record came back with its traffic")
