@@ -36,6 +36,17 @@ function lasted(c) {
 }
 // What a connection carried, by the direction that carried more.
 const carried = (c) => (!c.upload && !c.download ? '—' : (c.download || 0) >= (c.upload || 0) ? '↓ ' + bytes(c.download) : '↑ ' + bytes(c.upload));
+// Mihomo's rule types, as the page names them.
+const mihomoRules = {
+	Domain: '域名', DomainSuffix: '域名后缀', DomainKeyword: '域名关键词', DomainRegex: '域名正则', DomainWildcard: '域名通配',
+	GeoSite: '域名分类', GeoIP: 'IP 归属地', SrcGeoIP: '来源 IP 归属地', IPASN: 'IP 归属网络', SrcIPASN: '来源 IP 归属网络',
+	IPCIDR: '目标 IP 网段', IPCIDR6: '目标 IP 网段', SrcIPCIDR: '来源 IP 网段', IPSuffix: '目标 IP 后缀', SrcIPSuffix: '来源 IP 后缀',
+	DstPort: '目标端口', SrcPort: '来源端口', InPort: '入站端口', InType: '入站类型', InUser: '入站用户', InName: '入站名称',
+	Network: '网络', ProcessName: '进程', ProcessPath: '进程路径', Uid: '用户', DSCP: 'DSCP',
+	AND: '同时满足', OR: '满足任一', NOT: '不满足', SubRules: '子规则',
+};
+// The custom rules' fields a mihomo rule type comes from.
+const customFields = { Domain: 'domain', DomainSuffix: 'domain_suffix', DomainKeyword: 'domain_keyword', IPCIDR: 'ip_cidr', IPCIDR6: 'ip_cidr', SrcIPCIDR: 'source_ip_cidr', DstPort: 'port' };
 export async function records(ui) {
 	const logs = ui.page === 'logs',
 		title = logs ? '日志' : '连接记录';
@@ -61,14 +72,21 @@ export async function records(ui) {
 		state.detail = ui.detail;
 	}
 	const ruleSetOf = (rule) => /^RuleSet,(.+)$/.exec(rule || '')?.[1] || '';
+	// A custom rule reads as its place in the list; another rule by its type in Chinese.
+	const custom = ui.status.intent.policy?.rules || [];
 	const ruleLabel = (rule) => {
 		if (!rule) return '—';
 		if (Object.hasOwn(routerRules, rule)) return routerRules[rule];
 		const set = ruleSetOf(rule);
 		if (set) return '规则集 ' + setLabel(set);
+		const [type, ...rest] = rule.split(','),
+			payload = rest.join(',');
+		if (type === 'Match') return '兜底';
+		const field = customFields[type];
+		const at = field ? custom.findIndex((r) => [r.match?.[field]].flat().includes(payload)) : -1;
+		if (at >= 0) return '自定义规则 #' + (at + 1);
 		// A logical rule names its rule sets inside its conditions.
-		const [type, ...payload] = rule.split(',');
-		return type === 'Match' ? '兜底' : type + (payload.length ? ' ' + setRefs(payload.join(',')) : '');
+		return (mihomoRules[type] || type) + (payload ? ' ' + setRefs(payload) : '');
 	};
 	const deviceNames = new Map();
 	let catalog = null;
@@ -415,7 +433,7 @@ export async function records(ui) {
 				fact('命中规则', ruleLabel(c.rule), c.rule?.startsWith('Match') ? h('small', {}, '没有规则匹配') : null),
 				fact('策略组', groupOf(c)),
 				fact('出口', exitCell(c, c.outbound === '@reject' ? '—' : ui.name(c.outbound)), silent ? h('small', { class: 'ow-bad-text' }, '未响应') : null),
-				fact('流量', h('span', { class: 'ow-num' }, '↓ ' + bytes(c.download || 0) + ' · ↑ ' + bytes(c.upload || 0)), h('small', {}, lasted(c))),
+				fact('流量', h('span', { class: 'ow-num' }, c.outbound === '@reject' ? '—' : '↓ ' + bytes(c.download || 0) + ' · ↑ ' + bytes(c.upload || 0))),
 			),
 			h('section', { class: 'ow-drawer-rule' },
 				h('h3', {}, '为这个目标添加规则'),
@@ -433,13 +451,18 @@ export async function records(ui) {
 		drawer.hidden = false;
 		drawer.focus({ preventScroll: true });
 	}
+	// The newest 100 first; when there are more, the rest of the 512 the router keeps come together.
 	async function readRows(current = () => true) {
-		const rows = [];
-		for (let offset = 0; offset < 512 && current(); offset += 100) {
-			const data = await ui.rpc(ui.page, { offset, limit: Math.min(100, 512 - offset) });
-			if (ui.signal.aborted || !current()) return [];
-			rows.push(...(data.items || []));
-			if ((data.items || []).length < 100) break;
+		const read = (offset) => ui.rpc(ui.page, { offset, limit: Math.min(100, 512 - offset) }).then((data) => data.items || []);
+		const first = await read(0);
+		if (ui.signal.aborted || !current()) return [];
+		if (first.length < 100) return first;
+		const rest = await Promise.all([100, 200, 300, 400, 500].map(read));
+		if (ui.signal.aborted || !current()) return [];
+		const rows = [...first];
+		for (const items of rest) {
+			rows.push(...items);
+			if (items.length < 100) break;
 		}
 		return rows;
 	}
@@ -460,12 +483,16 @@ export async function records(ui) {
 			draw();
 		}
 	}
-	// The page holds every record the router keeps, so the search filters them where they are.
+	// The page holds every record the router keeps, so the search filters them where they are, once
+	// the typing pauses.
+	let typing;
 	search.addEventListener('input', () => {
 		state.query = search.value;
 		state.limit = 40;
-		draw();
+		clearTimeout(typing);
+		typing = setTimeout(draw, 150);
 	});
+	ui.signal.addEventListener('abort', () => clearTimeout(typing), { once: true });
 	// What the toolbar's search and actions report sits under the toolbar.
 	const line = ui.feedback();
 	const text = () => JSON.stringify(shown, null, 2);

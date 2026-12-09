@@ -58,13 +58,14 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export function mount(root, invoke) {
 	root.className = 'ow';
 	const items = h('div', { class: 'ow-rail-items' });
-	const nav = h('nav', { class: 'ow-rail', 'aria-label': 'OpenWeir' }, h('div', { class: 'ow-rail-mark' }, logo(22), h('strong', {}, 'OpenWeir')), items);
+	const nav = h('nav', { class: 'ow-rail', 'aria-label': 'OpenWeir' }, h('div', { class: 'ow-rail-mark' }, logo(26), h('strong', {}, 'OpenWeir')), items);
 	for (const page of railPages)
 		items.append(h('a', { href: '#' + page, class: page === 'settings' ? 'ow-rail-foot' : null, 'data-page': page }, icon(views[page][2], 18), h('span', {}, views[page][0])));
 	const main = h('div', { class: 'ow-main' });
 	const alert = h('div', { class: 'ow-alert', role: 'status', hidden: true });
 	const toasts = h('div', { class: 'ow-toasts', role: 'status' });
-	const pane = h('div', { class: 'ow-page' }, alert, main);
+	const loading = h('div', { class: 'ow-loading-bar', role: 'progressbar', 'aria-label': '正在加载' });
+	const pane = h('div', { class: 'ow-page' }, loading, alert, main);
 	// 订阅 counts the subscriptions whose automatic update waits for a confirmation.
 	const pendingCount = h('em', { class: 'ow-count', 'aria-hidden': 'true', hidden: true }),
 		pendingNote = h('span', { id: 'ow-pending-note', hidden: true });
@@ -110,6 +111,8 @@ export function mount(root, invoke) {
 	// Starting or stopping the proxy reloads the firewall, DNS and routes, which can drop the
 	// browser's open requests ("XHR request aborted by browser"). Reads are retried briefly.
 	const transient = (e) => /aborted|timed? ?out|network|xhr/i.test(e?.message || '');
+	// A read that timed out is tried once more; one the reload dropped, for a few seconds.
+	const tries = (e) => (/timed? ?out/i.test(e?.message || '') ? 2 : 6);
 	const rereadable = new Set(['task', 'status', 'traffic', 'groups', 'live_groups', 'latencies', 'logs',
 		'connections', 'environment', 'devices', 'custom_rules', 'network_preferences', 'plugin_check',
 		'subscription_read', 'source_url', 'kernel_read', 'conflicts']);
@@ -118,8 +121,8 @@ export function mount(root, invoke) {
 			try {
 				return await invoke(method, args);
 			} catch (e) {
-				if (!transient(e) || !rereadable.has(method) || attempt >= 8 || disconnected) throw e;
-				await delay(Math.min(4000, 500 * attempt));
+				if (!transient(e) || !rereadable.has(method) || attempt >= tries(e) || disconnected) throw e;
+				await delay(500 * attempt);
 			}
 		}
 	};
@@ -156,7 +159,7 @@ export function mount(root, invoke) {
 		const remove = () => item.remove();
 		close.addEventListener('click', remove);
 		toasts.append(item);
-		setTimeout(remove, 4000);
+		setTimeout(remove, 2000);
 	}
 	// What a keyed line shows outlives a re-render of its page, such as the overview's after the
 	// service changed phase, for as long as the alert would show it: the line registered under the
@@ -370,6 +373,7 @@ export function mount(root, invoke) {
 		const ended = new Promise((resolve) => (settle = resolve));
 		const back = (value = false) => {
 			within.replaceChildren(...kept);
+			within.removeAttribute('data-asking');
 			within.setAttribute('aria-label', named);
 			within.removeEventListener('cancel', esc);
 			(asker?.isConnected ? asker : within).focus();
@@ -380,6 +384,7 @@ export function mount(root, invoke) {
 			if (!within.querySelector('.ow-modal-foot [aria-busy="true"]')) back();
 		};
 		within.addEventListener('cancel', esc);
+		within.toggleAttribute('data-asking', question);
 		within.replaceChildren(
 			within.grip || h('div', { class: 'ow-sheet-grip', 'aria-hidden': 'true' }),
 			dialogHead(within, { title, description, question }),
@@ -400,7 +405,7 @@ export function mount(root, invoke) {
 			done();
 		}, tone === 'danger' ? 'ow-danger' : 'ow-primary');
 		if (within) {
-			const view = swap(within, { title, description: text, question: true, content: (back) => [detail, foot(button(later, () => back()), act(() => (stay ? view.back(true) : within.close())))] });
+			const view = swap(within, { title, description: text, question: true, content: (back) => [detail, foot(button(later, () => back()), act(() => (stay ? view.back(accepted) : within.close())))] });
 			within.addEventListener('close', () => view.settle(accepted), { once: true });
 			return view.ended;
 		}
@@ -491,6 +496,13 @@ export function mount(root, invoke) {
 			(t.closest('dialog[open]') || root).append(list);
 			openMenus.add(close);
 			place();
+			// A redraw that replaced the button takes its menu with it.
+			const alive = () => {
+				if (!list) return;
+				if (!t.isConnected) return close(false);
+				requestAnimationFrame(alive);
+			};
+			requestAnimationFrame(alive);
 			t.setAttribute('aria-expanded', 'true');
 			document.addEventListener('pointerdown', away, true);
 			window.addEventListener('scroll', drop, true);
@@ -569,8 +581,18 @@ export function mount(root, invoke) {
 		}
 		// 活动 opens the tab last shown.
 		if (activity.has(page)) items.querySelector('a[data-page="connections"]').href = '#' + page;
+		// On a phone the pills scroll sideways; the current one stays in view.
+		items.querySelector('a[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 		pane.classList.toggle('ow-flush', page === 'overview');
 		main.setAttribute('aria-busy', 'true');
+		// Another page shows a bar while it loads, over the old one, which takes no more presses.
+		const moving = drawn !== page;
+		if (moving && main.firstChild) main.inert = true;
+		const slow = setTimeout(() => {
+			if (controller.signal.aborted || !moving) return;
+			pane.setAttribute('data-loading', '');
+			if (!main.firstChild) main.replaceChildren(h('div', { class: 'ow-page-loading' }, h('span', { class: 'ow-spinner', 'aria-hidden': 'true' }), '正在加载…'));
+		}, 300);
 		try {
 			const [status, sourceList] = await Promise.all([
 				rpc('status'),
@@ -613,6 +635,9 @@ export function mount(root, invoke) {
 				sources,
 				signal: controller.signal,
 				refresh: render,
+				write,
+				// A change to the saved policy, made by edit(policy) on the policy the router has now.
+				savePolicy: (edit) => write((saved) => run('policy', { revision: saved.revision, policy: edit(saved.policy || {}) })),
 			};
 			let kernelState;
 			ui.kernelStatus = () => kernelState ||= rpc('kernel_read', { action: 'status' });
@@ -693,6 +718,7 @@ export function mount(root, invoke) {
 			keyed = lines;
 			retell();
 			main.replaceChildren(content);
+			placeAlert(content);
 			drawn = page;
 			refocus(content, focusKey);
 			ui.afterRender?.();
@@ -702,10 +728,31 @@ export function mount(root, invoke) {
 				drawn = '';
 				// The page cannot load: what the router said stays, for the log.
 				main.replaceChildren(emptyState({ icon: 'alert', title: '无法加载页面', text: diagnosticMessage(e.message), action: button('重试', render, 'ow-primary') }));
+				placeAlert(main);
 			}
 		} finally {
-			if (!controller.signal.aborted) main.setAttribute('aria-busy', 'false');
+			clearTimeout(slow);
+			if (!controller.signal.aborted) {
+				main.setAttribute('aria-busy', 'false');
+				main.inert = false;
+				pane.removeAttribute('data-loading');
+			}
 		}
+	}
+	// The page's notice sits under its head, or above the page when it has none, as 首页.
+	function placeAlert(content) {
+		const head = content.querySelector('.ow-page-head');
+		if (head) head.after(alert);
+		else main.before(alert);
+	}
+	// Changes to the saved settings go one after another, each on the settings as the router has
+	// them then: a second change made before the page redrew keeps the first and names the latest
+	// revision. change(saved) makes the write.
+	let writing = Promise.resolve();
+	function write(change) {
+		const next = writing.then(async () => change((await rpc('status')).saved));
+		writing = next.catch(() => {});
+		return next;
 	}
 	function changePage() {
 		for (const d of root.querySelectorAll('dialog[open]')) d.close();

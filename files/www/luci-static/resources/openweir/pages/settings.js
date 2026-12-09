@@ -35,14 +35,13 @@ export async function settings(ui) {
 	// A setting saved elsewhere, in another browser or by the router, redraws the page.
 	ui.watch();
 	const policy = intent.policy || {};
-	// bypass_cn is the mainland switch of pages from before region_bypass; this page sends the region.
-	const { bypass_cn: _, ...current } = prefs;
+	// Only what changed is sent: the router keeps the rest as it has them, a change made elsewhere too.
 	const saveP = async (changes) => {
-		await ui.run('save_network', { args: { ...current, ...changes } });
+		await ui.run('save_network', { args: changes });
 		await ui.refresh();
 	};
 	const savePolicy = async (changes) => {
-		await ui.run('policy', { revision: intent.revision, policy: { ...policy, ...changes } });
+		await ui.savePolicy((now) => ({ ...now, ...changes }));
 		await ui.refresh();
 	};
 	// A setting that fails to save says so on the line under its row.
@@ -102,10 +101,10 @@ export async function settings(ui) {
 		'DNS、区域绕过、故障回退和节点自动切换恢复默认，代理重启一次，约 5 秒；改过的这些设置无法找回。订阅、规则和设备设置不变。',
 		'恢复默认',
 		async () => {
-			await ui.run('policy', { revision: intent.revision, policy: { ...policy, auto_failover: undefined } });
+			await ui.savePolicy((now) => ({ ...now, auto_failover: undefined }));
 			await ui.refresh();
 			await ui.run('save_network', { args: {
-				...current, dns: true, fail_open: true, region_bypass: 'off',
+				dns: true, fail_open: true, region_bypass: 'off',
 				dns_domestic: builtinDNS.domestic, dns_foreign: builtinDNS.foreign,
 			} });
 			await ui.refresh();
@@ -138,6 +137,7 @@ async function environmentDialog(ui) {
 			[key, i ? h('span', { class: 'ow-muted' }, '等待') : h('span', { class: 'ow-checking' }, h('span', { class: 'ow-spinner ow-sm', 'aria-hidden': 'true' }), '检查中')])));
 		needs.replaceChildren();
 		done.textContent = '检查中…';
+		done.setAttribute('data-working', '');
 		done.setAttribute('aria-disabled', 'true');
 		again.setAttribute('aria-disabled', 'true');
 	};
@@ -157,6 +157,7 @@ async function environmentDialog(ui) {
 			ui.notify(diagnosticMessage(e.message), 'error', () => draw());
 		} finally {
 			done.textContent = '完成';
+			done.removeAttribute('data-working');
 			done.removeAttribute('aria-disabled');
 			again.removeAttribute('aria-disabled');
 		}
@@ -264,13 +265,21 @@ function upstreamRow(ui, title, note, kind, list, save) {
 	const host = (v) => named.get(v) || v.replace(/^[a-z]+:\/\//, '').replace(/\/.*$/, '');
 	const same = current.join(' ') === builtin.join(' ');
 	const summary = (same ? '内置 · ' : '') + current.map(host).join('、');
+	// The servers in order, dragged by their grip or moved with the arrow keys on it; one field adds a
+	// common server or the address typed, and marks the common ones already in the list.
 	const open = () => {
 		let items = [...current];
 		const rows = h('div', { class: 'ow-upstreams' });
-		const presets = h('div', { class: 'ow-dns-presets' });
-		// The dialog reports beside its own controls: the list limit and a failed save.
 		const body = h('div', { class: 'ow-stack' });
 		const line = ui.feedback(body);
+		const listId = 'ow-dns-' + kind + '-choices';
+		const input = h('input', {
+			type: 'text', class: 'ow-mono', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': listId,
+			placeholder: '输入 https://、tls:// 或 IP，或从常用里选', 'aria-label': '添加 DNS 服务器', spellcheck: 'false', autocomplete: 'off',
+		});
+		const choices = h('div', { class: 'ow-combo-list', role: 'listbox', id: listId, 'aria-label': '常用服务器', hidden: true });
+		const opener = h('button', { type: 'button', class: 'ow-combo-toggle', tabindex: '-1', 'aria-label': '常用服务器' }, icon('chevron', 14, 2));
+		let active = -1, options = [];
 		const add = (v) => {
 			if (!v || items.includes(v)) return false;
 			if (items.length >= 4) {
@@ -281,41 +290,123 @@ function upstreamRow(ui, title, note, kind, list, save) {
 			render();
 			return true;
 		};
-		const input = h('input', { type: 'text', class: 'ow-mono', placeholder: '输入 https://、tls:// 或 IP', 'aria-label': '添加 DNS 服务器', spellcheck: 'false' });
-		input.addEventListener('keydown', (e) => {
-			if (e.key === 'Enter' && add(input.value.trim())) input.value = '';
-		});
-		const render = () => {
-			presets.replaceChildren(...presetDNS[kind].map(([name, v]) => {
-				const on = items.includes(v);
-				const b = ui.button(name, () => {
-					if (on) items.splice(items.indexOf(v), 1);
-					else if (!add(v)) return;
-					render();
-				}, 'ow-chip');
-				if (on) b.prepend(icon('check', 14, 2));
-				b.setAttribute('aria-pressed', String(on));
-				b.title = v;
-				return b;
+		// A common server already in the list comes out of it when chosen again.
+		const choose = (v) => {
+			if (items.includes(v)) items.splice(items.indexOf(v), 1);
+			else if (!add(v)) return;
+			input.value = '';
+			render();
+			close();
+			input.focus();
+		};
+		const close = () => {
+			choices.hidden = true;
+			input.setAttribute('aria-expanded', 'false');
+			input.removeAttribute('aria-activedescendant');
+			active = -1;
+		};
+		const show = () => {
+			const typed = input.value.trim(), q = typed.toLowerCase();
+			options = presetDNS[kind].filter(([name, v]) => !q || name.toLowerCase().includes(q) || v.includes(q)).map(([name, v]) => ({ name, v }));
+			if (typed && !named.has(typed)) options.push({ name: '使用输入的地址', v: typed });
+			choices.replaceChildren(...options.map((o, i) => {
+				const on = items.includes(o.v);
+				const el = h('div', { class: 'ow-combo-option', role: 'option', id: listId + '-' + i, 'aria-selected': String(on), 'data-active': i === active ? '' : null },
+					h('span', {}, h('strong', {}, o.name), h('small', { class: 'ow-mono' }, o.v)), on && icon('check', 16, 2));
+				el.addEventListener('pointerdown', (e) => e.preventDefault());
+				el.addEventListener('click', () => choose(o.v));
+				return el;
 			}));
+			choices.hidden = !options.length;
+			input.setAttribute('aria-expanded', String(!choices.hidden));
+			if (active >= 0 && options[active]) input.setAttribute('aria-activedescendant', listId + '-' + active);
+			else input.removeAttribute('aria-activedescendant');
+		};
+		input.addEventListener('input', () => {
+			active = -1;
+			show();
+		});
+		input.addEventListener('focus', show);
+		input.addEventListener('click', show);
+		input.addEventListener('blur', close);
+		opener.addEventListener('pointerdown', (e) => e.preventDefault());
+		opener.addEventListener('click', () => {
+			if (choices.hidden) {
+				input.focus();
+				show();
+			} else close();
+		});
+		input.addEventListener('keydown', (e) => {
+			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+				e.preventDefault();
+				if (choices.hidden) show();
+				active = (active + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+				show();
+				choices.children[active]?.scrollIntoView({ block: 'nearest' });
+			} else if (e.key === 'Enter') {
+				e.preventDefault();
+				if (active >= 0 && options[active]) choose(options[active].v);
+				else if (add(input.value.trim())) {
+					input.value = '';
+					close();
+				}
+			} else if (e.key === 'Escape' && !choices.hidden) {
+				e.preventDefault();
+				e.stopPropagation();
+				close();
+			}
+		});
+		const move = (from, to) => {
+			if (to < 0 || to >= items.length || from === to) return;
+			items.splice(to, 0, items.splice(from, 1)[0]);
+			render();
+			rows.children[to]?.querySelector('.ow-grip')?.focus();
+		};
+		let dragging = -1;
+		const render = () => {
 			rows.replaceChildren(...items.map((v, i) => {
+				const name = named.get(v) || v;
 				const remove = ui.button('', () => { items.splice(i, 1); render(); }, 'ow-icon-button ow-ghost');
 				remove.append(icon('x', 14, 2));
-				remove.setAttribute('aria-label', '移除 ' + (named.get(v) || v));
-				return h('div', { class: 'ow-upstream' },
+				remove.setAttribute('aria-label', '移除 ' + name);
+				const grip = h('button', { type: 'button', class: 'ow-grip', 'aria-label': '调整 ' + name + ' 的顺序，第 ' + (i + 1) + ' 个；用上下方向键移动' }, icon('grip', 14));
+				grip.addEventListener('keydown', (e) => {
+					if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+					e.preventDefault();
+					move(i, i + (e.key === 'ArrowUp' ? -1 : 1));
+				});
+				const row = h('div', { class: 'ow-upstream', draggable: 'true' },
+					grip,
 					h('span', { class: 'ow-muted ow-num' }, String(i + 1)),
 					h('span', {}, h('code', {}, v), named.has(v) && h('small', {}, named.get(v))),
 					remove);
+				row.addEventListener('dragstart', (e) => {
+					dragging = i;
+					row.classList.add('is-dragging');
+					e.dataTransfer.effectAllowed = 'move';
+					e.dataTransfer.setData('text/plain', String(i));
+				});
+				row.addEventListener('dragend', () => {
+					dragging = -1;
+					row.classList.remove('is-dragging');
+				});
+				row.addEventListener('dragover', (e) => {
+					if (dragging >= 0) e.preventDefault();
+				});
+				row.addEventListener('drop', (e) => {
+					e.preventDefault();
+					const from = dragging;
+					dragging = -1;
+					if (from >= 0) move(from, i);
+				});
+				return row;
 			}));
 			if (!items.length) rows.append(h('p', { class: 'ow-muted' }, '还没有服务器'));
+			if (!choices.hidden) show();
 		};
-		const addButton = ui.button('添加', () => {
-			if (add(input.value.trim())) input.value = '';
-		});
 		body.append(
-			h('div', { class: 'ow-field' }, h('span', { class: 'ow-row' }, '服务器', h('small', {}, '按顺序使用')), rows),
-			h('div', { class: 'ow-field' }, h('span', {}, '常用服务器'), presets),
-			h('div', { class: 'ow-field' }, h('span', {}, '添加服务器'), h('div', { class: 'ow-inline-field' }, input, addButton),
+			h('div', { class: 'ow-field' }, h('span', { class: 'ow-row' }, '服务器', h('small', {}, '拖动调整顺序')), rows),
+			h('div', { class: 'ow-field' }, h('span', {}, '添加服务器'), h('div', { class: 'ow-combo' }, input, opener, choices),
 				h('small', {}, '最多 4 个，至少保留 1 个')),
 			line,
 			ui.foot(

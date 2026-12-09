@@ -1,4 +1,4 @@
-import { h, field, select, pages, icon, tag, attach, emptyState, regionBadge, latencyTone, protocolNames, logo, probeMethod } from '../dom.js';
+import { h, field, select, pages, planExpired, icon, tag, attach, emptyState, regionBadge, latencyTone, protocolNames, logo, probeMethod, diagnosticMessage } from '../dom.js';
 import { regionOf } from '../regions.js';
 
 const kindName = { selector: '手选', urltest: '自动', loadbalance: '负载均衡', fallback: '故障转移' };
@@ -57,7 +57,9 @@ export function groupPanel(ui, cat, net, changed) {
 		return routes.get(id);
 	};
 	const revisions = new Map();
+	// How many nodes each open region shows, by group and region; a switch that failed, by group.
 	const limits = new Map();
+	const failed = new Map();
 	const compact = matchMedia('(max-width: 640px)').matches;
 	const initialLimit = compact ? 6 : global ? 16 : 9;
 	let probeJob = null;
@@ -143,17 +145,26 @@ export function groupPanel(ui, cat, net, changed) {
 	testAll.dataset.focusKey = 'panel:test';
 	const cancel = ui.button('取消', () => ui.run('cancel_tests', {}), 'ow-sm');
 	cancel.dataset.focusKey = 'panel:cancel';
+	// Why 测速 cannot run shows under the head, as its tooltip is out of reach on a phone.
+	const unmeasurable = 'URL 测速需要先连接；可在设置里改用 TCP';
+	const reason = h('small', { class: 'ow-disabled-reason ow-phone-only', hidden: true }, unmeasurable);
+	const stamp = h('small', { class: 'ow-num' });
+	// 刚刚测速 turns into minutes as they pass.
+	ui.poll(() => {
+		if (!probeJob) drawHead();
+	}, 30000);
 	function drawHead() {
 		const done = probeJob ? [...probeJob.candidates].filter((id) => !pending(id)).length : 0;
 		const total = probeJob?.candidates.size || 0;
 		const last = Math.max(0, ...Object.values(net.speeds).map((s) => s?.latency?.measured_at || 0));
-		const avatar = primary?.kind === 'platform' ? logo(22) : h('span', { class: 'ow-avatar' }, Array.from(primary?.name || '订')[0]);
+		const avatar = primary?.kind === 'platform' ? logo(28) : h('span', { class: 'ow-avatar' }, Array.from(primary?.name || '订')[0]);
 		testAll.replaceChildren(icon('bolt', 14), '测速');
 		testAll.disabled = !canMeasure();
-		testAll.title = canMeasure() ? '' : 'URL 测速需要先连接；可在设置里改用 TCP';
+		testAll.title = canMeasure() ? '' : unmeasurable;
+		stamp.textContent = probeJob ? '正在测速 ' + done + ' / ' + total : [nodes.length + ' 个节点', since(last)].filter(Boolean).join(' · ');
+		reason.hidden = canMeasure() || !!probeJob;
 		head.replaceChildren(avatar,
-			h('span', { class: 'ow-panel-title' }, h('strong', {}, primary?.name || primary?.source || '当前订阅'),
-				h('small', { class: 'ow-num' }, probeJob ? '正在测速 ' + done + ' / ' + total : [nodes.length + ' 个节点', since(last)].filter(Boolean).join(' · '))),
+			h('span', { class: 'ow-panel-title' }, h('strong', {}, primary?.name || primary?.source || '当前订阅'), stamp),
 			probeJob ? cancel : testAll);
 		progress.hidden = !probeJob;
 		if (probeJob) {
@@ -211,24 +222,33 @@ export function groupPanel(ui, cat, net, changed) {
 		const cls = 'ow-node-row' + (picked ? ' is-active' : '') + (silent ? ' is-silent' : '');
 		const key = 'node:' + g.id + ':' + id;
 		if (g.kind !== 'selector') return h('div', { class: cls, 'data-focus-key': key }, content);
-		const b = ui.button('', async () => {
-			if (picked) return;
-			const seq = (revisions.get(g.id) || 0) + 1;
-			revisions.set(g.id, seq);
-			await ui.run('select_node', { source: intent.source, group: g.id, node: id });
-			const current = await ui.rpc('groups');
-			if (!ui.signal.aborted && revisions.get(g.id) === seq) {
-				net.picks[g.id] = current[g.id];
-				if (current[g.id]?.state === 'applied') net.live.set(g.id, current[g.id].applied);
-				draw();
-				changed();
-			}
-		}, cls);
+		const b = ui.button('', () => !picked && pick(g, id), cls);
 		b.disabled = node?.availability === 'unsupported';
 		b.setAttribute('aria-pressed', String(picked));
 		b.dataset.focusKey = key;
 		b.append(...content.filter(Boolean));
 		return b;
+	}
+	// A switch that fails says so over the group, naming the node, with 重试.
+	async function pick(g, id) {
+		const seq = (revisions.get(g.id) || 0) + 1;
+		revisions.set(g.id, seq);
+		try {
+			await ui.run('select_node', { source: intent.source, group: g.id, node: id });
+		} catch (e) {
+			if (e.name === 'AbortError' || ui.signal.aborted || revisions.get(g.id) !== seq) throw e;
+			failed.set(g.id, { node: id, error: diagnosticMessage(e.message) });
+			draw();
+			return;
+		}
+		failed.delete(g.id);
+		const current = await ui.rpc('groups');
+		if (!ui.signal.aborted && revisions.get(g.id) === seq) {
+			net.picks[g.id] = current[g.id];
+			if (current[g.id]?.state === 'applied') net.live.set(g.id, current[g.id].applied);
+			draw();
+			changed();
+		}
 	}
 	// The nodes under their regions, in the order the regions first come, or the fastest first when
 	// sorting by latency; members no name places go last, under 其他. The region of the chosen node
@@ -250,9 +270,6 @@ export function groupPanel(ui, cat, net, changed) {
 		const opened = state.regions.get(g.id) || new Map();
 		const chosenRegion = place(chosen)?.code;
 		const out = [];
-		// A long group shows its first nodes; 显示更多 adds the next ones.
-		const limit = limits.get(g.id) || initialLimit;
-		let shown = 0, hidden = 0;
 		blocks.forEach((r, i) => {
 			const open = state.query.trim() !== '' || blocks.length === 1 ||
 				(opened.has(r.key) ? opened.get(r.key) : r.key === chosenRegion || i < (chosenRegion && blocks[0]?.key !== chosenRegion ? 1 : 2));
@@ -269,33 +286,40 @@ export function groupPanel(ui, cat, net, changed) {
 			});
 			out.push(toggle);
 			if (!open) return;
-			for (const id of r.ids) {
-				if (shown < limit) {
-					out.push(nodeRow(g, id, chosen));
-					shown++;
-				} else hidden++;
+			// A long region shows its first nodes and the chosen one; 显示更多 under it adds the next ones.
+			const key = g.id + ':' + r.key,
+				limit = limits.get(key) || initialLimit,
+				shown = r.ids.filter((id, at) => at < limit || id === chosen);
+			for (const id of shown) out.push(nodeRow(g, id, chosen));
+			const hidden = r.ids.length - shown.length;
+			if (hidden) {
+				const more = ui.button('显示更多节点（' + hidden + '）', () => {
+					limits.set(key, limit + 96);
+					draw();
+				}, 'ow-link ow-node-more');
+				more.dataset.focusKey = 'more-nodes:' + key;
+				out.push(more);
 			}
 		});
-		if (hidden) {
-			const more = ui.button('显示更多节点（' + hidden + '）', () => {
-				limits.set(g.id, limit + 96);
-				draw();
-			}, 'ow-link ow-node-more');
-			more.dataset.focusKey = 'more-nodes:' + g.id;
-			out.push(more);
-		}
 		return out;
 	}
 	// A switch that failed shows over the group's nodes, which keep the old choice.
 	function failure(g) {
+		const miss = failed.get(g.id);
+		if (miss) {
+			const again = ui.button('重试', () => pick(g, miss.node), 'ow-sm');
+			again.dataset.focusKey = 'retry-pick:' + g.id;
+			return h('div', { class: 'ow-banner ow-sm', 'data-tone': 'error', role: 'alert' },
+				h('span', { class: 'ow-banner-text' }, '切换到 ' + label(miss.node) + ' 失败' + (miss.error ? '：' + miss.error : '')), again);
+		}
 		const saved = net.picks[g.id];
 		if (!saved?.error) return null;
 		return h('div', { class: 'ow-banner ow-sm', 'data-tone': 'error', role: 'alert' },
-			h('span', { class: 'ow-banner-text' }, saved.error),
+			h('span', { class: 'ow-banner-text' }, '切换到 ' + label(saved.saved) + ' 失败：' + diagnosticMessage(saved.error)),
 			ui.button('重试', async () => {
 				await ui.run('select_node', { source: intent.source, group: g.id, node: saved.saved });
 				await net.update();
-			}));
+			}, 'ow-sm'));
 	}
 	function testButton(g, name) {
 		const test = ui.button('', () => measure(g.members), 'ow-icon-button ow-sm');
@@ -372,11 +396,13 @@ export function groupPanel(ui, cat, net, changed) {
 		if (!blocks.length)
 			list.append(state.query
 				? emptyState({ icon: 'search', title: '没有匹配项', text: '换个名称或协议再试', flat: true, action: ui.button('清除搜索', () => { search.value = ''; search.dispatchEvent(new Event('input')); }, 'ow-primary') })
-				: emptyState({ icon: 'server', title: '暂无可用节点', text: '当前订阅没有可选的策略组', flat: true }));
+				: planExpired(primary)
+					? emptyState({ icon: 'alert', title: '套餐已到期', text: '续费后在订阅页更新，节点就会回来', flat: true, action: ui.button('去订阅', () => ui.go('subscriptions'), 'ow-primary') })
+					: emptyState({ icon: 'server', title: '暂无可用节点', text: '当前订阅没有可选的策略组', flat: true }));
 		if (focusKey && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected))
 			panel.querySelector('[data-focus-key="' + CSS.escape(focusKey) + '"]')?.focus({ preventScroll: true });
 	}
-	const panel = h('aside', { class: 'ow-panel', 'aria-label': '策略组与节点' }, h('div', { class: 'ow-panel-inner' }, head, progress, notice, tools, list));
+	const panel = h('aside', { class: 'ow-panel', 'aria-label': '策略组与节点' }, h('div', { class: 'ow-panel-inner' }, head, reason, progress, notice, tools, list));
 	panel.redraw = draw;
 	draw();
 	return panel;
@@ -404,18 +430,18 @@ async function removeLocal(ui, id, within) {
 	const cat = await ui.catalog();
 	const heir = cat.groups.find((x) => !x.hidden && !x.id.startsWith('local:') && x.id !== '@default') || cat.groups.find((x) => x.id === '@default');
 	const rules = (policy.rules || []).map((r, i) => [r, i]).filter(([r]) => r.target === id);
-	const detail = rules.length && h('dl', { class: 'ow-facts ow-rule-moves' }, rules.map(([r, i]) => h('div', {},
+	const detail = rules.length > 0 && h('dl', { class: 'ow-facts ow-rule-moves' }, rules.map(([r, i]) => h('div', {},
 		h('dt', {}, h('strong', {}, '#' + (i + 1) + ' ' + Object.values(r.match || {}).flat().join(', ')), r.note && h('small', {}, r.note)),
 		h('dd', {}, '→ ' + (heir?.name || '直连')))));
 	return ui.confirm('删除本地策略组「' + g.name + '」？',
 		(rules.length ? '引用它的 ' + rules.length + ' 条规则改走「' + (heir?.name || '直连') + '」；' : '') + '删除后无法找回。',
 		'删除',
 		async () => {
-			await ui.run('policy', { revision: ui.status.intent.revision, policy: {
-				...policy,
-				groups: groups.filter((x) => x.id !== id),
-				rules: (policy.rules || []).map((r) => (r.target === id ? { ...r, target: heir?.id || '@direct' } : r)),
-			} });
+			await ui.savePolicy((now) => ({
+				...now,
+				groups: (now.groups || []).filter((x) => x.id !== id),
+				rules: (now.rules || []).map((r) => (r.target === id ? { ...r, target: heir?.id || '@direct' } : r)),
+			}));
 			await ui.refresh();
 		},
 		{ detail, within });
@@ -426,10 +452,12 @@ export async function localGroupDialog(ui, id = '') {
 	const policy = ui.status.intent.policy || {},
 		existing = policy.groups || [];
 	const g = existing.find((x) => x.id === id) || null;
-	const all = [];
-	for (const s of ui.sources.filter((x) => x.ready))
-		for (const n of await pages(ui, s.source, 'nodes')) if (n.availability !== 'unsupported') all.push({ s, n });
-	const speeds = await ui.rpc('latencies', { method: 'url' }).catch(() => ({}));
+	const ready = ui.sources.filter((x) => x.ready);
+	const [lists, speeds] = await Promise.all([
+		Promise.all(ready.map((s) => pages(ui, s.source, 'nodes').then((list) => list.filter((n) => n.availability !== 'unsupported').map((n) => ({ s, n }))))),
+		ui.rpc('latencies', { method: 'url' }).catch(() => ({})),
+	]);
+	const all = lists.flat();
 	const title = h('input', { required: true, maxlength: 128, placeholder: '例如 游戏加速' }),
 		kind = select('类型', localKinds, 'selector', () => counted()),
 		hint = h('small', {}),
@@ -442,46 +470,73 @@ export async function localGroupDialog(ui, id = '') {
 	for (const { s, n } of all) {
 		const where = regionOf(n.name);
 		const key = where?.code || '';
-		if (!regions.has(key)) regions.set(key, { where, rows: [] });
-		const b = h('input', { type: 'checkbox' });
-		b.addEventListener('change', counted);
-		const sample = speeds[n.id];
-		const row = h('label', { class: 'ow-pick' }, b, regionBadge(where),
-			h('span', {}, h('strong', {}, n.name), h('small', {}, [protocolNames[n.protocol] || n.protocol, several && (s.name || s.source)].filter(Boolean).join(' · '))),
-			sample?.latency ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample) }, sample.latency.delay_ms + ' ms')
-				: sample?.error ? h('span', { class: 'ow-latency', 'data-tone': 'bad' }, '未响应') : h('span'));
-		const choice = { b, row, text: (n.name + ' ' + (where?.name || '') + ' ' + (where?.code || '')).toLowerCase(), ref: { source: s.source, node: n.id } };
+		if (!regions.has(key)) regions.set(key, { key, where, rows: [] });
+		const choice = {
+			checked: !!g?.members.some((r) => r.node === n.id && r.source === s.source),
+			text: (n.name + ' ' + (where?.name || '') + ' ' + (where?.code || '')).toLowerCase(),
+			ref: { source: s.source, node: n.id },
+			row: null,
+		};
+		// A row is made the first time it shows: a long subscription has thousands of nodes.
+		choice.draw = () => {
+			if (choice.row) return choice.row;
+			const b = h('input', { type: 'checkbox' });
+			b.checked = choice.checked;
+			b.addEventListener('change', () => {
+				choice.checked = b.checked;
+				counted();
+			});
+			const sample = speeds[n.id];
+			choice.row = h('label', { class: 'ow-pick' }, b, regionBadge(where) || h('span', { 'aria-hidden': 'true' }),
+				h('span', {}, h('strong', {}, n.name), h('small', {}, [protocolNames[n.protocol] || n.protocol, several && (s.name || s.source)].filter(Boolean).join(' · '))),
+				sample?.latency ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample) }, sample.latency.delay_ms + ' ms')
+					: sample?.error ? h('span', { class: 'ow-latency', 'data-tone': 'bad' }, '未响应') : h('span'));
+			return choice.row;
+		};
 		choices.push(choice);
 		regions.get(key).rows.push(choice);
 	}
 	const blocks = [...regions.values()].sort((x, y) => Number(!x.where) - Number(!y.where));
 	const heads = blocks.map((r) => h('div', { class: 'ow-region-head' }, r.where ? regionBadge(r.where) : null, h('strong', {}, r.where?.name || '其他'), h('small', {})));
+	// Each region shows its first nodes and every picked one; 显示全部 shows the rest.
+	const regionLimit = 30;
+	const whole = new Set();
 	function counted() {
-		const n = choices.filter((c) => c.b.checked).length;
+		const n = choices.filter((c) => c.checked).length;
 		hint.textContent = kindHint[kind.value];
 		count.textContent = n ? '已选 ' + n + ' 个' + (kind.value === 'fallback' ? ' · 按顺序转移' : '') : '至少选择一个节点';
-		blocks.forEach((r, i) => (heads[i].lastChild.textContent = '已选 ' + r.rows.filter((c) => c.b.checked).length + ' / ' + r.rows.length));
+		blocks.forEach((r, i) => (heads[i].lastChild.textContent = '已选 ' + r.rows.filter((c) => c.checked).length + ' / ' + r.rows.length));
 	}
 	function draw() {
 		const q = query.value.trim().toLowerCase();
 		picker.replaceChildren(...blocks.flatMap((r, i) => {
 			const rows = r.rows.filter((c) => !q || c.text.includes(q));
-			return rows.length ? [heads[i], ...rows.map((c) => c.row)] : [];
+			if (!rows.length) return [];
+			const shown = whole.has(r.key) ? rows : rows.filter((c, at) => at < regionLimit || c.checked);
+			const rest = rows.length - shown.length;
+			const more = rest > 0 && ui.button('显示全部 ' + rows.length + ' 个', () => {
+				whole.add(r.key);
+				draw();
+			}, 'ow-link ow-pick-more');
+			return [heads[i], ...shown.map((c) => c.draw()), more];
 		}));
 		if (!picker.firstChild) picker.append(h('p', { class: 'ow-empty' }, '没有匹配的节点'));
 	}
-	query.addEventListener('input', draw);
+	let typing;
+	query.addEventListener('input', () => {
+		clearTimeout(typing);
+		typing = setTimeout(draw, 150);
+	});
 	title.value = g?.name || '';
 	kind.value = g?.kind || 'selector';
-	for (const { b, ref } of choices) b.checked = !!g?.members.some((r) => r.node === ref.node && r.source === ref.source);
 	const save = ui.button(g ? '保存' : '创建', async () => {
 		if (!title.reportValidity()) return;
-		const selected = choices.filter((c) => c.b.checked).map((c) => c.ref);
+		const selected = choices.filter((c) => c.checked).map((c) => c.ref);
 		if (!selected.length) throw Error('请至少选择一个节点');
 		const groupId = g?.id || 'local:' + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(16)).join('');
 		const next = { id: groupId, name: title.value.trim(), members: selected };
 		if (kind.value !== 'selector') next.kind = kind.value;
-		await ui.run('policy', { revision: ui.status.intent.revision, policy: { ...policy, groups: [...existing.filter((x) => x.id !== groupId), next] } });
+		await ui.savePolicy((now) => ({ ...now, groups: [...(now.groups || []).filter((x) => x.id !== groupId), next] }));
 		d.close();
 		await ui.refresh();
 	}, 'ow-primary');

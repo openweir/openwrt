@@ -1,3 +1,5 @@
+// What h and fill draw: lists flattened, with null, undefined, false and '' left out.
+const drawn = (children) => children.flat(Infinity).filter((c) => c != null && c !== false && c !== '');
 export function h(tag, attributes = {}, ...children) {
 	const el = document.createElement(tag);
 	for (const [key, value] of Object.entries(attributes || {})) {
@@ -8,10 +10,12 @@ export function h(tag, attributes = {}, ...children) {
 		else if (key === 'style' && typeof value === 'object') Object.assign(el.style, value);
 		else el.setAttribute(key, value === true ? '' : String(value));
 	}
-	for (const child of children.flat(Infinity)) {
-		if (child != null && child !== false)
-			el.append(child instanceof Node ? child : document.createTextNode(String(child)));
-	}
+	el.append(...drawn(children));
+	return el;
+}
+// replaceChildren with what h would draw.
+export function fill(el, ...children) {
+	el.replaceChildren(...drawn(children));
 	return el;
 }
 const svgNS = 'http://www.w3.org/2000/svg';
@@ -79,6 +83,14 @@ export function logo(size = 26) {
 	path.setAttribute('d', 'M15.56 54.92L15.56 34.01Q15.56 32.042 17.036 30.566L30.566 17.036Q32.042 15.56 34.01 15.56L65.99 15.56Q67.958 15.56 69.434 17.036L83.456 31.058Q85.178 32.78 82.718 32.78L62.054 32.78Q59.348 32.78 57.134 34.871L39.176 52.829Q37.085 54.92 34.256 54.92ZM84.44 45.08L84.44 65.99Q84.44 67.958 82.964 69.434L69.434 82.964Q67.958 84.44 65.99 84.44L34.01 84.44Q32.042 84.44 30.566 82.964L16.544 68.942Q14.822 67.22 17.282 67.22L37.946 67.22Q40.652 67.22 42.866 65.129L60.824 47.171Q62.915 45.08 65.744 45.08Z');
 	svg.append(path);
 	return svg;
+}
+// A provider's plan that has run out: the router says so, or its end has passed.
+export function planExpired(s) {
+	const p = s?.usage || s?.plan;
+	if (!p) return false;
+	if (p.status === 'expired') return true;
+	const end = p.expireAt ? new Date(p.expireAt).getTime() : 0;
+	return end > 0 && end < Date.now();
 }
 // A status badge: success, warning, error and neutral carry a status dot; info and the default are filled.
 export const badge = (text, kind) => h('span', { class: 'ow-badge', 'data-kind': kind || null }, text);
@@ -266,14 +278,17 @@ export function setLabel(name) {
 export const setRefs = (text) => text.replace(/(RULE-SET,)([^,()]+)/gi, (_, kind, name) => kind + setLabel(name));
 export const resultName = { routed: '已分流', failed: '失败' };
 export async function pages(ui, source, action) {
-	const items = [];
-	if (!source) return items;
-	for (let offset = 0; ; offset += 256) {
+	if (!source) return [];
+	const read = (offset) => {
 		if (ui.signal?.aborted) throw new DOMException('页面已切换', 'AbortError');
-		const { data } = await ui.rpc('subscription_read', { action, args: { source, offset, limit: 256 } });
-		items.push(...data.items);
-		if (items.length >= data.total || data.items.length < 256) return items;
-	}
+		return ui.rpc('subscription_read', { action, args: { source, offset, limit: 256 } }).then((r) => r.data);
+	};
+	// The first page says how many there are; the rest are read together.
+	const first = await read(0);
+	if (first.items.length < 256 || first.items.length >= first.total) return first.items;
+	const rest = [];
+	for (let offset = 256; offset < first.total; offset += 256) rest.push(read(offset));
+	return [first, ...(await Promise.all(rest))].flatMap((d) => d.items);
 }
 
 const diagnosticText = {
@@ -366,7 +381,7 @@ const diagnosticText = {
     kernel_integrity_check_failed: '已安装内核的文件大小或 SHA-256 校验失败',
     kernel_config_unreadable: '无法读取生成的配置文件',
     kernel_file_missing: '缺少启动所需的内核或配置文件',
-    kernel_not_installed: '请先在内核管理中安装并选择一个版本',
+    kernel_not_installed: '请先在设置的内核一栏安装一个版本',
     kernel_restore_unavailable: '无法从下载源恢复临时内核',
     kernel_preparation_failed: '内核准备失败，未取得更具体的错误分类',
     // Why a subscription operation failed (openweir-subscription's error codes), on the
@@ -492,6 +507,14 @@ export function datetime(t) {
 }
 export const day = (t) => datetime(t).slice(0, 10);
 
+// What LuCI's own request layer says when a call does not reach the router or is refused.
+const luciErrors = {
+    'XHR request timed out': '路由器没有及时响应，请稍后重试',
+    'XHR request aborted by browser': '请求被中断，请重试',
+    'Permission denied': '没有权限，请重新登录 LuCI 后重试',
+    'Access denied': '没有权限，请重新登录 LuCI 后重试',
+    'Object not found': '找不到 OpenWeir 服务，请重新安装插件或重启路由器',
+};
 const errorText = {
     'active subscription unavailable': '当前订阅不可用',
     'candidate has unavailable source references': '配置引用了不可用的订阅',
@@ -765,7 +788,7 @@ const errorPatterns = [
     // A start that timed out, with the check that failed last (startupTimeout).
     [/^(.+) \(last failed check: (.+)\)$/s, (m) => errorMessage(m[1]) + ' · 最后一次检查：' + errorMessage(m[2])],
     [/^core rejected the new configuration: (.+)$/s, (m) => '内核拒绝了新配置 · ' + errorMessage(m[1])],
-    [/^network prerequisites unavailable: /, () => '路由器缺少接管所需的功能，请到概览页查看需要处理的项目'],
+    [/^network prerequisites unavailable: /, () => '路由器缺少接管所需的功能，请到设置 › 检查运行环境查看需要处理的项目'],
     // A command the router ran that failed without a reason: the network helper, or another.
     [/^([\w.-]+) ([\w-]+) failed$/, (m) => m[1] === 'network'
         ? '网络' + (networkVerbs[m[2]] || '处理') + '失败'
@@ -782,6 +805,7 @@ const errorPatterns = [
 const networkVerbs = { apply: '接管', verify: '检查', release: '恢复', repair: '修复', fault: '故障处理', refresh: '更新', 'refresh-cn': '更新' };
 function errorMessage(text) {
     if (diagnosticText[text]) return diagnosticText[text];
+    if (luciErrors[text]) return luciErrors[text];
     if (errorText[text]) return errorText[text];
     if (providerErrors[text]) return providerErrors[text];
     if (kernelErrors[text]) return kernelErrors[text];

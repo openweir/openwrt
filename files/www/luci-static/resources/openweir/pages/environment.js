@@ -1,4 +1,4 @@
-import { h, badge, bytes, diagnosticMessage, pluginName, conflictItem } from '../dom.js';
+import { h, icon, badge, bytes, diagnosticMessage, pluginName, conflictItem } from '../dom.js';
 
 // What the router's environment check found, in words: the firewall, the ways to take over traffic,
 // DNS, and what is missing.
@@ -43,25 +43,31 @@ export function firewallDetails(env, compact = false) {
 	if (env) rows.push(['DNS 接管', env.dns_issue ? h('span', { class: 'ow-warn-text' }, diagnosticMessage(env.dns_issue)) : ready(true)]);
 	return rows;
 }
-// What is missing, in words, and the packages that bring it.
+// What is missing, what that means for the house, and the command that installs what brings it:
+// apk on OpenWrt 25, opkg before.
 export function environmentNeeds(env) {
 	if (!env?.network_requirements?.length) return null;
+	const missing = env.network_requirements.map((item) => networkRequirements.get(item) || item).join('；') + '。';
+	const fallback = env.firewall_tproxy === false && env.firewall_tun ? '接管已改用 TUN。' : '';
+	// A requirement some packages meet alike reads 「ip-tiny / ip-full」: the command takes the first.
+	const choices = (env.firewall_packages || []).map((p) => p.split(/\s*\/\s*/));
+	const packages = choices.map((c) => c[0]).join(' ');
+	const others = choices.filter((c) => c.length > 1).map((c) => c[0] + ' 也可换成 ' + c.slice(1).join(' 或 '));
+	const command = packages && 'if command -v apk >/dev/null; then apk update && apk add ' + packages +
+		'; else opkg update && opkg install ' + packages + '; fi';
 	return h('div', { class: 'ow-needs' },
 		h('h3', {}, '需要处理'),
-		h('p', {}, env.network_requirements.map((item, i) => [i > 0 && h('br'), networkRequirements.get(item) || item])),
-		env.firewall_packages?.length && h('div', { class: 'ow-code' },
-			h('code', {}, env.firewall_packages.join('、')),
-			copyButton(env.firewall_packages.join(' '))));
+		h('p', {}, missing + fallback + (command ? '安装下面的软件包后重新检查' + (others.length ? '（' + others.join('，') + '）' : '') + '：' : '')),
+		command && h('div', { class: 'ow-code' }, h('code', {}, command), copyButton(command)));
 }
 function copyButton(text) {
-	const b = h('button', { type: 'button', class: 'ow-sm' }, '复制');
-	b.setAttribute('aria-label', '复制软件包名称');
+	const b = h('button', { type: 'button', class: 'ow-sm' }, icon('copy', 14), '复制命令');
 	b.addEventListener('click', async () => {
 		try {
 			await navigator.clipboard.writeText(text);
-			b.textContent = '已复制';
+			b.lastChild.textContent = '已复制';
 		} catch (_) {
-			b.textContent = '无法复制';
+			b.lastChild.textContent = '无法复制';
 		}
 	});
 	return b;

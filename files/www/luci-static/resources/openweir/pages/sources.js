@@ -1,4 +1,4 @@
-import { bytes, tlsMessage, datetime, day, attach, diagnosticMessage, providerErrors, icon, logo, emptyState, badge as statusBadge, modeNames } from '../dom.js';
+import { fill, planExpired, bytes, tlsMessage, datetime, day, attach, diagnosticMessage, providerErrors, icon, logo, emptyState, badge as statusBadge, modeNames } from '../dom.js';
 import { installLatest } from './versions.js';
 import { environmentRows, environmentReady, firewallName } from './environment.js';
 // Subscription secrets are submitted directly to rpcd and never enter a route, storage key or
@@ -533,7 +533,7 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
     // The plans to import, ticked: those not on the router yet are ticked for you; one already
     // imported is downloaded again if ticked; one that has ended cannot be ticked and says why.
     async function plans(data, account, back) {
-        head('选择套餐', back);
+        head('选择套餐', back, account);
         const list = data.plans || [];
         const imported = new Set((u.sources || []).filter((s) => s.ready).map((s) => s.source));
         const progress = u.h('p', { role: 'status', class: 'ow-hint', hidden: true });
@@ -555,6 +555,7 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
             const chosen = rows.filter((r) => r.box.checked);
             if (!chosen.length) return;
             for (const r of rows) r.box.disabled = true;
+            options.setAttribute('aria-busy', 'true');
             go.textContent = '导入中…';
             const ok = [];
             try {
@@ -565,6 +566,7 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
                 }
             } finally {
                 for (const r of rows) r.box.disabled = !list[r.i].usable;
+                options.removeAttribute('aria-busy');
                 count();
             }
             if (done) return done(ok);
@@ -577,18 +579,17 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
             go.textContent = n ? '导入 ' + n + ' 个套餐' : '导入';
             go.disabled = !n;
         }
+        const options = u.h('div', { class: 'ow-options' }, ...rows.map((r) => r.row));
         count();
         if (!rows.length) {
             mount.replaceChildren(
-                u.h('p', { class: 'ow-hint' }, account),
                 emptyState({ icon: 'box', title: '账户里还没有套餐', text: '在服务商购买套餐后，回到这里重新获取', flat: true }),
                 u.foot(cancel(), u.button('重新获取', back, 'ow-primary')),
             );
             return;
         }
         mount.replaceChildren(
-            u.h('p', { class: 'ow-hint' }, account),
-            u.h('div', { class: 'ow-options' }, ...rows.map((r) => r.row)),
+            options,
             u.h('p', { class: 'ow-hint' }, '导入后在订阅页选择当前用哪一个'),
             progress,
             u.foot(cancel(), go),
@@ -601,7 +602,7 @@ function loginDialog(u) {
     const mount = u.h('div', { class: 'ow-stack' });
     const steps = { 选择服务商: 1, 登录: 2, 选择套餐: 3 };
     const d = u.dialog('登录服务商', mount, { size: 'l', steps: { at: 1, of: 3, name: '选择服务商' } });
-    login(u, d, mount, { head: (name, back) => d.head({ steps: { at: steps[name], of: 3, name }, back }) });
+    login(u, d, mount, { head: (name, back, description) => d.head({ steps: { at: steps[name], of: 3, name }, back, description }) });
     return d;
 }
 // Save the subscription first so its row shows at once, then import in the background;
@@ -718,7 +719,7 @@ export function onboarding(u, checks) {
     }, { once: true });
     // A background that outlives the page, which the setup redraws behind it.
     const lasting = { ...u, signal: new AbortController().signal };
-    const step = (at, name, back = null) => d.head({ steps: { at, of: 3, name }, back });
+    const step = (at, name, back = null, description = '') => d.head({ steps: { at, of: 3, name }, back, description });
     function environment() {
         step(1, '检查运行环境');
         const ok = environmentReady(checks.env);
@@ -735,7 +736,7 @@ export function onboarding(u, checks) {
         }, 'ow-link');
         more.append(icon('chevron', 12, 2));
         more.setAttribute('aria-expanded', 'false');
-        body.replaceChildren(
+        fill(body,
             u.h('div', { class: 'ow-option ow-setup-verdict' }, u.h('span', { class: 'ow-verdict' + (ok ? '' : ' is-warn') }, icon(ok ? 'check' : 'alert', 18, 2)),
                 u.h('span', {}, u.h('strong', {}, ok ? '运行环境正常' : '运行环境需要处理'), u.h('small', {}, summary)), more),
             rows,
@@ -752,7 +753,7 @@ export function onboarding(u, checks) {
             way('link', '粘贴订阅链接', 'Clash、sing-box 或 v2ray 分享链接', linkStep),
             way('file', '导入配置文件', 'YAML 或 JSON，不超过 8 MiB', fileStep));
         login(lasting, d, body, {
-            head: (name, back) => step(2, name === '选择服务商' ? '添加订阅' : '添加订阅 · ' + name, back || (name === '选择服务商' ? environment : null)),
+            head: (name, back, description) => step(2, name === '选择服务商' ? '添加订阅' : '添加订阅 · ' + name, back || (name === '选择服务商' ? environment : null), description),
             done: (sources) => imported(sources[0]),
             extra: others,
         });
@@ -817,37 +818,73 @@ export function onboarding(u, checks) {
         body.querySelector('.ow-primary')?.focus();
     }
     // Connecting: the same steps as the home page's status. Closing the setup leaves it connecting.
+    // A step that fails stops the spinners and says why at the top, with 重试; the setup says it is
+    // connected only once the proxy runs.
     async function connect() {
         const row = (text) => {
             const mark = u.h('span', { class: 'ow-step-mark' }, u.h('span', { class: 'ow-spinner ow-sm' }));
             const note = u.h('small', { class: 'ow-num' });
             const line = u.h('div', { class: 'ow-step' }, mark, u.h('span', {}, text), note);
-            return { row: line, note, done(label) { mark.replaceChildren(icon('check', 16, 2)); mark.dataset.done = ''; if (label) line.children[1].textContent = label; note.textContent = ''; } };
+            const step = {
+                row: line, note, finished: false,
+                done(label) {
+                    mark.replaceChildren(icon('check', 16, 2));
+                    mark.dataset.done = '';
+                    if (label) line.children[1].textContent = label;
+                    note.textContent = '';
+                    step.finished = true;
+                },
+                fail() {
+                    mark.replaceChildren(icon('alert', 16, 2));
+                    mark.dataset.failed = '';
+                    note.textContent = '';
+                },
+                stop() {
+                    mark.replaceChildren(u.h('i', { class: 'ow-dot' }));
+                    note.textContent = '';
+                },
+            };
+            return step;
         };
         const kernelStep = row('内核已就绪'), configStep = row('配置已生成'), takeover = row('接管流量');
+        const heading = u.h('strong', {}, '正在连接');
+        const foot = u.foot(u.button('在后台继续', () => d.close()));
         body.replaceChildren(
-            u.h('div', { class: 'ow-setup-result' }, u.h('span', { class: 'ow-setup-power' }, icon('power', 24, 1.8)), u.h('strong', {}, '正在连接')),
+            u.h('div', { class: 'ow-setup-result' }, u.h('span', { class: 'ow-setup-power' }, icon('power', 24, 1.8)), heading),
             u.h('div', { class: 'ow-list ow-step-list' }, kernelStep.row, configStep.row, takeover.row),
-            u.foot(u.button('在后台继续', () => d.close())),
+            foot,
         );
-        let kernel = await u.rpc('kernel_read', { action: 'status' });
-        if (!kernel.selected) {
-            kernelStep.row.children[1].textContent = '正在下载内核';
-            kernel = await installLatest(lasting, new EventTarget());
+        try {
+            let kernel = await u.rpc('kernel_read', { action: 'status' });
+            if (!kernel.selected) {
+                kernelStep.row.children[1].textContent = '正在下载内核';
+                kernel = await installLatest(lasting, new EventTarget());
+            }
+            kernelStep.done('内核已就绪');
+            await u.write((saved) => u.run('start', { revision: saved.revision }));
+            configStep.done();
+            let st = null;
+            for (let tries = 0; d.open && tries < 180; tries++) {
+                st = await u.rpc('status');
+                if (st.phase === 'running') break;
+                if ((st.error && st.phase !== 'starting') || ['fail_open', 'protected', 'release_failed'].includes(st.phase))
+                    throw new Error(st.error || '代理没有接管流量');
+                takeover.note.textContent = st.confirmation_seconds > 0 ? '确认中 ' + st.confirmation_seconds + ' 秒' : '';
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+            }
+            if (!d.open) return;
+            if (st?.phase !== 'running') throw new Error('代理还没有接管流量，可以稍后在首页查看');
+            takeover.done();
+        } catch (e) {
+            if (!d.open || e.name === 'AbortError') return;
+            const steps = [kernelStep, configStep, takeover].filter((x) => !x.finished);
+            steps[0]?.fail();
+            for (const x of steps.slice(1)) x.stop();
+            heading.textContent = '没有连上';
+            foot.replaceChildren(u.button('关闭', () => d.close()), u.button('重试', () => connect(), 'ow-primary'));
+            u.notify(diagnosticMessage(e.message), 'error');
+            return;
         }
-        kernelStep.done('内核已就绪');
-        const { saved } = await u.rpc('status');
-        await u.run('start', { revision: saved.revision });
-        configStep.done();
-        for (let tries = 0; d.open && tries < 180; tries++) {
-            const st = await u.rpc('status');
-            if (st.phase === 'running') break;
-            if (st.error && st.phase !== 'starting') throw new Error(st.error);
-            takeover.note.textContent = st.confirmation_seconds > 0 ? '确认中 ' + st.confirmation_seconds + ' 秒' : '';
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-        }
-        if (!d.open) return;
-        takeover.done();
         await checked();
     }
     // Connected: one check of what the house reaches, then back to the home page.
@@ -1002,11 +1039,21 @@ export async function subscriptions(u) {
     const currentSource = sources.find((s) => s.source === current);
     const feedback = new Map();
     const canRefresh = (s) => s.kind !== 'file' && !s.login_required;
-    const updateAll = u.button('全部更新', async () => {
+    // 全部更新, or 重试 for the ones that failed: queued rows say they wait, and what failed ends in a
+    // banner under the head with the reasons and 重试.
+    const updateMany = async (list) => {
         const errors = [];
-        const queue = sources.filter(canRefresh)[Symbol.iterator]();
-        const total = sources.filter(canRefresh).length;
+        const queue = list[Symbol.iterator]();
+        const total = list.length;
         let done = 0;
+        delete u.memory.updateAll;
+        for (const s of list) {
+            const line = feedback.get(s.source);
+            if (!line) continue;
+            line.hidden = false;
+            line.textContent = '排队等待更新';
+            delete line.dataset.tone;
+        }
         const label = () => { updateAll.lastChild.textContent = '更新中 ' + done + ' / ' + total; };
         label();
         // At most two transfers at once on the router. Review one plan at a time.
@@ -1021,8 +1068,8 @@ export async function subscriptions(u) {
                 if (u.signal.aborted) return;
                 try {
                     await importSource(u, s.source, '', feedback.get(s.source), undefined, undefined, present);
-                } catch {
-                    errors.push(s.name);
+                } catch (e) {
+                    errors.push({ source: s.source, name: planName(s), reason: diagnosticMessage(e.message) });
                 }
                 done++;
                 label();
@@ -1033,12 +1080,15 @@ export async function subscriptions(u) {
         } finally {
             updateAll.lastChild.textContent = '全部更新';
         }
-        if (!u.signal.aborted) {
-            await u.refresh();
-            // The rows say why; the line under 全部更新 names which ones failed.
-            if (errors.length) u.tell('update-all', '已更新 ' + (total - errors.length) + ' 个订阅，' + errors.join('、') + ' 失败');
-        }
-    });
+        if (errors.length) u.memory.updateAll = { total, errors, at: Date.now() };
+        if (!u.signal.aborted) await u.refresh();
+    };
+    const updateAll = u.button('全部更新', () => updateMany(sources.filter(canRefresh)));
+    const lastAll = u.memory.updateAll && Date.now() - u.memory.updateAll.at < 300000 ? u.memory.updateAll : null;
+    const allBanner = lastAll && u.h('div', { class: 'ow-banner', 'data-tone': 'warning', role: 'status' },
+        u.h('span', { class: 'ow-banner-text' }, '已更新 ' + (lastAll.total - lastAll.errors.length) + ' 个订阅，' + lastAll.errors.length + ' 个没有更新：'
+            + lastAll.errors.map((x) => x.name + (x.reason ? '（' + x.reason + '）' : '')).join('；')),
+        u.button('重试', () => updateMany(sources.filter((x) => canRefresh(x) && lastAll.errors.some((e) => e.source === x.source)))));
     updateAll.replaceChildren(icon('refresh', 16), u.h('span', {}, '全部更新'));
     updateAll.disabled = !sources.some(canRefresh);
     function sourceRow(s) {
@@ -1046,9 +1096,12 @@ export async function subscriptions(u) {
         const pending = !s.last_failure && canRefresh(s) ? s.pending_update : null;
         const importing = !!u.memory.importing?.has(s.source);
         const isCurrent = current === s.source;
+        // A plan that ran out fails its updates until it is renewed on the provider's site.
+        const expired = planExpired(s);
         // The row's state: in use, waiting, failing, fetching.
         const state = importing ? u.h('span', { class: 'ow-loading' }, u.h('span', { class: 'ow-spinner ow-sm' }), s.kind === 'file' ? '正在导入…' : '正在获取…')
             : s.login_required ? badge(u, '登录已失效', 'error')
+            : expired ? badge(u, '已到期', 'error')
             : s.last_failure ? badge(u, '更新失败', 'error')
             : pending?.code === 'confirmation_required' ? badge(u, '变更待确认', 'warning')
             : pending ? badge(u, '新版本无法使用', 'warning')
@@ -1067,17 +1120,18 @@ export async function subscriptions(u) {
         const facts = [
             (s.node_count || 0) + ' 个节点',
             plan && (plan.total > 0 ? '已用 ' + bytes(used) + ' / ' + bytes(plan.total) : '已用 ' + bytes(used)),
-            plan && (plan.expireAt ? day(plan.expireAt) + ' 到期' : !s.usage || s.usage.no_expiry ? '长期有效' : ''),
+            plan && !expired && (plan.expireAt ? day(plan.expireAt) + ' 到期' : !s.usage || s.usage.no_expiry ? '长期有效' : ''),
             !plan && (formats[s.format] || s.format),
             agentLabel,
             s.login_required ? '重新登录后恢复更新'
+                : expired ? '套餐' + (plan.expireAt ? '已于 ' + day(plan.expireAt) + ' ' : '已') + '到期，续费后点「更新」恢复'
                 : s.last_failure ? failureMessage(s.last_failure, s.last_provider, s.last_tls) + (s.ready && updated ? '，正在用 ' + updated + ' 的版本' : s.ready ? '，已保留上次配置' : '')
                 : pending ? pendingMessage(pending)
                 : s.needs_refresh ? (s.kind === 'file' ? '内核已切换，请重新导入原文件以生成配置' : '内核已切换，等待重新获取订阅')
                 : updated && [(s.kind === 'file' ? updated + ' 导入' : updated + ' 更新'), s.last_change && '新增 ' + s.last_change.added + '、移除 ' + s.last_change.removed].filter(Boolean).join('，'),
             !updated && interval,
         ].filter(Boolean);
-        const line = u.h('small', { class: 'ow-source-line' + (s.last_failure || s.login_required ? ' is-bad' : '') }, facts.join(' · '));
+        const line = u.h('small', { class: 'ow-source-line' + (s.last_failure || s.login_required || expired ? ' is-bad' : '') }, facts.join(' · '));
         if (warning && !s.last_failure) line.append(' · ', u.h('details', { class: 'ow-notices' }, u.h('summary', {}, warning.split(' · ')[0]), review(u, s)));
         const meter = plan?.total > 0 && u.h('div', { class: 'ow-meter' + (s.login_required || s.last_failure && share >= 1 ? ' bad' : s.suspended ? ' off' : share >= 0.8 ? ' warn' : ''), role: 'img', 'aria-label': '已用套餐流量 ' + Math.round(share * 100) + '%' },
             u.h('i', { style: { width: (share * 100).toFixed(1) + '%' } }));
@@ -1123,16 +1177,17 @@ export async function subscriptions(u) {
             return running;
         };
         // One button at the right says the next step; the rest wait in ⋯.
-        const word = importing ? '更新' : s.kind === 'file' ? '重新导入…' : s.login_required ? '重新登录' : s.last_failure ? '重试'
+        const renewal = expired && /^https:\/\//.test(s.origin || '') ? s.origin : '';
+        const word = importing ? '更新' : s.kind === 'file' ? '重新导入…' : s.login_required ? '重新登录' : renewal ? '去续费' : expired ? '更新' : s.last_failure ? '重试'
             : pending ? pendingUpdates[pending.code]?.action || '查看' : '更新';
-        const main = u.button(word, runUpdate, 'ow-sm');
+        const main = u.button(word, renewal ? () => window.open(renewal, '_blank', 'noopener') : runUpdate, 'ow-sm');
         main.disabled = importing;
         main.dataset.action = pending ? 'pending' : 'update';
         const removable = !isCurrent;
         const more = u.menu((s.name || '订阅') + ' 的操作', () => [
             !isCurrent && ['设为当前订阅…', () => useSource(u, s, currentSource), { disabled: !!s.login_required || !!s.suspended || (!s.ready && s.kind === 'file') || importing }],
             ['编辑…', () => editSource(u, s, agents), { disabled: importing }],
-            s.kind !== 'file' && !pending && !s.last_failure && !s.login_required && ['立即更新', runUpdate, { disabled: importing }],
+            s.kind !== 'file' && !pending && (!s.last_failure || renewal) && !s.login_required && ['立即更新', runUpdate, { disabled: importing }],
             '-',
             [s.kind === 'platform' ? '移除此套餐…' : '移除…', () => removeSource(u, s), { danger: removable, disabled: !removable, note: removable ? '' : '使用中' }],
         ]);
@@ -1175,9 +1230,9 @@ export async function subscriptions(u) {
     const files = sources.filter((s) => s.kind === 'file');
     if (files.length) groups.push(section(u.h('span', { class: 'ow-source-mark' }, icon('file', 14)), '本地文件', '不会自动更新', null, files));
     const add = u.menu('添加订阅', [
-        ['登录服务商…', () => loginDialog(u)],
-        ['添加订阅链接…', () => linkDialog(u, agents)],
-        ['导入配置文件…', () => fileDialog(u)],
+        [[icon('user', 16), '登录服务商…'], () => loginDialog(u)],
+        [[icon('link', 16), '添加订阅链接…'], () => linkDialog(u, agents)],
+        [[icon('file', 16), '导入配置文件…'], () => fileDialog(u)],
     ], { trigger: u.h('button', { type: 'button', class: 'ow-primary', 'data-focus-key': 'add-source' }, icon('plus', 16), '添加', icon('chevron', 14, 2)) });
     const toolbar = u.h('div', { class: 'ow-page-head' },
         u.h('div', { class: 'ow-page-title' }, u.h('h1', {}, '订阅'), u.h('span', { class: 'ow-page-note' }, '当前订阅决定首页的节点和规则')),
@@ -1186,6 +1241,7 @@ export async function subscriptions(u) {
         'div',
         { class: 'ow-stack ow-sources-page' },
         toolbar,
+        allBanner,
         u.feedback(toolbar, 'update-all'),
         sources.length
             ? u.h('div', { class: 'ow-source-groups' }, ...groups)

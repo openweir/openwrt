@@ -1,4 +1,4 @@
-import { h, icon, bytes, day, segment, modeNames, say, hush, attach, diagnosticMessage, regionBadge, latencyTone, protocolNames, probeMethod } from '../dom.js';
+import { h, fill, planExpired, icon, bytes, day, segment, modeNames, say, hush, attach, diagnosticMessage, regionBadge, latencyTone, protocolNames, probeMethod } from '../dom.js';
 import { region, regionOf } from '../regions.js';
 import { worldMap } from '../map.js';
 import { installLatest, kernelSummary, watchKernel } from './versions.js';
@@ -55,7 +55,7 @@ export async function overview(ui) {
 	const intent = ui.status.intent,
 		running = ui.status.phase === 'running';
 	const method = probeMethod();
-	const [prefs, devices, initialKernel, cat, picks, speeds, live] = await Promise.all([
+	const [prefs, devices, initialKernel, cat, picks, speeds, live, firstTraffic] = await Promise.all([
 		ui.rpc('network_preferences'),
 		ui.rpc('devices').catch(() => ({ unavailable: true, items: [] })),
 		ui.kernelStatus(),
@@ -63,6 +63,7 @@ export async function overview(ui) {
 		ui.rpc('groups').catch(() => ({})),
 		ui.rpc('latencies', { method }).catch(() => ({})),
 		running ? ui.rpc('live_groups').catch(() => ({ items: [] })) : { items: [] },
+		running ? ui.rpc('traffic').catch(() => null) : null,
 	]);
 	let kernel = initialKernel;
 	const kernelUpdates = new EventTarget();
@@ -147,14 +148,18 @@ export async function overview(ui) {
 	const powerLine = ui.feedback(action, null, { assertive: true });
 	powerLine.classList.add('ow-map-problem');
 	const repairLine = ui.feedback();
+	// One repair at a time: while one runs, the other waits.
 	const fixes = offered.map((name) => {
 		const b = ui.button(repairs[name][0], async () => {
 			b.textContent = repairs[name][1];
+			const others = fixes.filter((x) => x !== b);
+			for (const x of others) x.setAttribute('aria-disabled', 'true');
 			try {
 				await ui.run('repair', { action: name });
 				await ui.refresh();
 			} finally {
 				if (b.isConnected) b.textContent = repairs[name][0];
+				for (const x of others) x.removeAttribute('aria-disabled');
 			}
 		});
 		b.dataset.focusKey = 'repair:' + name;
@@ -256,6 +261,7 @@ export async function overview(ui) {
 		}[now];
 		action.className = 'ow-map-action' + (kind ? ' ow-map-' + kind : '');
 		action.replaceChildren(...(glyph ? [icon(glyph, 16)] : []), word);
+		action.setAttribute('aria-label', word + '，' + name);
 		if (waiting) action.setAttribute('aria-disabled', 'true');
 		else if (!action.hasAttribute('aria-busy')) action.removeAttribute('aria-disabled');
 		drawMap(mark);
@@ -274,8 +280,7 @@ export async function overview(ui) {
 			try {
 				// An open dialog holds the page's redraws back, so a change saved meanwhile is not in
 				// the page: the stop names the revision now current.
-				const { saved } = await ui.rpc('status');
-				await ui.run('stop', { revision: saved.revision });
+				await ui.write((saved) => ui.run('stop', { revision: saved.revision }));
 			} catch (error) {
 				look = before;
 				paint();
@@ -306,7 +311,7 @@ export async function overview(ui) {
 		look = 'connecting';
 		paint();
 		try {
-			await ui.run('start', { revision: intent.revision });
+			await ui.write((saved) => ui.run('start', { revision: saved.revision }));
 		} catch (error) {
 			look = 'off';
 			paint();
@@ -343,7 +348,7 @@ export async function overview(ui) {
 			nodeRow.replaceChildren(h('div', {}, h('strong', {}, '全屋直连'), h('small', {}, '规则和节点保持不变')));
 			return;
 		}
-		nodeRow.replaceChildren(regionBadge(regionOf(node?.name)),
+		fill(nodeRow, regionBadge(regionOf(node?.name)),
 			h('div', {},
 				h('strong', {}, node?.name || entryName || '尚未选择节点'),
 				h('small', {}, ...dotted(entryName, protocolNames[node?.protocol] || node?.protocol,
@@ -351,7 +356,7 @@ export async function overview(ui) {
 	}
 	drawNode();
 	const modes = focusKeys(segment(ui, '代理模式', modeNames, intent.mode, async (mode) => {
-		await ui.run('mode', { mode, revision: intent.revision });
+		await ui.write((saved) => ui.run('mode', { mode, revision: saved.revision }));
 		await ui.refresh();
 	}, { full: true }), 'mode');
 	const conn = h('div', { class: 'ow-map-panel' }, ...(cat.primary ? [nodeRow, modes, ui.feedback(modes)] : []), action);
@@ -364,7 +369,7 @@ export async function overview(ui) {
 	);
 	mapCard.append(map);
 	confirming(ui.status);
-	if (running) traffic = await ui.rpc('traffic').catch(() => null);
+	traffic = firstTraffic;
 	paint();
 	ui.poll(timer, 1000);
 	onShown.push(() => drawMap());
@@ -433,6 +438,9 @@ function subscriptionCard(ui, cat) {
 		return summary(ui, '订阅', 'subscriptions', h('strong', { class: 'ow-summary-figure' }, '还没有订阅'),
 			h('small', {}, ui.sources.length ? '在订阅页选一个当前订阅' : '登录服务商、粘贴订阅链接或导入配置文件'));
 	const p = s.usage || s.plan;
+	if (planExpired(s))
+		return summary(ui, '订阅 · ' + (s.name || s.source), 'subscriptions', h('strong', { class: 'ow-summary-figure ow-bad-text' }, '套餐已到期'),
+			h('small', {}, ...dotted(p.expireAt && day(p.expireAt) + ' 到期', '续费后在订阅页更新', waiting)));
 	const used = p ? (Number(p.upload) || 0) + (Number(p.download) || 0) : 0;
 	const share = p?.total > 0 ? Math.min(1, used / p.total) : 0;
 	if (!(p?.total > 0))
@@ -472,8 +480,10 @@ function checksCard(ui, running) {
 		.finally(() => { ui.memory.checking = null; })), 'ow-sm');
 	check.dataset.focusKey = 'checks';
 	check.disabled = !running;
+	// Why it cannot run shows beside it, as a tooltip is out of reach on a phone.
 	if (!running) check.title = '连接后可以检测';
 	head.append(check);
+	const reason = !running && h('small', { class: 'ow-disabled-reason ow-phone-only' }, '连接后可以检测');
 	function draw(busy = false) {
 		const v = ui.memory.checks?.since === ui.status.running_since && running ? ui.memory.checks?.result : null;
 		head.firstChild.textContent = v && !busy ? '连通性 · 刚刚' : '连通性';
@@ -482,13 +492,13 @@ function checksCard(ui, running) {
 			const state = busy && k !== 'core' ? 'busy' : r ? (r.ok ? 'good' : 'bad') : k === 'core' && running ? 'good' : '';
 			return h('span', { class: 'ow-check-item', 'data-probe': k },
 				state === 'busy' ? h('span', { class: 'ow-spinner ow-sm', 'aria-hidden': 'true' }) : h('i', { class: 'ow-dot' + (state ? ' ' + state : '') }),
-				n,
-				h('em', { class: r && !r.ok && !busy ? 'ow-bad-text' : null }, busy && k !== 'core' ? '…' : r ? (r.ok ? r.delay_ms + ' ms' : '超时') : k === 'core' ? (running ? '运行中' : '未运行') : '—'));
+				h('span', {}, n),
+				h('em', { class: r && !r.ok && !busy ? 'ow-bad-text' : null }, k === 'core' ? (!running ? '未运行' : r && !r.ok ? '无响应' : '运行中') : busy ? '…' : r ? (r.ok ? r.delay_ms + ' ms' : '超时') : '—'));
 		}));
 	}
 	draw();
 	if (ui.memory.checking) follow(ui.memory.checking).catch(() => {});
-	const card = h('section', { class: 'ow-summary-card ow-checks-card' }, head, probes);
+	const card = h('section', { class: 'ow-summary-card ow-checks-card' }, head, reason, probes);
 	return h('div', { class: 'ow-summary-slot' }, card, ui.feedback(card));
 }
 // On a wide screen: the plugin's and the kernel's versions, and the way to their updates.

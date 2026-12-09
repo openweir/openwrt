@@ -137,6 +137,14 @@ async function editRule(u, custom, index, source, isLocal) {
             hint.hidden = true;
             return false;
         }
+        // A bare top-level domain, such as com from 「openai,com」, would match every site under it.
+        const bare = ['domain', 'domain_suffix'].includes(kind.value) && val.value.split(/[,，\n]/).map((v) => v.trim().replace(/^\.+/, '')).find((v) => v && !v.includes('.'));
+        if (bare) {
+            problem.textContent = '「' + bare + '」不是完整的域名，会匹配所有以它结尾的网站；请写成 example.com 这样的形式';
+            val.setAttribute('aria-invalid', 'true');
+            hint.hidden = true;
+            return false;
+        }
         if (kind.value.startsWith('domain') && val.value.split(/[,，\n]/).some((v) => v.trim() && !/^[^\s/:@?#]+$/u.test(v.trim()))) {
             problem.textContent = '「' + val.value.trim() + '」不是有效的' + (kind.value === 'domain_keyword' ? '域名关键词' : '域名') + '；多个值用逗号分开';
             val.setAttribute('aria-invalid', 'true');
@@ -252,7 +260,7 @@ async function setDetail(u, source, name, info) {
         u.h('div', { class: 'ow-field' }, u.h('span', {}, '引用这个规则集的规则'), list),
         u.foot(u.button('查看命中的连接', () => u.go('connections', 'rule:' + name), 'ow-text'), u.button('完成', () => d.close())),
     );
-    const d = u.dialog(setLabel(name), body, { description: (info.builtIn ? '内置' : '订阅') + ' · ' + (smart ? '智能模式下生效' : '不在智能模式，暂未生效') });
+    const d = u.dialog(setLabel(name), body, { size: 'l', description: (info.builtIn ? '内置' : '订阅') + ' · ' + (smart ? '智能模式下生效' : '不在智能模式，暂未生效') });
     try {
         const rows = [];
         if (info.builtIn && info.local) rows.push({ match: { rule_set: name }, target: '@direct' });
@@ -314,9 +322,14 @@ function ruleSetList(u, source, primary, initial, hits) {
     ];
     const routes = setRoutes(initial.items);
     const feedback = u.h('div', { class: 'ow-muted', role: 'status', hidden: true });
-    const btn = u.button('', () =>
-        primary?.kind === 'file' ? reimport(u, source, feedback) : importSource(u, source, '', feedback),
-    'ow-icon-button ow-sm');
+    // ↻ spins while the subscription updates, then says how many of its rule sets came with it.
+    const btn = u.button('', async () => {
+        const ok = await (primary?.kind === 'file' ? reimport(u, source, feedback) : importSource(u, source, '', feedback));
+        if (ok && feedback.isConnected) {
+            const own = names.filter((name) => !isMainland(name)).length;
+            feedback.replaceChildren('规则集已更新 · ' + own + ' 个订阅规则集');
+        }
+    }, 'ow-icon-button ow-sm');
     btn.append(icon('refresh', 14));
     btn.setAttribute('aria-label', '更新订阅规则集');
     btn.title = '更新订阅规则集';

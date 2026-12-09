@@ -47,8 +47,9 @@ export function watchKernel(ui, status, updates) {
 const storageModes = [['double', '闪存'], ['tmp', '内存']];
 const storageOf = (status) => (status?.mode === 'tmp' ? 'tmp' : 'double');
 
-// Download and install the newest stable kernel; returns the new status.
-export async function installLatest(ui, updates, mode = 'double') {
+// Download and install the newest stable kernel; returns the new status. Without a kernel yet, it
+// goes where the storage row was set to put it.
+export async function installLatest(ui, updates, mode = ui.memory?.kernelMode || 'double') {
 	const latest = await latestStable(ui);
 	if (!latest) throw Error(noStable);
 	await ui.run('kernel_write', { action: 'install-json', args: { tag: latest.tag, mode } });
@@ -64,9 +65,16 @@ export function kernelStorage(ui, status, updates, segment) {
 			: '闪存：重启保留，可回退上一版';
 		delete note.dataset.tone;
 	};
-	describe(storageOf(status));
-	const control = segment(ui, '内核存储位置', storageModes, storageOf(status), async (mode) => {
-		if (!status.selected) return describe(mode);
+	// Without a kernel the choice waits for the first download.
+	const shown = status.selected ? storageOf(status) : ui.memory.kernelMode || storageOf(status);
+	describe(shown);
+	const control = segment(ui, '内核存储位置', storageModes, shown, async (mode) => {
+		if (!status.selected) {
+			ui.memory.kernelMode = mode;
+			describe(mode);
+			note.textContent += '；下载内核时生效';
+			return;
+		}
 		note.textContent = '正在切换…';
 		delete note.dataset.tone;
 		try {
@@ -113,7 +121,7 @@ export function kernelSummary(ui, status, updates, setup = false) {
 			});
 		if (!status.selected || latest)
 			return act(status.selected ? '正在更新…' : '正在下载…', async () => {
-				status = await installLatest(ui, updates, storageOf(status));
+				status = await installLatest(ui, updates, status.selected ? storageOf(status) : undefined);
 				latest = null;
 				checked = true;
 			});

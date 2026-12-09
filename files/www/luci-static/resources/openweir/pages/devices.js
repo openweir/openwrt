@@ -19,15 +19,18 @@ export async function devices(ui) {
 	async function choose(d, target) {
 		if (target === fallback) target = '';
 		if (target === own(d)) return;
-		const rest = (policy.devices || []).filter((x) => x.address.toLowerCase() !== d.mac.toLowerCase());
-		if (target) rest.push({ address: d.mac, target });
-		await ui.run('policy', { revision: intent.revision, policy: { ...policy, devices: rest } });
+		await ui.savePolicy((now) => {
+			const way = target === (now.default_direct ? '@direct' : '@proxy') ? '' : target;
+			const rest = (now.devices || []).filter((x) => x.address.toLowerCase() !== d.mac.toLowerCase());
+			if (way) rest.push({ address: d.mac, target: way });
+			return { ...now, devices: rest };
+		});
 		await ui.refresh();
 	}
 	const online = all.filter((d) => d.reachability === 'reachable').length;
 	const defaults = focusKeys(segment(ui, '新设备默认', ways.map(([id, name]) => [id === '@direct' ? 'direct' : 'proxy', name]),
 		policy.default_direct ? 'direct' : 'proxy', async (v) => {
-			await ui.run('policy', { revision: intent.revision, policy: { ...policy, default_direct: v === 'direct' } });
+			await ui.savePolicy((now) => ({ ...now, default_direct: v === 'direct' }));
 			await ui.refresh();
 		}, { size: 'sm' }), 'default');
 	const head = h('div', { class: 'ow-page-head' },
@@ -55,7 +58,7 @@ export async function devices(ui) {
 	}
 	function row(d) {
 		const reachable = d.reachability === 'reachable';
-		const go = ui.button('', () => ui.go('connections', 'device:' + (d.addresses[0] || d.mac)), 'ow-icon-button ow-sm');
+		const go = ui.button('', () => ui.go('connections', 'device:' + (d.addresses[0] || d.mac)), 'ow-icon-button ow-sm ow-ghost');
 		go.append(icon('right', 14, 2));
 		go.setAttribute('aria-label', '查看 ' + (d.name || d.mac) + ' 的连接');
 		go.dataset.focusKey = 'records:' + d.mac;
