@@ -29,9 +29,6 @@ func TestCoreLogLeavesOrdinaryConnectionFailuresToTheRecords(t *testing.T) {
 	if hits := r.RuleHits(); hits["geosite-cn"].Count != 1 {
 		t.Fatal(hits)
 	}
-	if routes := r.Routes(8); len(routes) != 0 {
-		t.Fatal("a failed dial is not a route", routes)
-	}
 	// The core's own outbound being refused is a setup problem, not traffic.
 	_, _ = sink.Write([]byte(`level=warning msg="[TCP] dial DIRECT 192.168.1.23:5000 --> 198.51.100.1:443 error: dial tcp 198.51.100.1:443: connect: permission denied"` + "\n"))
 	if logs := r.Logs(0, 10, "", "", ""); len(logs) != 1 || logs[0].Message != "core_outbound_blocked" {
@@ -44,5 +41,30 @@ func TestFailedDialsStayOutWhenRecordingIsOff(t *testing.T) {
 	r.Failed(control.Connection{Source: "192.168.1.23", Destination: "x:443", Outbound: "@global", Created: 1, Closed: 1, Result: "failed"})
 	if conns := r.Connections(0, 10); len(conns) != 0 {
 		t.Fatal(conns)
+	}
+}
+
+// Traffic on a connection whose record has been dropped neither brings it back nor counts its
+// rule again; on a kept record it updates the counters in place.
+func TestTrafficUpdatesOnlyKeptRecords(t *testing.T) {
+	r := NewRecords()
+	r.Observe(control.Connection{ID: "long", Destination: "video.example:443", Rule: "RuleSet,Streaming", Created: 1})
+	for i := range recordLimit {
+		r.Observe(control.Connection{ID: fmt.Sprint(i), Destination: "example.com:443", Created: int64(i + 2)})
+	}
+	r.Observe(control.Connection{ID: "long", Result: "traffic_observed", Download: 1 << 20})
+	for _, c := range r.Connections(0, 100) {
+		if c.ID == "long" {
+			t.Fatal("a dropped record came back with its traffic")
+		}
+	}
+	if hits := r.RuleHits(); hits["Streaming"].Count != 1 {
+		t.Fatalf("the rule was counted again: %+v", hits["Streaming"])
+	}
+	r.Observe(control.Connection{ID: "0", Result: "traffic_observed", Upload: 5, Download: 7})
+	for _, c := range r.Connections(0, 100) {
+		if c.ID == "0" && (c.Upload != 5 || c.Download != 7 || c.Destination != "example.com:443") {
+			t.Fatalf("a kept record lost its traffic or its details: %+v", c)
+		}
 	}
 }

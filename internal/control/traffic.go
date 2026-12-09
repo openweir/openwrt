@@ -13,13 +13,11 @@ import (
 )
 
 type Traffic struct {
-	Available   bool   `json:"available"`
-	Down        uint64 `json:"down_bytes_per_second"`
-	Up          uint64 `json:"up_bytes_per_second"`
-	DownTotal   uint64 `json:"down_bytes"`
-	UpTotal     uint64 `json:"up_bytes"`
-	Connections uint64 `json:"connections"`
-	MemoryBytes uint64 `json:"memory_bytes"`
+	Available bool   `json:"available"`
+	Down      uint64 `json:"down_bytes_per_second"`
+	Up        uint64 `json:"up_bytes_per_second"`
+	DownTotal uint64 `json:"down_bytes"`
+	UpTotal   uint64 `json:"up_bytes"`
 }
 type Connection struct {
 	ID          string   `json:"id"`
@@ -115,8 +113,13 @@ func (c Client) Connections(ctx context.Context, wait func(context.Context) erro
 			}
 			item := t.connection()
 			active[item.ID] = item
-			if old, ok := previous[item.ID]; !ok || old.Result != item.Result || old.Outbound != item.Outbound || !slices.Equal(old.Chain, item.Chain) || old.Upload != item.Upload || old.Download != item.Download {
+			old, ok := previous[item.ID]
+			switch {
+			case !ok || old.Result != item.Result || old.Outbound != item.Outbound || !slices.Equal(old.Chain, item.Chain):
 				record(item)
+			case old.Upload != item.Upload || old.Download != item.Download:
+				// Only the counters moved: this updates a kept record and never brings back a dropped one.
+				record(Connection{ID: item.ID, Result: item.Result, Upload: item.Upload, Download: item.Download})
 			}
 		}
 		for id, item := range previous {
@@ -133,13 +136,6 @@ func (c Client) Connections(ctx context.Context, wait func(context.Context) erro
 }
 
 func (c Client) Traffic(ctx context.Context) (Traffic, error) {
-	var snapshot struct {
-		Memory      uint64
-		Connections []struct{}
-	}
-	if e := c.call(ctx, "GET", "/connections", nil, &snapshot); e != nil {
-		return Traffic{}, e
-	}
 	r, e := c.request(ctx, "GET", "/traffic", nil)
 	if e != nil {
 		return Traffic{}, e
@@ -156,5 +152,5 @@ func (c Client) Traffic(ctx context.Context) (Traffic, error) {
 	if e = json.Unmarshal(scanner.Bytes(), &sample); e != nil {
 		return Traffic{}, e
 	}
-	return Traffic{Available: true, Up: sample.Up, Down: sample.Down, UpTotal: sample.UpTotal, DownTotal: sample.DownTotal, MemoryBytes: snapshot.Memory, Connections: uint64(len(snapshot.Connections))}, nil
+	return Traffic{Available: true, Up: sample.Up, Down: sample.Down, UpTotal: sample.UpTotal, DownTotal: sample.DownTotal}, nil
 }

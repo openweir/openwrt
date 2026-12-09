@@ -19,16 +19,22 @@ func TestDeniedOperation(t *testing.T) {
 	}
 }
 
-func TestRoutesFollowTheRunningCore(t *testing.T) {
+func TestARestartEndsTheConnectionsTheCoreLeftOpen(t *testing.T) {
 	r := NewRecords()
-	r.connections = append(r.connections, control.Connection{ID: "a", Outbound: "node:old", Chain: []string{"node:old", "group:old"}, Created: 1})
-	if len(r.Routes(6)) != 1 {
-		t.Fatal("route before restart")
-	}
+	r.Observe(control.Connection{ID: "a", Destination: "example.com:443", Outbound: "node:old", Chain: []string{"node:old", "group:old"}, Created: 1})
 	r.ruleHits["Streaming"] = &RuleHit{Count: 1}
 	r.CoreStarted("a")
-	if got := r.Routes(6); len(got) != 0 {
-		t.Fatalf("an earlier configuration's route survived: %+v", got)
+	if c := r.Connections(0, 8); len(c) != 1 || c[0].Closed == 0 {
+		t.Fatalf("a connection the old core carried stayed open: %+v", c)
+	}
+	// The new core's first snapshot opens again the connections it still carries.
+	r.Observe(control.Connection{ID: "a", Destination: "example.com:443", Outbound: "node:old", Created: 1})
+	if c := r.Connections(0, 8); c[0].Closed != 0 {
+		t.Fatalf("a connection the new core carries stayed closed: %+v", c)
+	}
+	r.CoreStopped()
+	if c := r.Connections(0, 8); c[0].Closed == 0 {
+		t.Fatal("a stop left a connection open")
 	}
 	r.ruleHits["Streaming"] = &RuleHit{Count: 1}
 	r.CoreStarted("a")

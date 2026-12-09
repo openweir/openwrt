@@ -184,6 +184,7 @@ func (s *System) stopCore(ctx context.Context) error {
 	if stop != nil {
 		stop()
 	}
+	s.records.CoreStopped()
 	if p != nil {
 		select {
 		case <-done:

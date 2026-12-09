@@ -105,7 +105,7 @@ export function mount(root, invoke) {
 	// Starting or stopping the proxy reloads the firewall, DNS and routes, which can drop the
 	// browser's open requests ("XHR request aborted by browser"). Reads are retried briefly.
 	const transient = (e) => /aborted|timed? ?out|network|xhr/i.test(e?.message || '');
-	const rereadable = new Set(['task', 'status', 'routes', 'traffic', 'groups', 'live_groups', 'latencies', 'logs',
+	const rereadable = new Set(['task', 'status', 'traffic', 'groups', 'live_groups', 'latencies', 'logs',
 		'connections', 'environment', 'devices', 'custom_rules', 'network_preferences', 'plugin_check',
 		'subscription_read', 'source_url', 'kernel_read', 'conflicts']);
 	const call = async (method, args) => {

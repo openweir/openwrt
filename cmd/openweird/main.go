@@ -241,12 +241,6 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		return items(v), e
 	case "traffic":
 		return s.sys.Client().Traffic(ctx)
-	case "routes":
-		if r.Limit == 0 {
-			r.Limit = 6
-		}
-		events.Viewed()
-		return items(events.Routes(r.Limit)), nil
 	case "logs":
 		if r.Limit == 0 {
 			r.Limit = 50

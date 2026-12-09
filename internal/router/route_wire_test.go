@@ -157,9 +157,11 @@ func TestWireSharedOutbound(t *testing.T) {
 	}
 	for {
 		observed := map[string]bool{}
-		for _, r := range records.Routes(8) {
-			if r.Outbound == node {
-				observed[r.Group] = true
+		for _, c := range records.Connections(0, 32) {
+			if c.Outbound == node && c.Result != "failed" {
+				for _, tag := range c.Chain {
+					observed[tag] = true
+				}
 			}
 		}
 		if observed[first] && observed[second] {
@@ -167,13 +169,13 @@ func TestWireSharedOutbound(t *testing.T) {
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("missing actual chain evidence: %+v", records.Routes(8))
+			t.Fatalf("missing actual chain evidence: %+v", records.Connections(0, 32))
 		case <-time.After(60 * time.Millisecond):
 		}
 	}
 	records.Log("service", "warn", "previous_startup_error")
 	records.Clear("connections")
-	if len(records.Routes(8)) != 0 || len(records.Logs(0, 8, "service", "warn", "startup")) != 1 {
+	if len(records.Connections(0, 8)) != 0 || len(records.Logs(0, 8, "service", "warn", "startup")) != 1 {
 		t.Fatal("page clear crossed records")
 	}
 }

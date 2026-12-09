@@ -27,7 +27,6 @@ type Event struct {
 }
 type Records struct {
 	minTime     int64
-	routeSince  int64  // the current core started; earlier routes name another configuration
 	source      string // the subscription the running core uses
 	recording   bool   // connection records are on; see Policy.RecordConnections
 	failures    uint64 // numbers the records of failed dials, which the core gives no ID
@@ -57,8 +56,7 @@ func NewRecords() *Records {
 }
 
 // Each connection poll parses the core's full snapshot. It runs every second only while
-// someone reads the records (the records pages poll every 3.5 s, the overview's routes every
-// 2.5 s), otherwise every five: connections shorter than that may then go unrecorded and
+// someone reads the records (the pages that show them poll every 3.5 s), otherwise every five: connections shorter than that may then go unrecorded and
 // uncounted in the rule hits, and a close is noted up to five seconds late. Failed dials
 // come from the core log and are unaffected.
 const (
@@ -591,6 +589,8 @@ func (r *Records) Observe(c control.Connection) {
 		old := r.connections[idx]
 		if c.Created != 0 {
 			old = c
+		} else {
+			old.Upload, old.Download = max(old.Upload, c.Upload), max(old.Download, c.Download)
 		}
 		if c.Closed != 0 {
 			old.Closed = c.Closed
@@ -672,16 +672,32 @@ func (r *Records) Connections(offset, limit int) []control.Connection {
 	return out
 }
 
-// CoreStarted scopes the overview's routes to the core that just started. A different
-// subscription also drops the rule set hit counts: its sets are other lists even when
-// a name repeats. The connection history stays.
+// CoreStarted ends the connections the previous core left open; the new core's first snapshot
+// opens again those it still carries. A different subscription also drops the rule set hit
+// counts: its sets are other lists even when a name repeats. The connection history stays.
 func (r *Records) CoreStarted(source string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.routeSince = time.Now().UnixMilli()
+	r.endOpenLocked()
 	if source != r.source {
 		r.ruleHits = map[string]*RuleHit{}
 		r.source = source
+	}
+}
+
+// CoreStopped ends the connections still open: no core reports them any more.
+func (r *Records) CoreStopped() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.endOpenLocked()
+}
+
+func (r *Records) endOpenLocked() {
+	now := time.Now().UnixMilli()
+	for i := range r.connections {
+		if c := &r.connections[i]; c.Closed == 0 && c.Result != "failed" {
+			c.Closed = now
+		}
 	}
 }
 
