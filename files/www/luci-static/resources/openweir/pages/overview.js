@@ -1,6 +1,6 @@
 import { h, fill, planExpired, icon, bytes, day, segment, modeNames, say, hush, attach, diagnosticMessage, probeMethod } from '../dom.js';
-import { region, regionOf } from '../regions.js';
-import { worldMap } from '../map.js';
+import { places, region, regionOf } from '../regions.js';
+import { dragged, worldMap } from '../map.js';
 import { installLatest, kernelSummary, kernelVersion, watchKernel } from './versions.js';
 import { onboarding } from './sources.js';
 import { groupPanel, emptyPanel, router } from './proxy.js';
@@ -321,23 +321,102 @@ export async function overview(ui) {
 		}
 		await ui.refresh();
 	}
-	// The map is drawn once and moved for the size it has, the place it shows and its tone.
+	// The map is drawn once and moved for the size it has, the place it shows and its tone. A drag
+	// moves it; a few seconds after the last one it goes back to the place.
 	let markTone = '';
 	const world = worldMap();
-	const nodePlaces = [...new Map(cat.nodes.map((n) => regionOf(n.name)).filter((r) => r?.lon != null).map((r) => [r.code, r])).values()];
+	const nodeCount = new Map();
+	for (const n of cat.nodes) {
+		const r = regionOf(n.name);
+		if (r?.lon != null) nodeCount.set(r.code, (nodeCount.get(r.code) || 0) + 1);
+	}
+	const label = (r, ...more) => dotted(r.name, nodeCount.get(r.code) && nodeCount.get(r.code) + ' 个节点', ...more).join('');
+	const shown = () => {
+		const exitPlace = region(exit?.country);
+		const nodePlace = regionOf(byId.get(nodeId)?.name);
+		const place = (look === 'off' || state() === 'empty' || state() === 'kernel' ? exitPlace : nodePlace || exitPlace) || null;
+		return place?.lon != null ? place : null;
+	};
+	const hongKong = { lon: 114.17, lat: 22.32 };
+	let pan = null;
+	const tip = h('div', { class: 'ow-map-tip', hidden: true });
 	function drawMap(tone = markTone) {
 		markTone = tone;
 		const width = map.clientWidth, height = map.clientHeight;
 		if (!width || !height) return;
-		const exitPlace = region(exit?.country);
-		const nodePlace = regionOf(byId.get(nodeId)?.name);
-		const place = (look === 'off' || state() === 'empty' || state() === 'kernel' ? exitPlace : nodePlace || exitPlace) || null;
-		const center = place?.lon != null ? place : { lon: 114.17, lat: 22.32 };
-		world.draw({ width, height, center, ...mapLayout(width), mark: place?.lon != null ? { ...place, tone } : null, places: nodePlaces.filter((r) => r.code !== place?.code) });
+		const place = shown();
+		world.draw({
+			width,
+			height,
+			center: pan || place || hongKong,
+			...mapLayout(width),
+			mark: place && { ...place, tone, label: label(place, '当前出口') },
+			places: places.filter((r) => nodeCount.has(r.code) && r.code !== place?.code).map((r) => ({ ...r, label: label(r) })),
+			spots: places.filter((r) => !nodeCount.has(r.code) && r.code !== place?.code).map((r) => ({ ...r, label: r.name })),
+		});
+		if (!tip.hidden) point([...world.querySelectorAll('.ow-map-hit')].find((hit) => hit.dataset.label === tip.textContent));
 	}
 	const resize = new ResizeObserver(() => drawMap());
 	resize.observe(map);
-	ui.signal.addEventListener('abort', () => resize.disconnect(), { once: true });
+	const still = matchMedia('(prefers-reduced-motion: reduce)');
+	let drag = null, idle = 0, flight = 0;
+	// The name over the place the pointer rests on; a redraw moves it with the place.
+	function point(hit) {
+		tip.hidden = !hit;
+		if (!hit) return;
+		tip.textContent = hit.dataset.label;
+		tip.style.left = hit.getAttribute('cx') + 'px';
+		tip.style.top = hit.getAttribute('cy') + 'px';
+	}
+	function settle() {
+		clearTimeout(idle);
+		idle = setTimeout(() => {
+			const from = pan, to = shown() || hongKong;
+			if (!from) return;
+			if (still.matches) {
+				pan = null;
+				return drawMap();
+			}
+			const start = performance.now(), across = ((((to.lon - from.lon + 180) % 360) + 360) % 360) - 180;
+			const step = (now) => {
+				const k = Math.min(1, (now - start) / 700), e = 1 - (1 - k) ** 3;
+				pan = k < 1 ? { lon: from.lon + across * e, lat: from.lat + (to.lat - from.lat) * e } : null;
+				drawMap();
+				if (k < 1) flight = requestAnimationFrame(step);
+			};
+			flight = requestAnimationFrame(step);
+		}, 5000);
+	}
+	map.addEventListener('pointerdown', (e) => {
+		if (e.button !== 0 || e.target.closest('.ow-map-status, .ow-map-stats, .ow-map-panel')) return;
+		e.preventDefault();
+		clearTimeout(idle);
+		cancelAnimationFrame(flight);
+		drag = { id: e.pointerId, x: e.clientX, y: e.clientY, from: pan || shown() || hongKong };
+		map.setPointerCapture(e.pointerId);
+		map.dataset.dragging = '';
+		tip.hidden = true;
+	});
+	map.addEventListener('pointermove', (e) => {
+		if (!drag) return point(e.target.closest('.ow-map-hit'));
+		if (drag.id !== e.pointerId) return;
+		pan = dragged(drag.from, e.clientX - drag.x, e.clientY - drag.y, mapLayout(map.clientWidth).scale);
+		drawMap();
+	});
+	const drop = (e) => {
+		if (drag?.id !== e.pointerId) return;
+		drag = null;
+		delete map.dataset.dragging;
+		settle();
+	};
+	map.addEventListener('pointerup', drop);
+	map.addEventListener('pointercancel', drop);
+	map.addEventListener('pointerleave', () => point(null));
+	ui.signal.addEventListener('abort', () => {
+		resize.disconnect();
+		clearTimeout(idle);
+		cancelAnimationFrame(flight);
+	}, { once: true });
 	// Kernel progress changes what an idle card offers.
 	kernelUpdates.addEventListener('change', () => look === 'off' && !preparing && paint(), { signal: ui.signal });
 	// The whole house's traffic today, proxied and direct, over the mode and the switch. A router
@@ -362,6 +441,7 @@ export async function overview(ui) {
 	const conn = h('div', { class: 'ow-map-panel' }, todayRow, ...(cat.primary ? [modes, ui.feedback(modes)] : []), action);
 	map.append(
 		world,
+		tip,
 		h('div', { class: 'ow-map-glow' }),
 		h('div', { class: 'ow-map-status' }, title, line, note, powerLine, repairLine, logLink),
 		...(running ? [stats] : []),

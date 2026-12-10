@@ -48,6 +48,14 @@
 	flex: 1;
 	overflow: hidden;
 	background: var(--ow-sea);
+	cursor: grab;
+	touch-action: pan-y;
+}
+.ow .ow-map[data-dragging] {
+	cursor: grabbing;
+}
+.ow :is(.ow-map-status, .ow-map-stats, .ow-map-panel) {
+	cursor: auto;
 }
 .ow .ow-map-svg {
 	position: absolute;
@@ -65,6 +73,32 @@
 	fill: var(--ow-place);
 	stroke: rgb(0 0 0 / 0.35);
 	stroke-width: 1;
+}
+.ow .ow-map-spot {
+	fill: var(--ow-place);
+	fill-opacity: 0.45;
+}
+.ow .ow-map-hit {
+	fill: transparent;
+}
+/* A place's name over it while the pointer rests on it. */
+.ow .ow-map-tip {
+	position: absolute;
+	transform: translate(-50%, calc(-100% - 12px));
+	padding: 4px 8px;
+	border-radius: 6px;
+	background: var(--ow-frost);
+	-webkit-backdrop-filter: blur(14px) saturate(1.6);
+	backdrop-filter: blur(14px) saturate(1.6);
+	box-shadow: 0 0 0 1px var(--ow-frost-line);
+	color: var(--ow-strong);
+	font-size: 12px;
+	line-height: 18px;
+	white-space: nowrap;
+	pointer-events: none;
+}
+.ow .ow-map-tip[hidden] {
+	display: none;
 }
 .ow :is(.ow-map-mark, .ow-map-halo)[data-tone='good'] {
 	fill: #00d492;

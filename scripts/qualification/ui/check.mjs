@@ -387,6 +387,41 @@ async function checkBootstrapWidth(browser, base) {
 		} finally { await page.close(); }
 	}
 }
+// The map follows a drag that starts on it, not one on the panels over it, and a few seconds later
+// goes back to the place; a place names itself under the pointer, with its nodes.
+async function checkMapMoves(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await page.goto(base);
+		await stateTitle(page, '全屋已保护').waitFor();
+		const land = () => page.locator('.ow-map-svg > g').first().getAttribute('transform');
+		const home = await land();
+		const panel = await page.locator('.ow-map-panel').boundingBox();
+		await page.mouse.move(panel.x + 12, panel.y + 12);
+		await page.mouse.down();
+		await page.mouse.move(panel.x + 160, panel.y + 12, { steps: 5 });
+		await page.mouse.up();
+		assert.equal(await land(), home, 'a drag on the frosted panel leaves the map');
+		const map = await page.locator('.ow-map').boundingBox();
+		const x = map.x + map.width * 0.15, y = map.y + map.height * 0.5;
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(x + 120, y + 40, { steps: 8 });
+		await page.mouse.up();
+		assert.notEqual(await land(), home, 'the map follows a drag');
+		const japan = page.locator('.ow-map-hit[data-label="日本 · 1 个节点"]');
+		const dot = await japan.boundingBox();
+		await page.mouse.move(dot.x + dot.width / 2, dot.y + dot.height / 2);
+		await page.locator('.ow-map-tip').getByText('日本 · 1 个节点', { exact: true }).waitFor();
+		assert.equal(await page.locator('.ow-map-hit[data-label="香港 · 1 个节点 · 当前出口"]').count(), 1, 'the marked place names itself as the way out');
+		await page.mouse.move(map.x + 4, map.y + map.height - 4);
+		await page.locator('.ow-map-tip').waitFor({ state: 'hidden' });
+		await page.waitForFunction((at) => document.querySelector('.ow-map-svg > g').getAttribute('transform') === at, home, { timeout: 8000 });
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
 // A wide screen adds columns rather than stretching a row: the home page's summaries take a row with
 // updates among them, subscriptions sit side by side, rule sets are tiles beside a 560 column of custom
 // rules, devices are cards, and a connection's details sit beside the table instead of over it.
@@ -2012,6 +2047,8 @@ try {
 	console.log('1280×900 the provider\'s own logo on 首页 and 订阅, its initial without one, passed');
 	await checkDarkOverview(browser, base);
 	console.log('1280×900 dark home: the red 断开, the frosted panel and legible map card text passed');
+	await checkMapMoves(browser, base);
+	console.log('1280×900 the map follows a drag on it, names a place under the pointer and goes back to the place passed');
 	await checkRedesign(browser, base);
 	console.log('1280×900 rail, pending count, device ways and records, rule from a connection, hit test, rule editor, test progress, paused follow, repair, local groups, providers and setup connect passed');
 	await checkSteadiness(browser, base);

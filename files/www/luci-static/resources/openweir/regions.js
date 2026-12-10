@@ -49,6 +49,8 @@ const table = [
 	['CN', '中国', 116.4, 39.9, '中国|大陆|回国|China'],
 ];
 const known = new Map(table.map(([code, name, lon, lat]) => [code, { code, name, lon, lat }]));
+// The places the table knows, for the map's spots.
+export const places = [...known.values()];
 const named = table.map(([code, , , , words]) => [code, new RegExp(words, 'i')]);
 const coded = new RegExp('(?:^|[^A-Za-z0-9])(' + [...known.keys(), 'UK', 'USA'].join('|') + ')(?:[^A-Za-z]|$)');
 const flag = /([\u{1F1E6}-\u{1F1FF}])([\u{1F1E6}-\u{1F1FF}])/u;
