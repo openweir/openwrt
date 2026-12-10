@@ -962,11 +962,13 @@ body:has(.ow-frame) {
 	white-space: nowrap;
 	text-decoration: none;
 }
-/* English names run longer: Subscriptions keeps inside the rail. */
-.ow:lang(en) .ow-rail-items > a {
-	width: 70px;
-	font-size: 10px;
-	letter-spacing: -0.1px;
+/* English names run longer: Subscriptions keeps inside the rail. A phone's pills size to their names. */
+@container (min-width: 651px) {
+	.ow:lang(en) .ow-rail-items > a {
+		width: 70px;
+		font-size: 10px;
+		letter-spacing: -0.1px;
+	}
 }
 .ow .ow-rail-items > a:hover {
 	color: var(--ow-text);

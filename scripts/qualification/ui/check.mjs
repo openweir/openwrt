@@ -454,8 +454,12 @@ async function checkEnglish(browser, base) {
 				await page.screenshot({ path: path.join(output, 'en-' + route + '-' + viewport.width + '.png'), fullPage: viewport.width < 650 });
 			}
 			assert.deepEqual(await rail(page).getByRole('link').allInnerTexts().then((all) => all.map((x) => x.replace(/\d+$/, '').trim())), ['Home', 'Subscriptions', 'Rules', 'Devices', 'Activity', 'Settings']);
-			if (viewport.width > 650)
-				assert.ok(await rail(page).getByRole('link').evaluateAll((links) => links.every((a) => a.scrollWidth <= a.clientWidth)), 'the English names fit the rail');
+			const crowded = await rail(page).getByRole('link').evaluateAll((links, pills) => links.filter((a, i) => {
+				const box = a.getBoundingClientRect(), next = links[i + 1]?.getBoundingClientRect();
+				const count = a.querySelector('.ow-count')?.getBoundingClientRect();
+				return a.scrollWidth > a.clientWidth || (count && count.right > box.right + 1) || (pills && next && box.right > next.left);
+			}).map((a) => a.textContent.trim()), viewport.width <= 650);
+			assert.deepEqual(crowded, [], viewport.width + ' the English names and counts fit their tabs');
 			await page.goto(base + '/?lang=zh_Hans#overview');
 			await rail(page).getByRole('link', { name: '首页', exact: true }).waitFor();
 			assert.deepEqual(errors, []);
