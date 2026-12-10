@@ -49,7 +49,7 @@ export function fixture(empty = false, preparing = false) {
 	// The second matches one long name, which has to wrap in the rules page's narrow column.
 	const customRules = [
 		{ id: 'rule-1', match: { domain_suffix: ['example.com', 'example.net'] }, target: '@direct', note: '工作网站' },
-		{ id: 'rule-2', match: { domain: ['mediaassetsdeliverynetworkforstreamingvideosegments.cdn.example.org'] }, target: 'group:watch' },
+		{ id: 'rule-2', match: { domain: ['mediaassetsdeliverynetworkforstreamingvideosegments.edgecachenodesacrosstheasiapacificregion.originshieldtier.cdn.example.org'] }, target: 'group:watch' },
 		{ id: 'rule-3', match: { ip_cidr: ['192.0.2.0/24'] }, target: '@reject', enabled: false },
 	];
 	const saved = { revision: 5, mode: 'smart', enabled: !empty, source: empty ? '' : 'p0', policy: empty ? {} : { rules: customRules }, choices: {} };
