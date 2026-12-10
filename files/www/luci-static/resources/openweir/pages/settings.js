@@ -154,7 +154,7 @@ async function environmentDialog(ui) {
 			if (!d.open) return;
 			d.head({ description: '没有检查完' });
 			list.replaceChildren();
-			ui.notify(diagnosticMessage(e.message), 'error', () => draw());
+			ui.notify(diagnosticMessage(e.message), 'error', () => draw(), d);
 		} finally {
 			done.textContent = '完成';
 			done.removeAttribute('data-working');

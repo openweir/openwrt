@@ -198,7 +198,7 @@ async function editRule(u, custom, index, source, isLocal) {
             const next = custom.slice();
             if (old) next[index] = rule;
             else next.unshift(rule);
-            await u.run('save_rules', { args: next, revision: u.status.intent.revision });
+            await saveRules(u, next);
             dialog.close();
             await u.refresh();
         },
@@ -357,11 +357,20 @@ function ruleSetList(u, source, primary, initial, hits) {
         u.h('p', { class: 'ow-muted ow-page-foot' }, '命中次数从本次启动算起，清空连接记录时归零'),
     );
 }
+// A change to the custom rules names the revision now current, so a node picked meanwhile does not
+// stop it; rules changed elsewhere since this page read them still do.
+function saveRules(u, list) {
+    const shown = JSON.stringify(u.status.intent.policy?.rules || []);
+    return u.write((saved) => {
+        if (JSON.stringify(saved.policy?.rules || []) !== shown) throw new Error('configuration revision changed');
+        return u.run('save_rules', { args: list, revision: saved.revision });
+    });
+}
 // What the user adds: custom rules, kept in their own order. A row is its handle, what it matches and
 // where it goes; moving, editing, turning off and deleting wait in ⋯.
 function customList(u, custom, source, local) {
     const save = async (list) => {
-        await u.run('save_rules', { args: list, revision: u.status.intent.revision });
+        await saveRules(u, list);
         await u.refresh();
     };
     const move = async (from, to) => {

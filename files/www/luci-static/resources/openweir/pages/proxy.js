@@ -3,9 +3,9 @@ import { regionOf } from '../regions.js';
 
 const kindName = { selector: '手选', urltest: '自动', loadbalance: '负载均衡', fallback: '故障转移' };
 const sorts = [['default', '默认顺序'], ['delay', '按延迟'], ['name', '按名称']];
-// The minutes since the last measurement, while it is from today.
+// The minutes since the last measurement, while it is from today; the router gives seconds.
 function since(t) {
-	const minutes = Math.floor((Date.now() - t) / 60000);
+	const minutes = Math.floor((Date.now() - t * 1000) / 60000);
 	if (!(t > 0) || minutes < 0 || minutes >= 1440) return '';
 	return minutes < 1 ? '刚刚测速' : minutes < 60 ? minutes + ' 分钟前测速' : Math.floor(minutes / 60) + ' 小时前测速';
 }
@@ -149,6 +149,9 @@ export function groupPanel(ui, cat, net, changed) {
 	const unmeasurable = 'URL 测速需要先连接；可在设置里改用 TCP';
 	const reason = h('small', { class: 'ow-disabled-reason ow-phone-only', hidden: true }, unmeasurable);
 	const stamp = h('small', { class: 'ow-num' });
+	const avatar = primary?.kind === 'platform' ? logo(28) : h('span', { class: 'ow-avatar' }, Array.from(primary?.name || '订')[0]),
+		title = h('span', { class: 'ow-panel-title' }, h('strong', {}, primary?.name || primary?.source || '当前订阅'), stamp);
+	testAll.append(icon('bolt', 14), '测速');
 	// 刚刚测速 turns into minutes as they pass.
 	ui.poll(() => {
 		if (!probeJob) drawHead();
@@ -157,15 +160,17 @@ export function groupPanel(ui, cat, net, changed) {
 		const done = probeJob ? [...probeJob.candidates].filter((id) => !pending(id)).length : 0;
 		const total = probeJob?.candidates.size || 0;
 		const last = Math.max(0, ...Object.values(net.speeds).map((s) => s?.latency?.measured_at || 0));
-		const avatar = primary?.kind === 'platform' ? logo(28) : h('span', { class: 'ow-avatar' }, Array.from(primary?.name || '订')[0]);
-		testAll.replaceChildren(icon('bolt', 14), '测速');
 		testAll.disabled = !canMeasure();
 		testAll.title = canMeasure() ? '' : unmeasurable;
 		stamp.textContent = probeJob ? '正在测速 ' + done + ' / ' + total : [nodes.length + ' 个节点', since(last)].filter(Boolean).join(' · ');
 		reason.hidden = canMeasure() || !!probeJob;
-		head.replaceChildren(avatar,
-			h('span', { class: 'ow-panel-title' }, h('strong', {}, primary?.name || primary?.source || '当前订阅'), stamp),
-			probeJob ? cancel : testAll);
+		// 测速 and 取消 take each other's place, and the focus with it.
+		const action = probeJob ? cancel : testAll;
+		if (head.lastChild !== action) {
+			const focused = document.activeElement === testAll || document.activeElement === cancel;
+			head.replaceChildren(avatar, title, action);
+			if (focused) action.focus({ preventScroll: true });
+		}
 		progress.hidden = !probeJob;
 		if (probeJob) {
 			progress.setAttribute('aria-valuenow', String(done));
@@ -453,11 +458,11 @@ export async function localGroupDialog(ui, id = '') {
 		existing = policy.groups || [];
 	const g = existing.find((x) => x.id === id) || null;
 	const ready = ui.sources.filter((x) => x.ready);
-	const [lists, speeds] = await Promise.all([
-		Promise.all(ready.map((s) => pages(ui, s.source, 'nodes').then((list) => list.filter((n) => n.availability !== 'unsupported').map((n) => ({ s, n }))))),
-		ui.rpc('latencies', { method: 'url' }).catch(() => ({})),
-	]);
-	const all = lists.flat();
+	// Subscriptions are read one after another: each read parses one on the router.
+	const latencies = ui.rpc('latencies', { method: 'url' }).catch(() => ({}));
+	const all = [];
+	for (const s of ready) for (const n of await pages(ui, s.source, 'nodes')) if (n.availability !== 'unsupported') all.push({ s, n });
+	const speeds = await latencies;
 	const title = h('input', { required: true, maxlength: 128, placeholder: '例如 游戏加速' }),
 		kind = select('类型', localKinds, 'selector', () => counted()),
 		hint = h('small', {}),

@@ -249,7 +249,8 @@ function review(u, result) {
 // version opens its review in place. Without one, or while 全部更新 queues reviews (present), the
 // review opens over the page. A change ({replacement_url, rules}) is a link or routing choice the
 // update is read with: the router saves it with the update it applies, and only then.
-export async function importSource(u, source, content, feedback, confirmation, change, present) {
+// Asked from a dialog (within), the review and what the update found take that dialog's place.
+export async function importSource(u, source, content, feedback, confirmation, change, present, within = null) {
     const previous = (u.sources || []).some((s) => s.source === source && s.ready);
     if (feedback) {
         feedback.hidden = false;
@@ -275,14 +276,14 @@ export async function importSource(u, source, content, feedback, confirmation, c
                     ? '以下规则无法用于本次配置。确认后将跳过这些条目，保留其余分流规则和策略组。'
                     : (name ? name + ' · ' : '') + '自动更新取到了新版本。确认前，节点和规则保持现在的版本。',
                 r.retains_routing ? '保留其余分流并应用' : '应用此版本',
-                () => importSource(u, source, content, feedback, r.confirmation_id, change),
+                () => importSource(u, source, content, feedback, r.confirmation_id, change, undefined, within),
                 {
                     tone: 'primary',
                     later: '稍后',
                     size: '',
                     question: false,
                     stay: true,
-                    within: present ? null : document.activeElement?.closest?.('dialog.ow-modal[open]'),
+                    within: present ? null : within,
                     detail: u.h('div', { class: 'ow-stack' },
                         r.notices?.some(missingRejectRule)
                             ? u.h('div', { class: 'ow-banner ow-sm', 'data-tone': 'warning' }, u.h('span', { class: 'ow-banner-text' }, '此次变更会跳过拦截规则，原本由它拦截的流量会继续匹配其余规则和兜底出口'))
@@ -304,8 +305,7 @@ export async function importSource(u, source, content, feedback, confirmation, c
             }
             if (feedback) feedback.textContent = message;
             // From inside a dialog, what the update found takes its place until 返回.
-            const within = !present && document.activeElement?.closest?.('dialog.ow-modal[open]');
-            if (within) {
+            if (!present && within?.open) {
                 const view = u.swap(within, { title: message, content: (back) => [review(u, r), u.foot(u.button('返回', () => back()))] });
                 within.addEventListener('close', () => view.settle(false), { once: true });
                 await view.ended;
@@ -437,7 +437,7 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
             return;
         }
         const grid = u.h('div', { class: 'ow-providers', role: 'radiogroup', 'aria-label': '服务商' });
-        const draw = () => grid.replaceChildren(...providers
+        const fillGrid = () => grid.replaceChildren(...providers
             .filter((p) => !query || (p.name + ' ' + p.url).toLowerCase().includes(query))
             .map((p) => {
                 const origin = new URL(p.url).origin, done = added.has(origin);
@@ -454,6 +454,24 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
                 card.addEventListener('dblclick', () => next.click());
                 return card;
             }));
+        // One stop in the tab order, the chosen card or the first; the arrow keys pick another.
+        const enabled = () => [...grid.querySelectorAll('[role="radio"]:not(:disabled)')];
+        const roving = () => {
+            const cards = enabled(), on = cards.find((c) => c.getAttribute('aria-checked') === 'true') || cards[0];
+            for (const c of grid.querySelectorAll('[role="radio"]')) c.tabIndex = c === on ? 0 : -1;
+        };
+        grid.addEventListener('keydown', (e) => {
+            const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+            if (!step) return;
+            const cards = enabled(), at = cards.indexOf(document.activeElement);
+            if (at < 0 || !cards.length) return;
+            e.preventDefault();
+            cards[(at + step + cards.length) % cards.length].click();
+        });
+        const draw = () => {
+            fillGrid();
+            roving();
+        };
         draw();
         const search = !extra && providers.length > 4
             ? u.h('input', { type: 'search', placeholder: '搜索服务商', 'aria-label': '搜索服务商', value: query })
@@ -561,7 +579,7 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
             try {
                 for (const r of chosen) {
                     progress.hidden = false;
-                    if (await importSource(u, data.sources[r.i], '', progress)) ok.push(data.sources[r.i]);
+                    if (await importSource(u, data.sources[r.i], '', progress, undefined, undefined, undefined, d)) ok.push(data.sources[r.i]);
                     else return;
                 }
             } finally {
@@ -695,7 +713,7 @@ export function reimport(u, source, feedback) {
     let submit;
     const f = filePicker(u, (item) => { if (submit) submit.disabled = !item; });
     const body = form(u, [f.node], '导入', async () => {
-        const ok = await importSource(u, source, await f.text(), feedback);
+        const ok = await importSource(u, source, await f.text(), feedback, undefined, undefined, undefined, dialog);
         dialog.close();
         if (ok) await u.refresh();
     }, { cancel: u.button('取消', () => dialog.close()) });
@@ -767,7 +785,7 @@ export function onboarding(u, checks) {
     async function add(config, content) {
         await write(u, 'configure', { config });
         changed = true;
-        if (await importSource(lasting, config.id, content)) await imported(config.id);
+        if (await importSource(lasting, config.id, content, undefined, undefined, undefined, undefined, d)) await imported(config.id);
     }
     const linkID = 'src-' + ids(), fileID = 'src-' + ids();
     function linkStep() {
@@ -882,7 +900,7 @@ export function onboarding(u, checks) {
             for (const x of steps.slice(1)) x.stop();
             heading.textContent = '没有连上';
             foot.replaceChildren(u.button('关闭', () => d.close()), u.button('重试', () => connect(), 'ow-primary'));
-            u.notify(diagnosticMessage(e.message), 'error');
+            u.notify(diagnosticMessage(e.message), 'error', null, d);
             return;
         }
         await checked();
@@ -965,7 +983,7 @@ async function editSource(u, s, agents) {
             await write(u, 'rollback', { source: s.source });
             await u.refresh();
         },
-        { tone: 'primary' },
+        { tone: 'primary', within: dialog },
     ), 'ow-text');
     const dialog = u.dialog('编辑订阅', form(u, controls, '保存', async () => {
         const content = file && switched() ? await file.text() : '';
@@ -983,7 +1001,7 @@ async function editSource(u, s, agents) {
             ...(s.kind === 'external' && nextURL !== previousURL ? { replacement_url: nextURL } : {}),
             ...(switched() ? { rules: routingValue } : {}),
         };
-        if (Object.keys(change).length && !(await importSource(u, s.source, content, undefined, undefined, change))) {
+        if (Object.keys(change).length && !(await importSource(u, s.source, content, undefined, undefined, change, undefined, dialog))) {
             // Cancelled or not applied: the editor shows the routing still in use.
             pick(s.rules || '');
             return;
@@ -1023,7 +1041,7 @@ function useSource(u, s, current) {
         '设为当前',
         async () => {
             if (!s.ready && !(await importSource(u, s.source))) return false;
-            await u.run('source', { source: s.source, revision: u.status.intent.revision });
+            await u.write((saved) => u.run('source', { source: s.source, revision: saved.revision }));
             await u.refresh();
             u.toast('已设为当前订阅', (s.name || '订阅') + ' · 设备已重新连接');
         },

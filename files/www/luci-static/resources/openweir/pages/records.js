@@ -451,20 +451,11 @@ export async function records(ui) {
 		drawer.hidden = false;
 		drawer.focus({ preventScroll: true });
 	}
-	// The newest 100 first; when there are more, the rest of the 512 the router keeps come together.
+	// The router keeps 512 records and gives them in one read: pages of a list that moves between
+	// reads would repeat or skip rows at their edges.
 	async function readRows(current = () => true) {
-		const read = (offset) => ui.rpc(ui.page, { offset, limit: Math.min(100, 512 - offset) }).then((data) => data.items || []);
-		const first = await read(0);
-		if (ui.signal.aborted || !current()) return [];
-		if (first.length < 100) return first;
-		const rest = await Promise.all([100, 200, 300, 400, 500].map(read));
-		if (ui.signal.aborted || !current()) return [];
-		const rows = [...first];
-		for (const items of rest) {
-			rows.push(...items);
-			if (items.length < 100) break;
-		}
-		return rows;
+		const data = await ui.rpc(ui.page, { offset: 0, limit: 512 });
+		return ui.signal.aborted || !current() ? [] : data.items || [];
 	}
 	const timeOf = (v) => v.time ?? v.created_at ?? 0;
 	async function update() {

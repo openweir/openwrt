@@ -134,12 +134,12 @@ export function mount(root, invoke) {
 			throw new Error(v?.error || '路由器未返回结果');
 		return v;
 	};
-	// The banner under the page's head says what happened; while a dialog is open its error goes to
-	// the warning bar at the top of the dialog instead, with 重试 when the press that failed can run again.
-	const notify = (message, tone = 'error', retry = null) => {
+	// The banner under the page's head says what happened. An error of a dialog's own action goes to
+	// the warning bar at the top of that dialog instead, with 重试 when the press that failed can run
+	// again; what happens in the background stays on the page.
+	const notify = (message, tone = 'error', retry = null, within = null) => {
 		if (disconnected) return;
-		const open = [...root.querySelectorAll('dialog[open]')].pop();
-		const target = (tone === 'error' && open?.querySelector('.ow-modal-status')) || alert;
+		const target = (tone === 'error' && within?.open && within.querySelector('.ow-modal-status')) || alert;
 		if (target !== alert && retry) target.replaceChildren(h('span', { class: 'ow-banner-text' }, String(message)), button('重试', retry));
 		else target.textContent = String(message);
 		target.hidden = false;
@@ -192,7 +192,7 @@ export function mount(root, invoke) {
 		if (line?.isConnected) {
 			say(line, message, { control });
 			keep(line, message, 'error');
-		} else notify(message, 'error', open && control.isConnected && !control.closest('.ow-modal-head') ? () => control.isConnected && control.click() : null);
+		} else notify(message, 'error', open && control.isConnected && !control.closest('.ow-modal-head') ? () => control.isConnected && control.click() : null, open);
 	}
 	// After an action re-rendered the page, its outcome goes to the line now registered under the
 	// first key the page has; a key registered as covered means the page already shows it.
@@ -254,14 +254,19 @@ export function mount(root, invoke) {
 		const d = el.closest('dialog.ow-modal');
 		return !!d && el.closest('.ow-modal-foot, .ow-modal-head') !== null && !!d.querySelector('.ow-modal-foot [aria-busy="true"]') && !el.hasAttribute('aria-busy');
 	};
+	let saying = 0;
 	// A dialog's head: the back arrow of a flow's later steps, the title, a line under it or the flow's
 	// steps, and × unless the dialog asks a question.
 	function dialogHead(d, { title, description = '', steps = null, back = null, question = false }) {
-		const text = h('div', {}, h('h2', {}, title),
+		// What a question says it will do is read with its title.
+		const said = description && h('p', { id: 'ow-said-' + ++saying }, description);
+		if (said) d.setAttribute('aria-describedby', said.id);
+		else d.removeAttribute('aria-describedby');
+		const text = h('div', {}, h('h2', { tabindex: '-1' }, title),
 			steps && h('div', { class: 'ow-steps' },
 				h('span', { 'aria-hidden': 'true' }, ...Array.from({ length: steps.of }, (_, i) => h('i', { class: i < steps.at ? 'on' : null }))),
 				h('span', {}, '第 ' + steps.at + ' 步，共 ' + steps.of + ' 步' + (steps.name ? ' · ' + steps.name : ''))),
-			description && h('p', {}, description));
+			said);
 		const head = h('div', { class: 'ow-modal-head' });
 		if (back) {
 			const b = button('', back, 'ow-back');
@@ -293,12 +298,18 @@ export function mount(root, invoke) {
 		d.append(grip, head, watchBody(h('div', { class: 'ow-modal-body' }, h('p', { class: 'ow-modal-status', role: 'alert', hidden: true }), body)));
 		d.grip = grip;
 		// A new head for the next step; the focus it held moves to the dialog, or to the new 返回.
+		// A new head for the next step; the focus it held moves to the new 返回, and focus the step's
+		// change dropped, with the button that was pressed, goes to the new step's title.
 		d.head = (options) => {
 			const held = head.contains(document.activeElement);
 			const next = dialogHead(d, { title, ...options });
 			head.replaceWith(next);
 			head = next;
-			if (held) (next.querySelector('.ow-back') || d).focus();
+			if (held) (next.querySelector('.ow-back') || next.querySelector('h2')).focus();
+			requestAnimationFrame(() => {
+				const at = document.activeElement;
+				if (d.open && (!at || at === document.body || !d.contains(at))) next.querySelector('h2')?.focus();
+			});
 		};
 		// Opened, the dialog itself takes the focus: Tab goes on to its controls.
 		d.setAttribute('autofocus', '');
@@ -368,13 +379,16 @@ export function mount(root, invoke) {
 	function swap(within, { title, description = '', question = false, content }) {
 		const kept = [...within.childNodes],
 			asker = document.activeElement,
-			named = within.getAttribute('aria-label');
+			named = within.getAttribute('aria-label'),
+			described = within.getAttribute('aria-describedby');
 		let settle;
 		const ended = new Promise((resolve) => (settle = resolve));
 		const back = (value = false) => {
 			within.replaceChildren(...kept);
 			within.removeAttribute('data-asking');
 			within.setAttribute('aria-label', named);
+			if (described) within.setAttribute('aria-describedby', described);
+			else within.removeAttribute('aria-describedby');
 			within.removeEventListener('cancel', esc);
 			(asker?.isConnected ? asker : within).focus();
 			settle(value);
@@ -398,7 +412,7 @@ export function mount(root, invoke) {
 	// back. Asked from inside a dialog, the question takes that dialog's place, still without ×, and
 	// 取消 or Esc go back to it; once the action ran the dialog closes, or with stay comes back. later
 	// names the way out, such as 稍后; detail is shown above the foot. Resolves whether the action ran.
-	function confirm(title, text, label, handler, { tone = 'danger', detail = null, later = '取消', size = 's', question = true, stay = false, within = document.activeElement?.closest?.('dialog.ow-modal[open]') } = {}) {
+	function confirm(title, text, label, handler, { tone = 'danger', detail = null, later = '取消', size = 's', question = true, stay = false, within = null } = {}) {
 		let accepted = false;
 		const act = (done) => button(label, async () => {
 			accepted = (await handler()) !== false;
@@ -491,7 +505,10 @@ export function mount(root, invoke) {
 					e.preventDefault();
 					e.stopPropagation();
 					close();
-				} else if (e.key === 'Tab') close(false);
+				} else if (e.key === 'Tab') {
+					// Back on its button, the Tab goes on from there.
+					close();
+				}
 			});
 			(t.closest('dialog[open]') || root).append(list);
 			openMenus.add(close);
@@ -581,8 +598,14 @@ export function mount(root, invoke) {
 		}
 		// 活动 opens the tab last shown.
 		if (activity.has(page)) items.querySelector('a[data-page="connections"]').href = '#' + page;
-		// On a phone the pills scroll sideways; the current one stays in view.
-		items.querySelector('a[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		// On a phone the pills scroll sideways: another page brings its pill into view, moving the row
+		// of pills only, never the page.
+		const pill = items.querySelector('a[aria-current]');
+		if (pill && drawn !== page && items.scrollWidth > items.clientWidth) {
+			const r = pill.getBoundingClientRect(), row = items.getBoundingClientRect();
+			if (r.left < row.left) items.scrollLeft -= row.left - r.left + 16;
+			else if (r.right > row.right) items.scrollLeft += r.right - row.right + 16;
+		}
 		pane.classList.toggle('ow-flush', page === 'overview');
 		main.setAttribute('aria-busy', 'true');
 		// Another page shows a bar while it loads, over the old one, which takes no more presses.
@@ -699,14 +722,19 @@ export function mount(root, invoke) {
 			// The router's state, read every few seconds: a new phase, saved settings or repairs redraw
 			// the page, unless a dialog is open over it. each(st) sees every read, steady(st) the reads
 			// that change none of these.
+			// A node picked, here, elsewhere or by failover, changes the revision and the choices but no
+			// setting: the page follows it in place.
+			const settings = (saved) => JSON.stringify({ ...saved, revision: 0, choices: null });
 			ui.watch = ({ each, steady } = {}, interval = 2500) => ui.poll(async () => {
 				const st = await rpc('status');
 				if (controller.signal.aborted) return;
 				each?.(st);
-				if (st.phase !== status.phase || st.saved.revision !== status.saved.revision || String(st.repair || '') !== String(status.repair || '')) {
+				if (st.phase !== status.phase || settings(st.saved) !== settings(status.saved) || String(st.repair || '') !== String(status.repair || '')) {
 					if (!root.querySelector('dialog[open]')) await render();
 					return;
 				}
+				status.saved.revision = st.saved.revision;
+				status.saved.choices = st.saved.choices;
 				await steady?.(st);
 			}, interval);
 			const content = await views[page][1](ui);

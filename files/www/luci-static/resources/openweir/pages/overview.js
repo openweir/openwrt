@@ -476,7 +476,7 @@ function checksCard(ui, running) {
 		}
 	}
 	const check = ui.button('检测', () => follow(ui.memory.checking ||= ui.run('health_check', {})
-		.then((res) => { ui.memory.checks = { since: ui.status.running_since, result: res }; })
+		.then((res) => { ui.memory.checks = { since: ui.status.running_since, result: res, at: Date.now() }; })
 		.finally(() => { ui.memory.checking = null; })), 'ow-sm');
 	check.dataset.focusKey = 'checks';
 	check.disabled = !running;
@@ -484,9 +484,21 @@ function checksCard(ui, running) {
 	if (!running) check.title = '连接后可以检测';
 	head.append(check);
 	const reason = !running && h('small', { class: 'ow-disabled-reason ow-phone-only' }, '连接后可以检测');
+	// The head says how long ago the last check ran, and ages with it.
+	const age = () => {
+		const minutes = Math.floor((Date.now() - (ui.memory.checks?.at || 0)) / 60000);
+		return minutes < 1 ? '刚刚' : minutes < 60 ? minutes + ' 分钟前' : minutes < 1440 ? Math.floor(minutes / 60) + ' 小时前' : '';
+	};
+	let shown = false;
+	const label = (busy) => {
+		const when = shown && !busy && age();
+		head.firstChild.textContent = when ? '连通性 · ' + when : '连通性';
+	};
+	ui.poll(() => label(!!ui.memory.checking), 30000);
 	function draw(busy = false) {
 		const v = ui.memory.checks?.since === ui.status.running_since && running ? ui.memory.checks?.result : null;
-		head.firstChild.textContent = v && !busy ? '连通性 · 刚刚' : '连通性';
+		shown = !!v;
+		label(busy);
 		probes.replaceChildren(...probeNames.map(([k, n]) => {
 			const r = v?.[k];
 			const state = busy && k !== 'core' ? 'busy' : r ? (r.ok ? 'good' : 'bad') : k === 'core' && running ? 'good' : '';

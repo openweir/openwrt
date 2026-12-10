@@ -283,12 +283,22 @@ export async function pages(ui, source, action) {
 		if (ui.signal?.aborted) throw new DOMException('页面已切换', 'AbortError');
 		return ui.rpc('subscription_read', { action, args: { source, offset, limit: 256 } }).then((r) => r.data);
 	};
-	// The first page says how many there are; the rest are read together.
+	// The first page says how many there are; the rest come two at a time, as each read starts a
+	// process on the router that parses the subscription.
 	const first = await read(0);
 	if (first.items.length < 256 || first.items.length >= first.total) return first.items;
-	const rest = [];
-	for (let offset = 256; offset < first.total; offset += 256) rest.push(read(offset));
-	return [first, ...(await Promise.all(rest))].flatMap((d) => d.items);
+	const offsets = [];
+	for (let offset = 256; offset < first.total; offset += 256) offsets.push(offset);
+	const rest = new Array(offsets.length);
+	let next = 0;
+	const worker = async () => {
+		while (next < offsets.length) {
+			const at = next++;
+			rest[at] = await read(offsets[at]);
+		}
+	};
+	await Promise.all([worker(), worker()]);
+	return [first, ...rest].flatMap((d) => d.items);
 }
 
 const diagnosticText = {
@@ -527,6 +537,7 @@ const errorText = {
     'control unavailable': '内核控制接口不可用',
     'core credential unavailable': '内核控制凭据不可用',
     'core did not confirm saved group selection': '内核未确认已保存的节点选择',
+    'core returned another member': '内核选中了组里的另一个节点',
     'core exited during startup': '内核在启动过程中退出',
     'core group unavailable': '无法读取内核运行用户组 nogroup',
     'core selection unavailable': '无法读取内核的节点选择',
@@ -557,6 +568,7 @@ const errorText = {
     'invalid private core work directory': '内核工作目录无效',
     'invalid rule provider digest': '规则集文件校验失败',
     'local core control unavailable': '本地内核控制接口不可用',
+    'local core did not confirm the selection': '内核没有确认这次切换',
     'local core DNS answer unavailable': '内核 DNS 没有应答',
     'local proxy listener unavailable': '内核代理端口不可用',
     'local proxy negotiation failed': '内核代理握手失败',
