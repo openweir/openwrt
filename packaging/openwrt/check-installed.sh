@@ -125,7 +125,10 @@ FETCH
    opkg remove "$name"
    # The old package must own its optional dependencies for this test. An
    # explicit opkg install of all old dependencies hides the orphan removal.
-   opkg install /tmp/openweir-baseline/*.ipk
+   # They are downloaded first, with retries, and the install takes them from that cache.
+   mkdir -p /tmp/opkg-cache
+   from_feeds opkg --cache /tmp/opkg-cache --download-only install /tmp/openweir-baseline/*.ipk
+   opkg --cache /tmp/opkg-cache install /tmp/openweir-baseline/*.ipk
    opkg list-installed | awk -v pkg="$name" '$1!=pkg' | sort >/tmp/baseline-packages
    opkg install /tmp/verified-feed/*.ipk
    opkg list-installed | awk -v pkg="$name" '$1!=pkg' | sort >/tmp/other-packages
