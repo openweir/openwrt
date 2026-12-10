@@ -24,11 +24,16 @@ func TestConntrackDumpCountsALoopbackConnection(t *testing.T) {
 	}
 	// A namespace tracks connections only once a rule asks for their state.
 	name := "ow_ct_" + strconv.Itoa(os.Getpid())
-	rules := "table inet " + name + " { chain out { type filter hook output priority 0; ct state established accept; } }"
-	if out, e := exec.Command("nft", rules).CombinedOutput(); e != nil {
-		t.Fatal(string(out))
-	}
 	defer exec.Command("nft", "delete", "table", "inet", name).Run()
+	for _, rule := range [][]string{
+		{"add", "table", "inet", name},
+		{"add", "chain", "inet", name, "out", "{ type filter hook output priority 0; }"},
+		{"add", "rule", "inet", name, "out", "ct", "state", "established", "accept"},
+	} {
+		if out, e := exec.Command("nft", rule...).CombinedOutput(); e != nil {
+			t.Fatal(string(out))
+		}
+	}
 	if e := os.WriteFile("/proc/sys/net/netfilter/nf_conntrack_acct", []byte("1"), 0); e != nil {
 		t.Fatal(e)
 	}
