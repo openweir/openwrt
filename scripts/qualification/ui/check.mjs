@@ -372,6 +372,18 @@ async function checkBootstrapWidth(browser, base) {
 			const size = viewport.width + '×' + viewport.height;
 			assert.ok(home.width === 940 && home.beside && home.inside <= 0 && home.window <= 0 && home.scrollbar === 'auto', size + ' home in 940 px: ' + JSON.stringify(home));
 			await page.screenshot({ path: path.join(output, '首页-940-' + viewport.height + '.png') });
+			// The state and its line keep clear of the session's traffic, in either language.
+			for (const lang of ['zh-CN', 'en']) {
+				await page.goto(base + '/?narrow&lang=' + lang);
+				await page.locator('.ow-map-stats').waitFor();
+				const clear = await page.evaluate(() => {
+					const line = document.querySelector('.ow-map-line'), stats = document.querySelector('.ow-map-stats').getBoundingClientRect();
+					return line.getBoundingClientRect().left + line.scrollWidth <= stats.left;
+				});
+				assert.ok(clear, size + ' ' + lang + ' the state line keeps clear of the session traffic');
+			}
+			await page.goto(base + '/?narrow');
+			await stateTitle(page, '全屋已保护').waitFor();
 			await page.evaluate(() => { window.slow = 300; });
 			const before = await page.locator('.ow-home').boundingBox();
 			await rail(page).getByRole('link', { name: '订阅', exact: true }).click();
