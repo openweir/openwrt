@@ -801,7 +801,7 @@ async function checkInPlace(browser, base) {
 		await page.clock.runFor(6000);
 		assert.ok(await land.evaluate((el) => el.isConnected), 'a node picked does not redraw the page');
 		assert.equal(await reads(), before, 'a node picked reads no subscription again');
-		await page.locator('.ow-map-node').getByText('日本 02', { exact: true }).waitFor();
+		await page.locator('.ow-map-status').filter({ hasText: '日本 02 · 出口 IP' }).waitFor();
 		// A node switch the core answers with another member reads in Chinese.
 		await page.evaluate(() => { window.model.controls.fail = { select_node: 'core returned another member' }; });
 		await panel.getByRole('button', { name: /^香港 01/ }).click();
@@ -1374,8 +1374,11 @@ try {
 		await actionShows(page, '断开', { danger: true });
 		const modes = page.getByRole('group', { name: '代理模式' });
 		await modes.getByRole('button', { name: '直连', exact: true }).click();
-		await page.locator('.ow-map-node').getByText('全屋直连', { exact: true }).waitFor();
 		await stateTitle(page, '直连模式').waitFor();
+		// Over the switch, the whole house's traffic today, whatever the mode.
+		const day = page.locator('.ow-map-today');
+		assert.equal(await day.locator('strong').textContent(), '今日 6.8 GB');
+		assert.equal(await day.locator('small').textContent(), '↓ 6.5 GB · ↑ 307.2 MB · 在线 2 台');
 		await actionShows(page, '断开', { danger: true });
 		await modes.getByRole('button', { name: '智能', exact: true }).click();
 		await stateTitle(page, '全屋已保护').waitFor();
@@ -1494,8 +1497,7 @@ try {
 		await panel.getByRole('button', { name: /香港 01/ }).getByText('12 ms').waitFor();
 		await panel.getByRole('button', { name: /日本 02/ }).click();
 		await page.waitForFunction(() => window.model.choices['@global']?.saved.endsWith('2'));
-		// The choice moves the map: the node over the switch follows it.
-		await page.locator('.ow-map-node strong').filter({ hasText: '日本 02' }).waitFor();
+		await panel.getByRole('button', { name: /日本 02/, pressed: true }).waitFor();
 		await go(page, '设置');
 		await page.getByRole('group', { name: '测速方式' }).getByRole('button', { name: 'URL' }).click();
 		await go(page, '首页');

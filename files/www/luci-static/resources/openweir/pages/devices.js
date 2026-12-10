@@ -7,7 +7,7 @@ const wayName = Object.fromEntries(ways);
 const ownWay = (policy, d) => policy.devices?.find((r) => r.address.toLowerCase() === d.mac.toLowerCase())?.target || '';
 export const deviceWay = (policy, d) => ownWay(policy, d) || (policy.default_direct ? '@direct' : '@proxy');
 // The router adds up each device's traffic from the viewer's midnight, this long ago.
-const sinceMidnight = () => {
+export const sinceMidnight = () => {
 	const now = new Date();
 	return now - new Date(now.getFullYear(), now.getMonth(), now.getDate());
 };

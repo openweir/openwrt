@@ -1,10 +1,10 @@
-import { h, fill, planExpired, icon, bytes, day, segment, modeNames, say, hush, attach, diagnosticMessage, regionBadge, latencyTone, protocolNames, probeMethod } from '../dom.js';
+import { h, fill, planExpired, icon, bytes, day, segment, modeNames, say, hush, attach, diagnosticMessage, probeMethod } from '../dom.js';
 import { region, regionOf } from '../regions.js';
 import { worldMap } from '../map.js';
 import { installLatest, kernelSummary, watchKernel } from './versions.js';
 import { onboarding } from './sources.js';
 import { groupPanel, emptyPanel, router } from './proxy.js';
-import { deviceWay } from './devices.js';
+import { deviceWay, sinceMidnight } from './devices.js';
 import { focusKeys } from './settings.js';
 import { firewallDetails, conflictRow, storageRow } from './environment.js';
 
@@ -55,9 +55,11 @@ export async function overview(ui) {
 	const intent = ui.status.intent,
 		running = ui.status.phase === 'running';
 	const method = probeMethod();
-	const [prefs, devices, initialKernel, cat, picks, speeds, live, firstTraffic] = await Promise.all([
+	const today = () => ui.rpc('device_traffic', { today: sinceMidnight() }).catch(() => null);
+	const [prefs, devices, firstDay, initialKernel, cat, picks, speeds, live, firstTraffic] = await Promise.all([
 		ui.rpc('network_preferences'),
 		ui.rpc('devices').catch(() => ({ unavailable: true, items: [] })),
+		today(),
 		ui.kernelStatus(),
 		ui.catalog(),
 		ui.rpc('groups').catch(() => ({})),
@@ -338,28 +340,26 @@ export async function overview(ui) {
 	ui.signal.addEventListener('abort', () => resize.disconnect(), { once: true });
 	// Kernel progress changes what an idle card offers.
 	kernelUpdates.addEventListener('change', () => look === 'off' && !preparing && paint(), { signal: ui.signal });
-	// The node the house goes out through, over the mode and the switch.
-	const nodeRow = h('div', { class: 'ow-map-node' });
-	function drawNode() {
-		nodeId = exitNode();
-		const node = byId.get(nodeId);
-		const sample = net.speeds[nodeId];
-		if (intent.mode === 'direct') {
-			nodeRow.replaceChildren(h('div', {}, h('strong', {}, '全屋直连'), h('small', {}, '规则和节点保持不变')));
-			return;
-		}
-		fill(nodeRow, regionBadge(regionOf(node?.name)),
-			h('div', {},
-				h('strong', {}, node?.name || entryName || '尚未选择节点'),
-				h('small', {}, ...dotted(entryName, protocolNames[node?.protocol] || node?.protocol,
-					sample?.latency && h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample) }, sample.latency.delay_ms + ' ms')))));
+	// The whole house's traffic today, proxied and direct, over the mode and the switch. A router
+	// that keeps no counts leaves it out.
+	const todayRow = h('div', { class: 'ow-map-today' });
+	function drawToday(day) {
+		todayRow.hidden = !day?.counted;
+		if (!day?.counted) return;
+		const all = Object.values(day.devices || {});
+		const up = all.reduce((n, d) => n + d.up, 0), down = all.reduce((n, d) => n + d.down, 0);
+		fill(todayRow, h('strong', {}, '今日 ' + bytes(up + down)), h('small', {}, ...dotted('↓ ' + bytes(down), '↑ ' + bytes(up), '在线 ' + online + ' 台')));
 	}
-	drawNode();
+	drawToday(firstDay);
+	ui.poll(async () => {
+		const day = await today();
+		if (day && !ui.signal.aborted) drawToday(day);
+	}, 10000);
 	const modes = focusKeys(segment(ui, '代理模式', modeNames, intent.mode, async (mode) => {
 		await ui.write((saved) => ui.run('mode', { mode, revision: saved.revision }));
 		await ui.refresh();
 	}, { full: true }), 'mode');
-	const conn = h('div', { class: 'ow-map-panel' }, ...(cat.primary ? [nodeRow, modes, ui.feedback(modes)] : []), action);
+	const conn = h('div', { class: 'ow-map-panel' }, todayRow, ...(cat.primary ? [modes, ui.feedback(modes)] : []), action);
 	map.append(
 		world,
 		h('div', { class: 'ow-map-glow' }),
@@ -390,7 +390,7 @@ export async function overview(ui) {
 		});
 	}
 	const panel = cat.primary ? groupPanel(ui, cat, net, () => {
-		drawNode();
+		nodeId = exitNode();
 		drawMap();
 		timer();
 	}) : emptyPanel(ui, ui.sources.some((s) => !s.revoked));
@@ -415,8 +415,9 @@ export async function overview(ui) {
 	if (cat.primary) {
 		net.changed = () => {
 			panel.redraw();
-			drawNode();
+			nodeId = exitNode();
 			drawMap();
+			timer();
 		};
 		ui.poll(() => net.update(), 4500);
 	}

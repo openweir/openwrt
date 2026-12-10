@@ -182,23 +182,12 @@
 	background: var(--ow-frost-on);
 	box-shadow: var(--ow-chosen-shadow);
 }
-.ow .ow-map-panel .ow-region {
-	background: var(--ow-frost-tile);
-	box-shadow: inset 0 0 0 1px var(--ow-frost-ring);
-}
-.ow .ow-map-node {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	min-width: 0;
-}
-.ow .ow-map-node > div {
+.ow .ow-map-today {
 	display: grid;
 	gap: 1px;
-	flex: 1;
 	min-width: 0;
 }
-.ow .ow-map-node strong {
+.ow .ow-map-today strong {
 	color: var(--ow-strong);
 	font-size: 15px;
 	font-weight: 600;
@@ -206,14 +195,14 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.ow .ow-map-node small {
+.ow .ow-map-today strong,
+.ow .ow-map-today small {
 	font-variant-numeric: tabular-nums;
+}
+.ow .ow-map-today small {
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-}
-.ow .ow-map-node .ow-latency {
-	font-size: inherit;
 }
 .ow .ow-map-panel > .ow-feedback:not(:empty) {
 	margin-top: -4px;
