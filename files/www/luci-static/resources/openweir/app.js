@@ -37,6 +37,30 @@ function route() {
 	return { page: Object.hasOwn(views, page) ? page : 'overview', detail };
 }
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
+// The height LuCI's header and footer leave of the view that scrolls the plugin, the window or a
+// theme's own: the frame takes it and its pages scroll inside. What follows the plugin, such as
+// the theme's footer, is measured from the elements below it, which do not grow with the frame.
+function fillHeight(root) {
+	let scroller = null;
+	for (let el = root.parentElement; el && el !== document.body && !scroller; el = el.parentElement)
+		if (/auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) scroller = el;
+	const view = scroller ? scroller.clientHeight : innerHeight;
+	const top = root.getBoundingClientRect().top + (scroller ? scroller.scrollTop - scroller.getBoundingClientRect().top : scrollY);
+	const px = (v) => parseFloat(v) || 0;
+	let below = 0;
+	for (let el = root; el.parentElement && el !== scroller && el !== document.body; el = el.parentElement) {
+		const box = el.getBoundingClientRect();
+		below += px(getComputedStyle(el).marginBottom);
+		for (let next = el.nextElementSibling; next; next = next.nextElementSibling) {
+			const style = getComputedStyle(next), r = next.getBoundingClientRect();
+			if (style.position === 'fixed' || style.position === 'absolute' || r.height === 0 || r.top < box.bottom - 1) continue;
+			below += r.height + px(style.marginTop) + px(style.marginBottom);
+		}
+		const parent = getComputedStyle(el.parentElement);
+		if (el.parentElement !== scroller) below += px(parent.paddingBottom) + px(parent.borderBottomWidth);
+	}
+	return Math.max(480, Math.floor(view - top - below));
+}
 // Light or dark follows LuCI's theme: the flag a theme such as Bootstrap sets on the page, else the
 // colour the theme paints behind the plugin, else the system's preference. That colour is kept as
 // --ow-host, for what must cover the page's own colour, such as a table's sticky head.
@@ -87,6 +111,14 @@ export function mount(root, invoke) {
 		root.style.setProperty('--ow-host', host);
 	};
 	paintScheme();
+	const fit = () => {
+		if (!root.isConnected) return;
+		const height = fillHeight(root) + 'px';
+		if (root.style.getPropertyValue('--ow-height') !== height) root.style.setProperty('--ow-height', height);
+	};
+	const fitWatch = new ResizeObserver(fit);
+	fitWatch.observe(document.body);
+	window.addEventListener('resize', fit);
 	const themeWatch = new MutationObserver(paintScheme);
 	themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-darkmode', 'class', 'style'] });
 	if (document.body) themeWatch.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
@@ -790,6 +822,7 @@ export function mount(root, invoke) {
 	const observer = new MutationObserver(() => {
 		if (root.isConnected && !onceMounted) {
 			onceMounted = true;
+			fit();
 			render();
 		}
 		else if (!root.isConnected && onceMounted) dispose();
@@ -801,10 +834,15 @@ export function mount(root, invoke) {
 		clearTimeout(noticeTimer);
 		observer.disconnect();
 		themeWatch.disconnect();
+		fitWatch.disconnect();
+		window.removeEventListener('resize', fit);
 		systemDark.removeEventListener('change', paintScheme);
 		window.removeEventListener('hashchange', changePage);
 	}
-	if (onceMounted) render();
+	if (onceMounted) {
+		fit();
+		render();
+	}
 	async function restoreTasks() {
 		for (const id of pending()) {
 			try {

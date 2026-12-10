@@ -11,7 +11,7 @@ const sinceMidnight = () => {
 	const now = new Date();
 	return now - new Date(now.getFullYear(), now.getMonth(), now.getDate());
 };
-const seenText = (d) => (d.reachability !== 'reachable' ? '离线' : d.today ? '今日 ' + bytes(d.today.up + d.today.down) : '');
+const seen = (d) => (d.reachability !== 'reachable' ? ['离线'] : d.today ? ['今日 ', h('span', { class: 'ow-device-today' }, bytes(d.today.up + d.today.down))] : []);
 // The LAN's devices: whether each goes through the proxy, and the way to its connections. A device
 // without a choice of its own follows 新设备默认 and says so.
 export async function devices(ui) {
@@ -52,7 +52,7 @@ export async function devices(ui) {
 	const filters = h('div', { class: 'ow-segment ow-sm', role: 'group', 'aria-label': '设备筛选' });
 	// A device's line follows its row through searches and filters.
 	const lines = new Map(),
-		seen = new Map();
+		traffics = new Map();
 	function policyControl(d) {
 		const name = d.name || d.mac;
 		if (own(d)) {
@@ -69,8 +69,8 @@ export async function devices(ui) {
 		go.append(icon('right', 14, 2));
 		go.setAttribute('aria-label', '查看 ' + (d.name || d.mac) + ' 的连接');
 		go.dataset.focusKey = 'records:' + d.mac;
-		const traffic = h('small', { class: 'ow-device-seen' }, seenText(d));
-		seen.set(d.mac, traffic);
+		const traffic = h('small', { class: 'ow-device-seen' }, seen(d));
+		traffics.set(d.mac, traffic);
 		const item = h('div', { class: 'ow-device-row' },
 			h('span', { class: 'ow-dot' + (reachable ? ' good' : ''), 'aria-label': reachable ? '在线' : '离线', role: 'img' }),
 			h('strong', { class: 'ow-device-name' }, d.name || d.mac),
@@ -114,7 +114,7 @@ export async function devices(ui) {
 		if (!now?.counted) return;
 		for (const d of all) {
 			d.today = now.devices?.[d.mac] || { up: 0, down: 0 };
-			seen.get(d.mac)?.replaceChildren(seenText(d));
+			traffics.get(d.mac)?.replaceChildren(...seen(d));
 		}
 	}, 10000);
 	return h('div', { class: 'ow-stack ow-devices-page' }, head, headLine,

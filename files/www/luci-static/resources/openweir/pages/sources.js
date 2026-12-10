@@ -1,4 +1,4 @@
-import { fill, planExpired, bytes, tlsMessage, datetime, day, attach, diagnosticMessage, providerErrors, icon, logo, emptyState, badge as statusBadge, modeNames } from '../dom.js';
+import { fill, planExpired, bytes, tlsMessage, datetime, day, attach, diagnosticMessage, providerErrors, icon, providerMark, siteLogo, emptyState, badge as statusBadge, modeNames } from '../dom.js';
 import { installLatest } from './versions.js';
 import { environmentRows, environmentReady, firewallName } from './environment.js';
 // Subscription secrets are submitted directly to rpcd and never enter a route, storage key or
@@ -377,17 +377,6 @@ function fileControl(u) {
         },
     };
 }
-// A provider's mark: its site logo without a frame, or the first character of its name on a square.
-function providerLogo(u, p, size = 32) {
-    const fallback = Array.from(p.name || '服')[0];
-    const mark = u.h('span', { class: 'ow-avatar ow-provider-logo', 'aria-hidden': 'true', style: { width: size + 'px', height: size + 'px' } }, fallback);
-    if (p.logo && /^https:\/\//.test(p.logo)) {
-        const img = u.h('img', { src: p.logo, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
-        img.addEventListener('error', () => img.replaceWith(fallback), { once: true });
-        mark.replaceChildren(img);
-    }
-    return mark;
-}
 const host = (url) => {
     try { return new URL(url).host; } catch { return url; }
 };
@@ -442,7 +431,7 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
             .map((p) => {
                 const origin = new URL(p.url).origin, done = added.has(origin);
                 const card = u.h('button', { type: 'button', class: 'ow-provider', role: 'radio', 'aria-checked': String(picked === p) });
-                card.append(providerLogo(u, p), u.h('strong', {}, p.name), u.h('small', { class: done ? '' : 'ow-mono' }, done ? '已添加' : host(p.url)));
+                card.append(providerMark(p, 32), u.h('strong', {}, p.name), u.h('small', { class: done ? '' : 'ow-mono' }, done ? '已添加' : host(p.url)));
                 card.disabled = done;
                 card.setAttribute('aria-label', p.name + (done ? '（已添加）' : '，' + host(p.url)));
                 card.addEventListener('click', () => {
@@ -524,7 +513,7 @@ function login(u, d, mount, { head, done = null, extra = null } = {}) {
         password.setAttribute('aria-describedby', (problem.id = 'ow-login-' + ids()));
         const change = u.button('更换', back, 'ow-link');
         mount.replaceChildren(
-            u.h('div', { class: 'ow-option ow-provider-picked' }, providerLogo(u, provider),
+            u.h('div', { class: 'ow-option ow-provider-picked' }, providerMark(provider, 32),
                 u.h('span', {}, u.h('strong', {}, provider.name), u.h('small', { class: 'ow-mono' }, host(origin))), change),
             form(u, [
                 field(u, '邮箱', email),
@@ -1241,7 +1230,7 @@ export async function subscriptions(u) {
     for (const [key, plans] of accounts) {
         const name = plans[0].name?.split(' · ')[0] || host(key);
         const more = u.menu(name + ' 账户的操作', [['退出账户…', () => logout(u, name, plans), { danger: true }]]);
-        groups.push(section(u.h('span', { class: 'ow-source-mark ow-plain' }, logo(18)), name, ['服务商账户', host(key)].filter(Boolean).join(' · '), more, plans));
+        groups.push(section(providerMark({ name, logo: siteLogo(plans[0].origin) }, 24), name, ['服务商账户', host(key)].filter(Boolean).join(' · '), more, plans));
     }
     const links = sources.filter((s) => s.kind === 'external');
     if (links.length) groups.push(section(u.h('span', { class: 'ow-source-mark' }, icon('link', 14)), '链接订阅', '无需账号', null, links));

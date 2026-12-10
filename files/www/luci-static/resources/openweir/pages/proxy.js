@@ -1,4 +1,4 @@
-import { h, field, select, pages, planExpired, icon, tag, attach, emptyState, regionBadge, latencyTone, protocolNames, logo, probeMethod, diagnosticMessage } from '../dom.js';
+import { h, field, select, pages, planExpired, icon, tag, attach, emptyState, regionBadge, latencyTone, protocolNames, providerMark, siteLogo, probeMethod, diagnosticMessage } from '../dom.js';
 import { regionOf } from '../regions.js';
 
 const kindName = { selector: '手选', urltest: '自动', loadbalance: '负载均衡', fallback: '故障转移' };
@@ -149,7 +149,7 @@ export function groupPanel(ui, cat, net, changed) {
 	const unmeasurable = 'URL 测速需要先连接；可在设置里改用 TCP';
 	const reason = h('small', { class: 'ow-disabled-reason ow-phone-only', hidden: true }, unmeasurable);
 	const stamp = h('small', { class: 'ow-num' });
-	const avatar = primary?.kind === 'platform' ? logo(28) : h('span', { class: 'ow-avatar' }, Array.from(primary?.name || '订')[0]),
+	const avatar = providerMark({ name: primary?.name || '订', logo: primary?.kind === 'platform' ? siteLogo(primary.origin) : '' }, 40),
 		title = h('span', { class: 'ow-panel-title' }, h('strong', {}, primary?.name || primary?.source || '当前订阅'), stamp);
 	testAll.append(icon('bolt', 14), '测速');
 	// 刚刚测速 turns into minutes as they pass.

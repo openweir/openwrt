@@ -84,6 +84,27 @@ export function logo(size = 26) {
 	svg.append(path);
 	return svg;
 }
+// A provider's mark: its logo, without a frame or background, or the first character of its name on
+// a square while there is none or it cannot load.
+export function providerMark(p, size) {
+	const fallback = Array.from(p?.name || '服')[0];
+	const mark = h('span', { class: 'ow-avatar ow-provider-logo', 'aria-hidden': 'true', style: { width: size + 'px', height: size + 'px', fontSize: Math.max(11, Math.round(size * 0.44)) + 'px' } }, fallback);
+	if (p?.logo && /^https:\/\//.test(p.logo)) {
+		const img = h('img', { src: p.logo, alt: '', referrerpolicy: 'no-referrer' });
+		img.addEventListener('error', () => img.replaceWith(fallback), { once: true });
+		mark.replaceChildren(img);
+	}
+	return mark;
+}
+// The logo an OpenWeir provider's site publishes, where its account was signed in.
+export function siteLogo(origin) {
+	try {
+		const url = new URL(origin);
+		return url.protocol === 'https:' ? url.origin + '/api/v1/app/logos/site/logo' : '';
+	} catch {
+		return '';
+	}
+}
 // A provider's plan that has run out: the router says so, or its end has passed.
 export function planExpired(s) {
 	const p = s?.usage || s?.plan;

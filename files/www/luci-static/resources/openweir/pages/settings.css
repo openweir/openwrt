@@ -239,12 +239,17 @@
 	text-align: right;
 	font-variant-numeric: tabular-nums;
 }
+.ow .ow-device-today {
+	color: var(--ow-strong);
+	font-weight: 500;
+}
 .ow .ow-device-way {
 	grid-area: way;
 	justify-self: end;
 }
 .ow .ow-device-row > button {
 	grid-area: go;
+	justify-self: end;
 	color: var(--ow-subtle);
 }
 .ow button.ow-default-way {
@@ -296,13 +301,22 @@
 		background: var(--ow-base);
 		box-shadow: var(--ow-card-shadow);
 	}
+	/* A card: the device and the way to its connections, its address, then today's traffic and the
+	   way it goes. */
 	.ow .ow-device-row {
 		grid-template-columns: 8px minmax(0, 1fr) auto;
 		grid-template-areas: 'dot name go' 'address address address' 'seen seen way';
-		row-gap: 8px;
+		row-gap: 2px;
 		column-gap: 8px;
 		min-height: 0;
 		padding: 0;
+	}
+	.ow .ow-device-address {
+		padding-right: 4px;
+	}
+	.ow .ow-device-seen,
+	.ow .ow-device-way {
+		margin-top: 10px;
 	}
 	.ow .ow-device-seen {
 		text-align: left;

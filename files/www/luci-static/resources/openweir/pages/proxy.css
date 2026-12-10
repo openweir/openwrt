@@ -23,10 +23,6 @@
 	padding: 0 4px;
 	color: var(--ow-strong);
 }
-.ow .ow-panel-head > .ow-avatar {
-	width: 28px;
-	height: 28px;
-}
 .ow .ow-panel-title {
 	flex: 1;
 	display: grid;

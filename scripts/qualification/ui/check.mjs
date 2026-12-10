@@ -10,14 +10,14 @@ await fs.access(path.join(assets, 'app.js'));
 const { chromium } = await import(process.env.OPENWEIR_PLAYWRIGHT || 'playwright');
 const output = process.env.OPENWEIR_UI_OUTPUT || path.join(root, 'build/ui-check');
 await fs.mkdir(output, { recursive: true });
-// The host page stands in for LuCI's Bootstrap theme: its 48 px header, and the theme's flag on the
+// The host page stands in for LuCI's Bootstrap theme: its 48 px header and its footer, and the theme's flag on the
 // root element, which follows the system unless ?light or ?dark fix it. ?plain leaves the flag out
 // and paints the page dark, as a theme without the flag would.
 const host =
-	'<style>body{margin:0;background:#fff}html[data-darkmode=true] body,html.plain body{background:#1e1e1e}header{height:48px;background:#2f3a44}dialog{margin:0;top:0;left:0}</style>' +
+	'<style>body{margin:0;background:#fff}html[data-darkmode=true] body,html.plain body{background:#1e1e1e}header{height:48px;background:#2f3a44}footer{padding:16px;font-size:12px;color:#888}dialog{margin:0;top:0;left:0}</style>' +
 	'<script>const q=new URLSearchParams(location.search),m=matchMedia("(prefers-color-scheme: dark)");if(q.has("plain"))document.documentElement.className="plain";else{const set=()=>document.documentElement.setAttribute("data-darkmode",q.has("light")?"false":q.has("dark")?"true":String(m.matches));set();m.addEventListener("change",set)}</script><header></header>';
 const html =
-	'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenWeir · LuCI</title><link rel="stylesheet" href="/style.css">' + host + '<div id="app"></div><script type="module">import {mount} from "/app.js";import {fixture} from "/fixture.js";const qs=new URLSearchParams(location.search);const f=fixture(qs.has("empty"),qs.has("bootstrap"));window.model=f;mount(document.querySelector("#app"),async(m,r)=>structuredClone(await f.rpc(m,r)));</script>';
+	'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenWeir · LuCI</title><link rel="stylesheet" href="/style.css">' + host + '<div id="app"></div><footer>Powered by LuCI</footer><script type="module">import {mount} from "/app.js";import {fixture} from "/fixture.js";const qs=new URLSearchParams(location.search);const f=fixture(qs.has("empty"),qs.has("bootstrap"));window.model=f;mount(document.querySelector("#app"),async(m,r)=>structuredClone(await f.rpc(m,r)));</script>';
 const server = http.createServer(async (req, res) => {
 	try {
 		let url = new URL(req.url, 'http://127.0.0.1').pathname;
@@ -49,6 +49,17 @@ const browser = await chromium.launch({
 	executablePath: process.env.OPENWEIR_CHROME || undefined,
 	headless: true,
 });
+// The fixture's provider site publishes a logo; every page is served it, and nothing leaves the machine.
+const providerLogo = 'https://platform.invalid/api/v1/app/logos/site/logo';
+const openPage = browser.newPage.bind(browser);
+browser.newPage = async (options) => {
+	const page = await openPage(options);
+	await page.route('https://platform.invalid/**', (route) =>
+		route.request().url() === providerLogo
+			? route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#365ff5"/></svg>' })
+			: route.fulfill({ status: 404, body: '' }));
+	return page;
+};
 // The rail's pages, and the two tabs of 活动.
 const rail = (page) => page.getByRole('navigation', { name: 'OpenWeir' });
 async function go(page, name) {
@@ -370,6 +381,9 @@ async function checkWide(browser, base) {
 		const cards = await boxes('.ow-device');
 		assert.ok(cards.length === 2 && Math.abs(cards[0].top - cards[1].top) < 1 && cards.every((box) => box.width >= 320), 'devices are cards side by side');
 		assert.deepEqual(await page.locator('.ow-device-seen').allTextContents(), ['今日 6.8 GB', '今日 0 B'], 'each device shows its traffic since midnight');
+		const card = page.locator('.ow-device').first();
+		const [edge, arrow, way] = [await card.boundingBox(), await card.locator('.ow-device-row > button').boundingBox(), await card.locator('.ow-device-way').boundingBox()];
+		assert.ok(Math.abs(arrow.x + arrow.width - (way.x + way.width)) <= 1 && Math.abs(edge.x + edge.width - 16 - (arrow.x + arrow.width)) <= 1, 'a card\'s arrow and way end at its right edge');
 		await page.screenshot({ path: path.join(output, '设备-2560.png') });
 		await go(page, '活动');
 		const head = await page.locator('.ow-connections thead th').allTextContents();
@@ -423,7 +437,40 @@ async function checkTheme(browser, base) {
 		await page.waitForFunction(() => document.querySelector('.ow').dataset.scheme === 'dark');
 		// Cards are a translucent neutral over the theme in the dark.
 		assert.equal(await page.locator('.ow-summary-card').first().evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(255, 255, 255, 0.04)');
+		// The accents are the web apps' blues, as Kumo draws them: the current page a neutral highlight
+		// with its icon in the link blue.
+		const current = page.locator('.ow-rail a[aria-current="page"]');
+		assert.equal(await current.locator('.ow-icon').evaluate((el) => getComputedStyle(el).color), 'rgb(81, 162, 255)');
+		assert.match(await current.evaluate((el) => getComputedStyle(el).backgroundColor), /^(rgba\(228, 229, 233, 0\.1\)|color\(srgb 0\.894118 0\.898039 0\.913725 \/ 0\.1\))$/);
+		await page.emulateMedia({ colorScheme: 'light' });
+		await page.waitForFunction(() => document.querySelector('.ow').dataset.scheme === 'light');
+		assert.equal(await current.locator('.ow-icon').evaluate((el) => getComputedStyle(el).color), 'rgb(54, 95, 245)');
 	} finally { await page.close(); }
+}
+// A provider's own logo heads its plans: on 首页 as tall as the two lines beside it, on 订阅 in its
+// account's head. Its initial stands in while its site has none.
+async function checkProviderLogo(browser, base) {
+	const logo = providerLogo;
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	try {
+		await page.goto(base);
+		await stateTitle(page, '全屋已保护').waitFor();
+		const head = page.locator('.ow-panel-head');
+		await page.waitForFunction((src) => document.querySelector('.ow-panel-head .ow-provider-logo img')?.src === src && document.querySelector('.ow-panel-head .ow-provider-logo img').naturalWidth > 0, logo);
+		const mark = await head.locator('.ow-provider-logo').boundingBox(), lines = await head.locator('.ow-panel-title').boundingBox();
+		assert.ok(Math.abs(mark.height - lines.height) <= 2 && Math.abs(mark.y - lines.y) <= 2, 'the logo is as tall as the lines beside it: ' + JSON.stringify([mark, lines]));
+		assert.equal(await head.locator('.ow-provider-logo').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', 'a logo has no square behind it');
+		await go(page, '订阅');
+		await page.locator('.ow-source-group-head .ow-provider-logo img').waitFor();
+		assert.equal(await page.locator('.ow-source-group-head .ow-provider-logo img').getAttribute('src'), logo);
+	} finally { await page.close(); }
+	const bare = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	try {
+		await bare.route(logo, (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
+		await bare.goto(base);
+		await stateTitle(bare, '全屋已保护').waitFor();
+		await bare.locator('.ow-panel-head .ow-provider-logo').filter({ hasText: /^示$/ }).waitFor();
+	} finally { await bare.close(); }
 }
 // The home page in the dark scheme, connected: 断开 is the neutral button with the dark scheme's red
 // text, and no text in the map card is drawn in the colour behind it.
@@ -492,6 +539,7 @@ async function checkOverviewPolling(page, base, width) {
 	const metrics = () => page.evaluate(() => ({
 		document: document.documentElement.scrollHeight,
 		scrollY: window.scrollY,
+		paneY: document.querySelector('.ow-page').scrollTop,
 		hero: document.querySelector('.ow-map-card').getBoundingClientRect().height,
 		panel: document.querySelector('.ow-panel').getBoundingClientRect().height,
 		maps: document.querySelectorAll('.ow-map-svg').length,
@@ -499,13 +547,18 @@ async function checkOverviewPolling(page, base, width) {
 		groups: window.model.trace.filter((x) => x === 'groups').length,
 	}));
 	await page.clock.runFor(5000);
-	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
+	await page.evaluate(() => {
+		window.scrollTo(0, document.documentElement.scrollHeight / 2);
+		const pane = document.querySelector('.ow-page');
+		pane.scrollTop = pane.scrollHeight / 2;
+	});
 	const first = await metrics();
 	for (let i = 0; i < 10; i++) {
 		await page.clock.runFor(60000);
 		const state = await metrics();
 		assert.equal(state.document, first.document, 'LuCI document grows across polls');
 		assert.equal(state.scrollY, first.scrollY, 'polling moves the scroll position');
+		assert.equal(state.paneY, first.paneY, 'polling moves the page in its frame');
 		assert.equal(state.hero, first.hero, 'the map card changes height across polls');
 		assert.equal(state.panel, first.panel, 'the policy panel changes height across polls');
 		assert.equal(state.maps, 1, 'the map accumulates SVG elements');
@@ -589,10 +642,17 @@ async function checkSteadiness(browser, base) {
 		await page.setViewportSize(viewport);
 		await page.waitForTimeout(400);
 		assert.ok(await land.evaluate((el) => el.isConnected), 'the map keeps its land through a resize');
-		// No page prints a value that is not there.
+		// No page prints a value that is not there. Each fills the screen between LuCI's header and
+		// footer and scrolls inside it, without a scrollbar of the page's own.
 		for (const name of ['首页', '订阅', '规则', '设备', '活动', '设置']) {
 			await go(page, name);
 			assert.doesNotMatch(await page.locator('.ow-main').innerText(), /\b(false|null|undefined|NaN)\b/, 'literal value on ' + name);
+			const fit = await page.evaluate(() => ({
+				page: document.documentElement.scrollHeight,
+				frame: document.querySelector('.ow-frame').getBoundingClientRect().bottom,
+				footer: document.querySelector('footer').getBoundingClientRect().top,
+			}));
+			assert.ok(fit.page <= viewport.height && Math.abs(fit.frame - fit.footer) <= 1, name + ' fills the space between header and footer: ' + JSON.stringify(fit));
 		}
 		// Past the cap a region shows its first nodes and the chosen one, with 显示更多 under it; no open
 		// region is left empty.
@@ -1902,7 +1962,9 @@ try {
 	await checkWide(browser, base);
 	console.log('2560×1440 summaries in one row, kinds side by side, rule tiles beside a 560 column, device cards and details beside the table passed');
 	await checkTheme(browser, base);
-	console.log('the LuCI theme\'s flag, its colour and the system each set light or dark passed');
+	console.log('the LuCI theme\'s flag, its colour and the system each set light or dark, in the web apps\' blues, passed');
+	await checkProviderLogo(browser, base);
+	console.log('1280×900 the provider\'s own logo on 首页 and 订阅, its initial without one, passed');
 	await checkDarkOverview(browser, base);
 	console.log('1280×900 dark home: the red 断开, the frosted panel and legible map card text passed');
 	await checkRedesign(browser, base);

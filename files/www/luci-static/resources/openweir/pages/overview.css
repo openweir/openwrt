@@ -10,7 +10,7 @@
 	flex-direction: column;
 	gap: 16px;
 	min-width: 0;
-	min-height: max(620px, calc(100vh - var(--ow-top)));
+	min-height: max(620px, var(--ow-height));
 	padding: 20px 24px 24px;
 }
 /* ---- The map card: the state over a map, the way out in a frosted panel ------------------------ */

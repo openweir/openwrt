@@ -22,7 +22,7 @@ export function fixture(empty = false, preparing = false) {
 		node_count: 4,
 		group_count: 2,
 		rule_count: 1,
-		...(i === 0 ? { notices: [{code:'platform_routing_warnings', at:'1'}], plan: { total: 200 * 2 ** 30, upload: 5 * 2 ** 30, download: 37 * 2 ** 30, expireAt: '2026-12-19' } } : {}),
+		...(i === 0 ? { origin: 'https://platform.invalid', notices: [{code:'platform_routing_warnings', at:'1'}], plan: { total: 200 * 2 ** 30, upload: 5 * 2 ** 30, download: 37 * 2 ** 30, expireAt: '2026-12-19' } } : {}),
 		// An automatic refresh got a version the router cannot use.
 		...(i === 1 ? { pending_update: {code:'update_blocked', notices:['routing_disappeared']} } : {}),
 		...(i === 2 ? {

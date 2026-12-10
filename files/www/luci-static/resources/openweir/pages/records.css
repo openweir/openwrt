@@ -71,7 +71,7 @@
 	display: none;
 }
 .ow .ow-records-scroll {
-	max-height: max(360px, calc(100vh - 340px));
+	max-height: max(360px, calc(var(--ow-height) - 292px));
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
@@ -414,7 +414,7 @@
 		top: 16px;
 		z-index: 1;
 		width: auto;
-		max-height: calc(100vh - 32px);
+		max-height: calc(var(--ow-height) - 32px);
 		border-radius: 14px;
 		background: var(--ow-base);
 		box-shadow: var(--ow-card-shadow);

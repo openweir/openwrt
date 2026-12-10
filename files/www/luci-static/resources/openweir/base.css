@@ -45,8 +45,11 @@
 	--ow-modal-shadow: 0 24px 48px -12px rgb(0 0 0 / 0.18);
 	--ow-chosen-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
 	--ow-rail-current: var(--ow-brand);
+	--ow-rail-active: color-mix(in srgb, var(--ow-text) 7%, transparent);
 	--ow-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b6e78' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 	--ow-top: 48px;
+	/* What LuCI's header and footer leave of the screen, which app.js measures. */
+	--ow-height: calc(100vh - var(--ow-top));
 	--ow-icon-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M12 11v5 M12 8h.01'/%3E%3C/svg%3E");
 	--ow-icon-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4l9 16H3z M12 10v4 M12 17h.01'/%3E%3C/svg%3E");
 	--ow-icon-error: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M9 9l6 6 M15 9l-6 6'/%3E%3C/svg%3E");
@@ -63,7 +66,7 @@
 	container-type: inline-size;
 }
 .ow[data-scheme='dark'] {
-	--ow-focus: #5b7dff;
+	--ow-focus: #51a2ff;
 	--ow-base: rgb(255 255 255 / 0.04);
 	--ow-recessed: rgb(255 255 255 / 0.06);
 	--ow-raise: #2a2b2f;
@@ -76,9 +79,8 @@
 	--ow-text: #e4e5e9;
 	--ow-strong: #f2f3f5;
 	--ow-subtle: #a1a3ad;
-	--ow-link: #7d9bff;
-	--ow-brand-hover: #4a70ff;
-	--ow-brand-tint: rgb(54 95 245 / 0.22);
+	--ow-link: #51a2ff;
+	--ow-brand-tint: rgb(81 162 255 / 0.16);
 	--ow-success: #00d492;
 	--ow-success-text: #00d492;
 	--ow-warning: #ffa22e;
@@ -103,6 +105,7 @@
 	--ow-modal-shadow: 0 24px 48px -12px rgb(0 0 0 / 0.5);
 	--ow-chosen-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
 	--ow-rail-current: var(--ow-link);
+	--ow-rail-active: color-mix(in srgb, var(--ow-text) 10%, transparent);
 	--ow-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a1a3ad' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 	--ow-sea: #0b0c0f;
 	--ow-land: #25262d;
@@ -835,6 +838,20 @@
 	font-weight: 600;
 	line-height: 1;
 }
+/* A provider's logo, drawn bare; its initial on a square while there is none. */
+.ow .ow-avatar.ow-provider-logo {
+	border-radius: 10px;
+	font-weight: 700;
+}
+.ow .ow-avatar.ow-provider-logo:has(> img) {
+	background: none;
+	box-shadow: none;
+}
+.ow .ow-avatar.ow-provider-logo > img {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+}
 .ow .ow-meter {
 	height: 6px;
 	border-radius: 999px;
@@ -877,12 +894,13 @@
 }
 
 /* ---- Frame: the rail of pages on the left, the page beside it ------------------------------------
-   Like the macOS client: a narrow rail, each page an icon over a short label, settings at its foot. */
+   Like the macOS client: a narrow rail, each page an icon over a short label, settings at its foot.
+   The frame fills the screen between LuCI's header and footer, and the page scrolls inside it. */
 .ow .ow-frame {
 	position: relative;
 	display: grid;
 	grid-template-columns: 76px minmax(0, 1fr);
-	min-height: calc(100vh - var(--ow-top));
+	height: var(--ow-height);
 }
 .ow .ow-frame::before {
 	content: '';
@@ -895,15 +913,11 @@
 	pointer-events: none;
 }
 .ow .ow-rail {
-	position: sticky;
-	top: var(--ow-top);
-	align-self: start;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	gap: 4px;
-	height: calc(100vh - var(--ow-top));
-	min-height: 360px;
+	min-height: 0;
 	padding: 14px 7px 12px;
 }
 .ow .ow-rail-mark {
@@ -949,7 +963,7 @@
 	background: var(--ow-tint);
 }
 .ow .ow-rail-items > a[aria-current='page'] {
-	background: var(--ow-brand-tint);
+	background: var(--ow-rail-active);
 	color: var(--ow-strong);
 }
 .ow .ow-rail-items > a[aria-current='page'] > .ow-icon {
@@ -984,6 +998,8 @@
 	flex-direction: column;
 	gap: 20px;
 	min-width: 0;
+	min-height: 0;
+	overflow-y: auto;
 	padding: 24px 32px 32px;
 }
 /* The home page lays its panel against the rail, without the page's margins. */
@@ -1696,9 +1712,13 @@
 	.ow .ow-phone-only {
 		display: inline;
 	}
+	/* A phone scrolls the whole page, the tabs with it. */
 	.ow .ow-frame {
 		grid-template-columns: minmax(0, 1fr);
-		min-height: 0;
+		height: auto;
+	}
+	.ow .ow-page {
+		overflow-y: visible;
 	}
 	.ow .ow-frame::before {
 		display: none;
@@ -1746,7 +1766,7 @@
 		font-weight: 400;
 	}
 	.ow .ow-rail-items > a[aria-current='page'] {
-		background: var(--ow-brand-tint);
+		background: var(--ow-rail-active);
 		color: var(--ow-link);
 		font-weight: 600;
 	}
