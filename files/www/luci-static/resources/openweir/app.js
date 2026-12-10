@@ -1,4 +1,5 @@
 import { h, knownNames, pages, feedback, feedbackFor, say, hush, diagnosticMessage, nameMembers, logo, icon, emptyState } from './dom.js';
+import { lang, t } from './i18n.js';
 import { overview } from './pages/overview.js';
 import { subscriptions } from './pages/sources.js';
 import { rules } from './pages/rules.js';
@@ -8,13 +9,13 @@ import { settings } from './pages/settings.js';
 
 // The pages: [name in the rail, the page, its icon]. 连接 and 日志 are the two tabs of 活动.
 const views = {
-	overview: ['首页', overview, 'shield'],
-	subscriptions: ['订阅', subscriptions, 'link'],
-	rules: ['规则', rules, 'branch'],
-	devices: ['设备', devices, 'monitor'],
-	connections: ['活动', records, 'pulse'],
-	logs: ['活动', records, 'pulse'],
-	settings: ['设置', settings, 'gear'],
+	overview: [t('首页'), overview, 'shield'],
+	subscriptions: [t('订阅'), subscriptions, 'link'],
+	rules: [t('规则'), rules, 'branch'],
+	devices: [t('设备'), devices, 'monitor'],
+	connections: [t('活动'), records, 'pulse'],
+	logs: [t('活动'), records, 'pulse'],
+	settings: [t('设置'), settings, 'gear'],
 };
 const railPages = ['overview', 'subscriptions', 'rules', 'devices', 'connections', 'settings'];
 const activity = new Set(['connections', 'logs']);
@@ -81,6 +82,7 @@ function themeScheme(root) {
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export function mount(root, invoke) {
 	root.className = 'ow';
+	root.lang = lang === 'zh' ? 'zh-CN' : 'en';
 	const items = h('div', { class: 'ow-rail-items' });
 	const nav = h('nav', { class: 'ow-rail', 'aria-label': 'OpenWeir' }, h('div', { class: 'ow-rail-mark' }, logo(26), h('strong', {}, 'OpenWeir')), items);
 	for (const page of railPages)
@@ -88,7 +90,7 @@ export function mount(root, invoke) {
 	const main = h('div', { class: 'ow-main' });
 	const alert = h('div', { class: 'ow-alert', role: 'status', hidden: true });
 	const toasts = h('div', { class: 'ow-toasts', role: 'status' });
-	const loading = h('div', { class: 'ow-loading-bar', role: 'progressbar', 'aria-label': '正在加载' });
+	const loading = h('div', { class: 'ow-loading-bar', role: 'progressbar', 'aria-label': t('正在加载') });
 	const pane = h('div', { class: 'ow-page' }, loading, alert, main);
 	// 订阅 counts the subscriptions whose automatic update waits for a confirmation.
 	const pendingCount = h('em', { class: 'ow-count', 'aria-hidden': 'true', hidden: true }),
@@ -99,7 +101,7 @@ export function mount(root, invoke) {
 		const n = sources.filter((s) => !s.revoked && s.pending_update?.code === 'confirmation_required').length;
 		pendingCount.textContent = n || '';
 		pendingCount.hidden = !n;
-		pendingNote.textContent = n ? n + ' 个订阅变更待确认' : '';
+		pendingNote.textContent = n ? t('{n} 个订阅变更待确认', { n }) : '';
 		const link = pendingCount.parentElement;
 		if (n) link.setAttribute('aria-describedby', pendingNote.id);
 		else link.removeAttribute('aria-describedby');
@@ -163,7 +165,7 @@ export function mount(root, invoke) {
 		// uhttpd encodes a successful empty ubus table as just status 0.
 		if ((v === 0 || v == null) && (method === 'groups' || method === 'latencies')) return {};
 		if (!v || v.ok === false || (v.error && !('saved' in v || 'stage' in v)))
-			throw new Error(v?.error || '路由器未返回结果');
+			throw new Error(v?.error || t('路由器未返回结果'));
 		return v;
 	};
 	// The banner under the page's head says what happened. An error of a dialog's own action goes to
@@ -172,7 +174,7 @@ export function mount(root, invoke) {
 	const notify = (message, tone = 'error', retry = null, within = null) => {
 		if (disconnected) return;
 		const target = (tone === 'error' && within?.open && within.querySelector('.ow-modal-status')) || alert;
-		if (target !== alert && retry) target.replaceChildren(h('span', { class: 'ow-banner-text' }, String(message)), button('重试', retry));
+		if (target !== alert && retry) target.replaceChildren(h('span', { class: 'ow-banner-text' }, String(message)), button(t('重试'), retry));
 		else target.textContent = String(message);
 		target.hidden = false;
 		if (target !== alert) return;
@@ -185,7 +187,7 @@ export function mount(root, invoke) {
 	// A light toast for an outcome that needs no place on the page.
 	function toast(title, text = '') {
 		if (disconnected) return;
-		const close = h('button', { type: 'button', 'aria-label': '关闭' }, icon('x', 14, 2));
+		const close = h('button', { type: 'button', 'aria-label': t('关闭') }, icon('x', 14, 2));
 		const item = h('div', { class: 'ow-toast' }, h('span', { class: 'ow-toast-icon' }, icon('check', 14, 2.4)),
 			h('div', {}, h('strong', {}, title), text && h('span', {}, text)), close);
 		const remove = () => item.remove();
@@ -214,7 +216,7 @@ export function mount(root, invoke) {
 	// top keeps what has no such place. An error the page already wrote beside its control (shown
 	// names the element) is not repeated while that element is on screen: still on the page, and
 	// in the control's dialog when there is one, as the page behind a dialog is out of view.
-	// The router's error codes read in Chinese, as the service's problem does under the power button.
+	// The router's error codes read in the plugin's language, as the service's problem does under the power button.
 	function report(control, error) {
 		const shown = error?.shown,
 			open = control?.closest('dialog[open]');
@@ -297,20 +299,20 @@ export function mount(root, invoke) {
 		const text = h('div', {}, h('h2', { tabindex: '-1' }, title),
 			steps && h('div', { class: 'ow-steps' },
 				h('span', { 'aria-hidden': 'true' }, ...Array.from({ length: steps.of }, (_, i) => h('i', { class: i < steps.at ? 'on' : null }))),
-				h('span', {}, '第 ' + steps.at + ' 步，共 ' + steps.of + ' 步' + (steps.name ? ' · ' + steps.name : ''))),
+				h('span', {}, t('第 {at} 步，共 {total} 步', { at: steps.at, total: steps.of }) + (steps.name ? ' · ' + steps.name : ''))),
 			said);
 		const head = h('div', { class: 'ow-modal-head' });
 		if (back) {
 			const b = button('', back, 'ow-back');
 			b.append(icon('back', 16, 2));
-			b.setAttribute('aria-label', '返回');
+			b.setAttribute('aria-label', t('返回'));
 			head.append(b);
 		}
 		head.append(text);
 		if (!question) {
 			const close = button('', () => d.close(), 'ow-close');
 			close.append(icon('x', 16, 2));
-			close.setAttribute('aria-label', '关闭');
+			close.setAttribute('aria-label', t('关闭'));
 			head.append(close);
 		}
 		d.setAttribute('aria-label', title);
@@ -444,7 +446,7 @@ export function mount(root, invoke) {
 	// back. Asked from inside a dialog, the question takes that dialog's place, still without ×, and
 	// 取消 or Esc go back to it; once the action ran the dialog closes, or with stay comes back. later
 	// names the way out, such as 稍后; detail is shown above the foot. Resolves whether the action ran.
-	function confirm(title, text, label, handler, { tone = 'danger', detail = null, later = '取消', size = 's', question = true, stay = false, within = null } = {}) {
+	function confirm(title, text, label, handler, { tone = 'danger', detail = null, later = t('取消'), size = 's', question = true, stay = false, within = null } = {}) {
 		let accepted = false;
 		const act = (done) => button(label, async () => {
 			accepted = (await handler()) !== false;
@@ -605,7 +607,7 @@ export function mount(root, invoke) {
 			if (info.stage === 'running') continue;
 			track(pending().filter((x) => x !== id));
 			if (info.stage !== 'done') {
-				const failure = new Error(info.result?.error || info.error || '任务未完成');
+				const failure = new Error(info.result?.error || info.error || t('任务未完成'));
 				if (method === 'subscription_write') {
 					failure.provider = info.result?.provider;
 					failure.tls = info.result?.tls;
@@ -614,7 +616,7 @@ export function mount(root, invoke) {
 			}
 			return info.result?.ok === true ? info.result.data : info.result;
 		}
-		throw new DOMException('已离开页面', 'AbortError');
+		throw new DOMException(t('已离开页面'), 'AbortError');
 	}
 	async function render() {
 		scope?.abort();
@@ -645,7 +647,7 @@ export function mount(root, invoke) {
 		const slow = setTimeout(() => {
 			if (controller.signal.aborted || !moving) return;
 			pane.setAttribute('data-loading', '');
-			if (!main.firstChild) main.replaceChildren(h('div', { class: 'ow-page-loading' }, h('span', { class: 'ow-spinner', 'aria-hidden': 'true' }), '正在加载…'));
+			if (!main.firstChild) main.replaceChildren(h('div', { class: 'ow-page-loading' }, h('span', { class: 'ow-spinner', 'aria-hidden': 'true' }), t('正在加载…')));
 		}, 300);
 		try {
 			const [status, sourceList] = await Promise.all([
@@ -720,7 +722,7 @@ export function mount(root, invoke) {
 							if (primary?.local)
 								g.unshift({
 									id: '@default',
-									name: '默认代理',
+									name: t('默认代理'),
 									kind: 'selector',
 									members: nodes.map((n) => n.id),
 								});
@@ -788,7 +790,7 @@ export function mount(root, invoke) {
 				drawn = '';
 				// The page cannot load: what the router said stays, for the log.
 				pane.classList.remove('ow-flush');
-				main.replaceChildren(emptyState({ icon: 'alert', title: '无法加载页面', text: diagnosticMessage(e.message), action: button('重试', render, 'ow-primary') }));
+				main.replaceChildren(emptyState({ icon: 'alert', title: t('无法加载页面'), text: diagnosticMessage(e.message), action: button(t('重试'), render, 'ow-primary') }));
 				placeAlert(main);
 			}
 		} finally {
@@ -850,7 +852,7 @@ export function mount(root, invoke) {
 				const task = await rpc('task', { task: id });
 				if (task.stage !== 'running') {
 					track(pending().filter((x) => x !== id));
-					if (task.stage !== 'done') notify(diagnosticMessage(task.error) || '上次任务未完成');
+					if (task.stage !== 'done') notify(diagnosticMessage(task.error) || t('上次任务未完成'));
 					else render();
 				}
 			} catch (_) {

@@ -10,6 +10,7 @@ A LuCI app that turns an OpenWrt router into a transparent proxy for the whole n
 - Built-in routing rules (from dler-io/Rules, updated daily) for subscriptions without rules or whose rules don't convert well
 - Smart (rule-based) or global mode, per-device routes, custom rules, automatic node failover
 - Each device's traffic for the day, proxied and direct
+- English and Chinese, following LuCI's language
 - TProxy or TUN, chosen automatically, on fw4 or fw3, with IPv6
 - DNS protection with Fake-IP; a region bypass sends mainland China direct, or, for people abroad, everything but the mainland (lists updated weekly)
 - Follows network changes, works as a side router, and restores its firewall rules if they are wiped

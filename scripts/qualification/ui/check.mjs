@@ -15,7 +15,7 @@ await fs.mkdir(output, { recursive: true });
 // and paints the page dark, as a theme without the flag would.
 const host =
 	'<style>body{margin:0;background:#fff}html[data-darkmode=true] body,html.plain body{background:#1e1e1e}header{height:48px;background:#2f3a44}footer{padding:16px;font-size:12px;color:#888}dialog{margin:0;top:0;left:0}</style>' +
-	'<script>const q=new URLSearchParams(location.search),m=matchMedia("(prefers-color-scheme: dark)");if(q.has("narrow"))document.head.append(Object.assign(document.createElement("style"),{textContent:"body{overflow-y:scroll}#app{max-width:940px;margin:0 auto}"}));if(q.has("plain"))document.documentElement.className="plain";else{const set=()=>document.documentElement.setAttribute("data-darkmode",q.has("light")?"false":q.has("dark")?"true":String(m.matches));set();m.addEventListener("change",set)}</script><header></header>';
+	'<script>const q=new URLSearchParams(location.search),m=matchMedia("(prefers-color-scheme: dark)");if(q.has("lang"))document.documentElement.lang=q.get("lang");if(q.has("narrow"))document.head.append(Object.assign(document.createElement("style"),{textContent:"body{overflow-y:scroll}#app{max-width:940px;margin:0 auto}"}));if(q.has("plain"))document.documentElement.className="plain";else{const set=()=>document.documentElement.setAttribute("data-darkmode",q.has("light")?"false":q.has("dark")?"true":String(m.matches));set();m.addEventListener("change",set)}</script><header></header>';
 const html =
 	'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenWeir · LuCI</title><link rel="stylesheet" href="/style.css">' + host + '<div id="app"></div><footer>Powered by LuCI</footer><script type="module">import {mount} from "/app.js";import {fixture} from "/fixture.js";const qs=new URLSearchParams(location.search);const f=fixture(qs.has("empty"),qs.has("bootstrap"));window.model=f;mount(document.querySelector("#app"),async(m,r)=>{if(window.slow)await new Promise((z)=>setTimeout(z,window.slow));return structuredClone(await f.rpc(m,r))});</script>';
 const server = http.createServer(async (req, res) => {
@@ -421,6 +421,46 @@ async function checkMapMoves(browser, base) {
 		await page.waitForFunction((at) => document.querySelector('.ow-map-svg > g').getAttribute('transform') === at, home, { timeout: 8000 });
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
+}
+// With LuCI in English every page reads in English: what Chinese is left is the fixture's own names of
+// nodes, plans and devices. LuCI's zh_Hans reads in Chinese, as zh-CN does everywhere else.
+async function checkEnglish(browser, base) {
+	const fixtureText = await fs.readFile(path.join(here, 'fixture.js'), 'utf8');
+	const code = fixtureText.replace(/(^|\s)\/\/.*$/gm, '$1');
+	const names = [...new Set([...code.matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map((m) => m[1]).filter((s) => /[\u3400-\u9fff]/.test(s)))];
+	const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	// A name the fixture builds on, as 香港 + a number, counts only with what follows it; a provider's
+	// name before its plan (示例服务商 · ) also stands alone.
+	const patterns = names.flatMap((s) => (s.endsWith(' · ') ? [escape(s) + '\\S+', escape(s.slice(0, -3))] : s.endsWith(' ') ? [escape(s) + '\\S+'] : [escape(s)]));
+	const data = new RegExp(patterns.sort((a, b) => b.length - a.length).join('|'), 'g');
+	for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+		const page = await browser.newPage({ viewport, colorScheme: 'light' });
+		const errors = [];
+		page.on('pageerror', (e) => errors.push(e.message));
+		try {
+			for (const route of ['overview', 'subscriptions', 'rules', 'devices', 'connections', 'logs', 'settings']) {
+				await page.goto(base + '/?lang=en#' + route);
+				await page.locator('.ow-main[aria-busy=false]').waitFor();
+				// A provider's mark without its logo is the first letter of its name.
+				const text = await page.evaluate(() => {
+					const root = document.querySelector('.ow');
+					const named = [...root.querySelectorAll('[aria-label], [title], [placeholder]')];
+					const marks = [...root.querySelectorAll('.ow-provider-logo')].map((el) => el.textContent);
+					const all = [root.innerText, ...named.flatMap((el) => ['aria-label', 'title', 'placeholder'].map((a) => el.getAttribute(a) || ''))].join('\n');
+					return marks.reduce((left, mark) => left.replace(mark, ''), all);
+				});
+				const left = text.replace(data, '').match(/.*[\u3400-\u9fff\u3000-\u303f\uff00-\uffef].*/g);
+				assert.equal(left, null, viewport.width + ' ' + route + ' keeps Chinese of its own: ' + JSON.stringify(left));
+				await page.screenshot({ path: path.join(output, 'en-' + route + '-' + viewport.width + '.png'), fullPage: viewport.width < 650 });
+			}
+			assert.deepEqual(await rail(page).getByRole('link').allInnerTexts().then((all) => all.map((x) => x.replace(/\d+$/, '').trim())), ['Home', 'Subscriptions', 'Rules', 'Devices', 'Activity', 'Settings']);
+			if (viewport.width > 650)
+				assert.ok(await rail(page).getByRole('link').evaluateAll((links) => links.every((a) => a.scrollWidth <= a.clientWidth)), 'the English names fit the rail');
+			await page.goto(base + '/?lang=zh_Hans#overview');
+			await rail(page).getByRole('link', { name: '首页', exact: true }).waitFor();
+			assert.deepEqual(errors, []);
+		} finally { await page.close(); }
+	}
 }
 // A wide screen adds columns rather than stretching a row: the home page's summaries take a row with
 // updates among them, subscriptions sit side by side, rule sets are tiles beside a 560 column of custom
@@ -2047,6 +2087,8 @@ try {
 	console.log('1280×900 the provider\'s own logo on 首页 and 订阅, its initial without one, passed');
 	await checkDarkOverview(browser, base);
 	console.log('1280×900 dark home: the red 断开, the frosted panel and legible map card text passed');
+	await checkEnglish(browser, base);
+	console.log('1280 and 390 in English: every page without Chinese of its own, and zh_Hans in Chinese, passed');
 	await checkMapMoves(browser, base);
 	console.log('1280×900 the map follows a drag on it, names a place under the pointer and goes back to the place passed');
 	await checkRedesign(browser, base);

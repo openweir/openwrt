@@ -38,18 +38,18 @@
 	flex: 0 1 auto;
 }
 .ow .ow-records-filters > select {
-	width: 112px;
+	width: 124px;
 	height: 30px;
 	flex: none;
 	border-radius: 6px;
 	font-size: 13px;
 }
 .ow .ow-records-filters > .ow-search {
-	flex: none;
-	width: 260px;
+	flex: 0 1 260px;
+	min-width: 160px;
 }
 .ow .ow-records-page[data-page='logs'] .ow-records-filters > .ow-search {
-	width: 280px;
+	flex-basis: 280px;
 }
 .ow .ow-records-body {
 	display: grid;

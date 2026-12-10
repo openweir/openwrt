@@ -193,6 +193,9 @@ jobs:
       - name: LuCI pages parse and their imports exist
         run: node scripts/check-luci.mjs
 
+      - name: Every Chinese text in the LuCI pages has its English
+        run: node scripts/qualification/ui/i18n.mjs files/www/luci-static/resources/openweir
+
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
