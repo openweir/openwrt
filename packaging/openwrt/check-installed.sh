@@ -10,6 +10,15 @@ archived_feeds() {
   [ ! -f "$feeds" ] || sed -i 's#://downloads\.openwrt\.org/#://archive.openwrt.org/#' "$feeds"
  done
 }
+# from_feeds COMMAND...: install from the firmware's own feeds. A package downloads.openwrt.org
+# still fails to serve after the retries comes from the archive: switch to it, read its index and
+# try again.
+from_feeds() {
+ retry "$@" && return 0
+ archived_feeds
+ if command -v apk >/dev/null; then retry apk update || return; else retry opkg update || return; fi
+ retry "$@"
+}
 # The installed OpenWeir version, as the package manager records it.
 installed_version() {
  if command -v apk >/dev/null; then
@@ -96,7 +105,7 @@ FETCH
    stage_release
    # Fetches from the firmware's own feeds; OpenWeir's packages are never retried.
    retry apk update || { archived_feeds; retry apk update; }
-   retry apk add $depends $baseline_deps $release_deps firewall4 nftables-json kmod-nft-tproxy uhttpd uhttpd-mod-ubus curl
+   from_feeds apk add $depends $baseline_deps $release_deps firewall4 nftables-json kmod-nft-tproxy uhttpd uhttpd-mod-ubus curl
   else
    tar -xzOf /tmp/verified-feed/*.ipk ./control.tar.gz | tar -xzO ./control > /tmp/package-control
    test "$(sed -n 's/^Architecture: //p' /tmp/package-control)" = "${OPENWEIR_PACKAGE_ARCH:-all}"
@@ -106,7 +115,7 @@ FETCH
    stage_release
    # Fetches from the firmware's own feeds; OpenWeir's packages are never retried.
    retry opkg update || { archived_feeds; retry opkg update; }
-   retry opkg install $depends firewall4 nftables-json kmod-nft-tproxy uhttpd uhttpd-mod-ubus curl
+   from_feeds opkg install $depends firewall4 nftables-json kmod-nft-tproxy uhttpd uhttpd-mod-ubus curl
    # Verify against an online feed so a mistaken recommendation would pull the
    # package. Compare names and versions, as a dependency could replace a fork.
    opkg list-installed | sort >/tmp/stock-packages
@@ -124,7 +133,7 @@ FETCH
    opkg remove "$name"
    echo 'Native opkg installed only OpenWeir and retained the previous dependency set across upgrade'
    # Only now the published release's dependencies, which must not hide the orphan check above.
-   [ -z "$release_deps" ] || retry opkg install $release_deps
+   [ -z "$release_deps" ] || from_feeds opkg install $release_deps
   fi
   # Dependencies have been installed from the firmware's trusted repositories.
   for upstream in /etc/opkg/distfeeds.conf /etc/apk/repositories.d/distfeeds.list; do
