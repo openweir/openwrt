@@ -638,7 +638,6 @@ export function mount(root, invoke) {
 			if (r.left < row.left) items.scrollLeft -= row.left - r.left + 16;
 			else if (r.right > row.right) items.scrollLeft += r.right - row.right + 16;
 		}
-		pane.classList.toggle('ow-flush', page === 'overview');
 		main.setAttribute('aria-busy', 'true');
 		// Another page shows a bar while it loads, over the old one, which takes no more presses.
 		const moving = drawn !== page;
@@ -777,6 +776,7 @@ export function mount(root, invoke) {
 			// screen reader does not read them out again at every redraw.
 			keyed = lines;
 			retell();
+			pane.classList.toggle('ow-flush', page === 'overview');
 			main.replaceChildren(content);
 			placeAlert(content);
 			drawn = page;
@@ -787,6 +787,7 @@ export function mount(root, invoke) {
 				keyed = new Map();
 				drawn = '';
 				// The page cannot load: what the router said stays, for the log.
+				pane.classList.remove('ow-flush');
 				main.replaceChildren(emptyState({ icon: 'alert', title: '无法加载页面', text: diagnosticMessage(e.message), action: button('重试', render, 'ow-primary') }));
 				placeAlert(main);
 			}

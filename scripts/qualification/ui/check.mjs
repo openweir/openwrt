@@ -15,9 +15,9 @@ await fs.mkdir(output, { recursive: true });
 // and paints the page dark, as a theme without the flag would.
 const host =
 	'<style>body{margin:0;background:#fff}html[data-darkmode=true] body,html.plain body{background:#1e1e1e}header{height:48px;background:#2f3a44}footer{padding:16px;font-size:12px;color:#888}dialog{margin:0;top:0;left:0}</style>' +
-	'<script>const q=new URLSearchParams(location.search),m=matchMedia("(prefers-color-scheme: dark)");if(q.has("plain"))document.documentElement.className="plain";else{const set=()=>document.documentElement.setAttribute("data-darkmode",q.has("light")?"false":q.has("dark")?"true":String(m.matches));set();m.addEventListener("change",set)}</script><header></header>';
+	'<script>const q=new URLSearchParams(location.search),m=matchMedia("(prefers-color-scheme: dark)");if(q.has("narrow"))document.head.append(Object.assign(document.createElement("style"),{textContent:"body{overflow-y:scroll}#app{max-width:940px;margin:0 auto}"}));if(q.has("plain"))document.documentElement.className="plain";else{const set=()=>document.documentElement.setAttribute("data-darkmode",q.has("light")?"false":q.has("dark")?"true":String(m.matches));set();m.addEventListener("change",set)}</script><header></header>';
 const html =
-	'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenWeir · LuCI</title><link rel="stylesheet" href="/style.css">' + host + '<div id="app"></div><footer>Powered by LuCI</footer><script type="module">import {mount} from "/app.js";import {fixture} from "/fixture.js";const qs=new URLSearchParams(location.search);const f=fixture(qs.has("empty"),qs.has("bootstrap"));window.model=f;mount(document.querySelector("#app"),async(m,r)=>structuredClone(await f.rpc(m,r)));</script>';
+	'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenWeir · LuCI</title><link rel="stylesheet" href="/style.css">' + host + '<div id="app"></div><footer>Powered by LuCI</footer><script type="module">import {mount} from "/app.js";import {fixture} from "/fixture.js";const qs=new URLSearchParams(location.search);const f=fixture(qs.has("empty"),qs.has("bootstrap"));window.model=f;mount(document.querySelector("#app"),async(m,r)=>{if(window.slow)await new Promise((z)=>setTimeout(z,window.slow));return structuredClone(await f.rpc(m,r))});</script>';
 const server = http.createServer(async (req, res) => {
 	try {
 		let url = new URL(req.url, 'http://127.0.0.1').pathname;
@@ -345,6 +345,47 @@ async function checkMiddleWidth(browser, base) {
 		}
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
+}
+// In the 940 px LuCI's Bootstrap theme leaves the plugin, the home page keeps its panel beside the map
+// and fits the window, which loses the scrollbar the theme keeps; leaving it, its content holds still
+// until the next page takes its place.
+async function checkBootstrapWidth(browser, base) {
+	for (const viewport of [{ width: 1440, height: 800 }, { width: 1280, height: 720 }]) {
+		const page = await browser.newPage({ viewport, colorScheme: 'dark' });
+		const errors = [];
+		page.on('pageerror', (e) => errors.push(e.message));
+		try {
+			await page.goto(base + '/?narrow');
+			await stateTitle(page, '全屋已保护').waitFor();
+			const home = await page.evaluate(() => {
+				const panel = document.querySelector('.ow-panel').getBoundingClientRect(),
+					map = document.querySelector('.ow-map-card').getBoundingClientRect(),
+					pane = document.querySelector('.ow-page');
+				return {
+					width: document.querySelector('.ow').getBoundingClientRect().width,
+					beside: panel.right <= map.left && panel.top < map.bottom,
+					inside: pane.scrollHeight - pane.clientHeight,
+					window: document.documentElement.scrollHeight - innerHeight,
+					scrollbar: getComputedStyle(document.body).overflowY,
+				};
+			});
+			const size = viewport.width + '×' + viewport.height;
+			assert.ok(home.width === 940 && home.beside && home.inside <= 0 && home.window <= 0 && home.scrollbar === 'auto', size + ' home in 940 px: ' + JSON.stringify(home));
+			await page.screenshot({ path: path.join(output, '首页-940-' + viewport.height + '.png') });
+			await page.evaluate(() => { window.slow = 300; });
+			const before = await page.locator('.ow-home').boundingBox();
+			await rail(page).getByRole('link', { name: '订阅', exact: true }).click();
+			await page.waitForTimeout(150);
+			assert.deepEqual(await page.locator('.ow-home').boundingBox(), before, size + ' the home page holds still until the next page shows');
+			await page.locator('.ow-main[aria-busy=false]').waitFor();
+			await page.evaluate(() => { window.slow = 0; });
+			for (const name of ['规则', '设备', '活动', '设置', '首页']) {
+				await go(page, name);
+				assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), size + ' the window does not scroll on ' + name);
+			}
+			assert.deepEqual(errors, []);
+		} finally { await page.close(); }
+	}
 }
 // A wide screen adds columns rather than stretching a row: the home page's summaries take a row with
 // updates among them, subscriptions sit side by side, rule sets are tiles beside a 560 column of custom
@@ -1961,6 +2002,8 @@ try {
 	console.log('800×900 the rail beside every page, stacked subscription kinds and rule columns passed');
 	await checkNarrowPhone(browser, base);
 	console.log('320×700 six pills in view and whole subscription names passed');
+	await checkBootstrapWidth(browser, base);
+	console.log('1440×800 and 1280×720 in 940 px: the panel beside the map, nothing scrolls, no window scrollbar, and the home page still until the next one shows passed');
 	await checkWide(browser, base);
 	console.log('2560×1440 summaries in one row, kinds side by side, rule tiles beside a 560 column, device cards and details beside the table passed');
 	await checkTheme(browser, base);

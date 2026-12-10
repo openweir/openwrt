@@ -352,7 +352,7 @@
 	gap: 1px;
 }
 
-@container (max-width: 1099px) {
+@container (max-width: 859px) {
 	.ow .ow-panel {
 		box-shadow: none;
 	}

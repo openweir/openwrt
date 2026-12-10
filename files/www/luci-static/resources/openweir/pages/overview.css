@@ -351,9 +351,29 @@
 	}
 }
 
+/* ---- Narrower, as beside Argon's menu or in the 940 px of LuCI's Bootstrap theme: a slimmer panel
+   beside the map, which keeps no more height than the state over the frosted panel ---------------- */
+@container (min-width: 860px) and (max-width: 1199px) {
+	.ow .ow-home {
+		grid-template-columns: 280px minmax(0, 1fr);
+	}
+	.ow .ow-home-main {
+		gap: 12px;
+		min-height: max(560px, var(--ow-height));
+		padding: 16px 20px 20px;
+	}
+	.ow .ow-map-card {
+		min-height: 312px;
+	}
+}
+@container (min-width: 860px) and (max-width: 1099px) {
+	.ow .ow-map-line > .ow-wide-only {
+		display: none;
+	}
+}
 /* ---- Narrower than the panel and the map side by side: the map, then the groups, then the
    summaries, one under the other ------------------------------------------------------------------ */
-@container (max-width: 1099px) {
+@container (max-width: 859px) {
 	.ow .ow-home {
 		display: flex;
 		flex-direction: column;
@@ -377,7 +397,7 @@
 	}
 }
 /* Narrower, connectivity takes a row of its own, three checks a row. */
-@container (min-width: 651px) and (max-width: 1000px) {
+@container (min-width: 651px) and (max-width: 1099px) {
 	.ow .ow-summary {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}

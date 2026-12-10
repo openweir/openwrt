@@ -902,6 +902,10 @@
 	grid-template-columns: 76px minmax(0, 1fr);
 	height: var(--ow-height);
 }
+/* Bootstrap keeps the window's scrollbar with nothing to scroll; the frame fits the window. */
+body:has(.ow-frame) {
+	overflow-y: auto;
+}
 .ow .ow-frame::before {
 	content: '';
 	position: absolute;
