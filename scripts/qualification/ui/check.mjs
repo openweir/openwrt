@@ -369,6 +369,7 @@ async function checkWide(browser, base) {
 		await go(page, '设备');
 		const cards = await boxes('.ow-device');
 		assert.ok(cards.length === 2 && Math.abs(cards[0].top - cards[1].top) < 1 && cards.every((box) => box.width >= 320), 'devices are cards side by side');
+		assert.deepEqual(await page.locator('.ow-device-seen').allTextContents(), ['今日 6.8 GB', '今日 0 B'], 'each device shows its traffic since midnight');
 		await page.screenshot({ path: path.join(output, '设备-2560.png') });
 		await go(page, '活动');
 		const head = await page.locator('.ow-connections thead th').allTextContents();
@@ -781,6 +782,22 @@ async function checkInPlace(browser, base) {
 		assert.ok(await fresh.locator('.ow-modal-status').isHidden(), 'a poll\'s error does not reach an unrelated dialog');
 		await page.evaluate(() => { delete window.model.controls.fail; });
 		await page.keyboard.press('Escape');
+		// Today's traffic follows in place, from a read that runs no command on the router; with
+		// hardware offloading the page says direct traffic may be missing.
+		await page.evaluate(() => { window.model.controls.hardwareOffload = true; });
+		await go(page, '设备');
+		const seen = page.locator('.ow-device').filter({ hasText: '客厅电视' }).locator('.ow-device-seen');
+		assert.equal(await seen.textContent(), '今日 6.8 GB');
+		await page.getByText('防火墙开启了硬件流量分载，部分路由器上直连流量统计不全').waitFor();
+		const row = await seen.elementHandle();
+		const listed = () => page.evaluate(() => window.model.trace.filter((m) => m === 'devices').length);
+		const lists = await listed();
+		await page.evaluate(() => { window.model.controls.deviceTraffic['02:00:00:01:00:01'][1] += 2 ** 30; });
+		await page.clock.runFor(11000);
+		await seen.filter({ hasText: '今日 7.8 GB' }).waitFor();
+		assert.ok(await row.evaluate((el) => el.isConnected), 'the traffic changes in its row');
+		assert.equal(await listed(), lists, 'the traffic is read without listing the devices again');
+		await page.evaluate(() => { window.model.controls.hardwareOffload = false; });
 		// A rule saved after a node was picked elsewhere names the revision now current.
 		await page.evaluate(() => { window.model.saved.revision += 3; });
 		await go(page, '规则');
@@ -1893,7 +1910,7 @@ try {
 	await checkSteadiness(browser, base);
 	console.log('1280×900 the map drawn once, the node cap by region, menus that go with their rows, quick changes kept, refused choices put back, filters kept and the DNS order passed');
 	await checkInPlace(browser, base);
-	console.log('390 and 1280 scroll and focus kept through redraws, node picks in place, current revisions, dialog errors, ages, menus and steps by keyboard passed');
+	console.log('390 and 1280 scroll and focus kept through redraws, node picks and device traffic in place, current revisions, dialog errors, ages, menus and steps by keyboard passed');
 } finally {
 	await browser.close();
 	await new Promise((resolve) => server.close(resolve));

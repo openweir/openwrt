@@ -58,6 +58,9 @@ export function fixture(empty = false, preparing = false) {
 	const installs = [];
 	const probes = { url: {}, tcp: {} };
 	const controls = { holdProbe: false, longRefresh: false, phase: null, loginPlans: 1, failRefresh: false,
+		// Each device's traffic since the viewer's midnight, up and down; whether fw4 offloads in hardware.
+		deviceTraffic: { '02:00:00:01:00:01': [0.3 * 2 ** 30, 6.5 * 2 ** 30], '02:00:00:01:00:02': [0, 0] },
+		hardwareOffload: false,
 		// The built-in provider list (assets providers.json); providersFail makes reading it fail.
 		providers: [
 			{ name: '示例服务商', url: 'https://platform.example', logo: '' },
@@ -398,23 +401,32 @@ export function fixture(empty = false, preparing = false) {
 				controls.network = r.args;
 				prefs = { ...prefs, ...r.args };
 				return job({});
-			case 'devices':
+			// Today's traffic counts from the viewer's midnight, which the page says how long ago was.
+			case 'devices': {
+				const day = (mac) => (r.today > 0 && r.today <= 864e5 ? { up: controls.deviceTraffic[mac][0], down: controls.deviceTraffic[mac][1] } : undefined);
 				return {
+					hardware_offload: controls.hardwareOffload || undefined,
 					items: [
 						{
 							mac: '02:00:00:01:00:01',
 							name: '客厅电视',
 							addresses: ['192.168.1.23'],
 							reachability: 'reachable',
+							today: day('02:00:00:01:00:01'),
 						},
 						{
 							mac: '02:00:00:01:00:02',
 							name: '工作电脑',
 							addresses: ['192.168.1.31'],
 							reachability: 'reachable',
+							today: day('02:00:00:01:00:02'),
 						},
 					],
 				};
+			}
+			case 'device_traffic':
+				if (!(r.today > 0 && r.today <= 864e5)) return { counted: false };
+				return { counted: true, devices: Object.fromEntries(Object.entries(controls.deviceTraffic).map(([mac, [up, down]]) => [mac, { up, down }])) };
 			case 'kernel_read':
 				return r.action === 'status' ? kernel : job([
 					{ tag: 'v0.1.4', prerelease: false, installable: true, asset: 'mihomo-0.1.4-linux-arm64.tar.gz' },

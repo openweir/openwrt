@@ -126,10 +126,10 @@ jobs:
             "$1/control.test" -test.v -test.run "^TestMihomoController$"
             "$1/router.test" -test.v -test.run "^Test(UpstreamCoreControl|WireSharedOutbound)$"
             OPENWEIR_CORE_FIXTURE=1 "$1/router.test" -test.v \
-              -test.run "^Test(CoreLaunchHoldsEveryCapability|ReclaimDirKeepsOwnStateAndDropsForeign|NFTableGoneAnswersOnlyForACertainlyMissingTable)$" \
+              -test.run "^Test(CoreLaunchHoldsEveryCapability|ReclaimDirKeepsOwnStateAndDropsForeign|NFTableGoneAnswersOnlyForACertainlyMissingTable|ConntrackDumpCountsALoopbackConnection)$" \
               > "$1/root.log" || { cat "$1/root.log"; exit 1; }
             cat "$1/root.log"
-            for test in CoreLaunchHoldsEveryCapability ReclaimDirKeepsOwnStateAndDropsForeign; do
+            for test in CoreLaunchHoldsEveryCapability ReclaimDirKeepsOwnStateAndDropsForeign ConntrackDumpCountsALoopbackConnection; do
               grep -q "^--- PASS: Test$test " "$1/root.log" || { echo "::error::Test$test did not run as root"; exit 1; }
             done
           ' sh "$RUNNER_TEMP"

@@ -55,6 +55,7 @@ type request struct {
 	Page      string          `json:"page,omitempty"`
 	Offset    int             `json:"offset,omitempty"`
 	Limit     int             `json:"limit,omitempty"`
+	Today     int64           `json:"today,omitempty"` // milliseconds since the viewer's midnight
 	Task      string          `json:"task,omitempty"`
 	Action    string          `json:"action,omitempty"`
 	Token     string          `json:"token,omitempty"`
@@ -81,6 +82,7 @@ type app struct {
 	traces          sync.Mutex
 	m               *router.Manager
 	sys             *router.System
+	usage           *router.Usage
 	ctx             context.Context
 	mu              sync.Mutex
 	jobs            map[string]job
@@ -128,7 +130,7 @@ func serve(ctx context.Context) error {
 	m := router.New(router.Disk{Path: router.Root + "/private/intent.json"}, sys, router.DefaultTiming)
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	defer stopJobs()
-	s := &app{clockEvents: make(chan struct{}, 1), m: m, sys: sys, ctx: jobsCtx, stopJobs: stopJobs, busy: map[string]bool{}, jobs: map[string]job{}, exits: exitCache{lookup: lookupExit}}
+	s := &app{clockEvents: make(chan struct{}, 1), m: m, sys: sys, usage: router.NewUsage(), ctx: jobsCtx, stopJobs: stopJobs, busy: map[string]bool{}, jobs: map[string]job{}, exits: exitCache{lookup: lookupExit}}
 	s.journalError = s.loadJobs()
 	// The capture method follows the firewall; store it before the first takeover.
 	router.EnsureMethod(ctx)
@@ -153,6 +155,20 @@ func serve(ctx context.Context) error {
 	s.queueFirstKernel()
 	go s.schedule(jobsCtx)
 	go s.keepChinaLists(jobsCtx)
+	countCtx, stopCounting := context.WithCancel(ctx)
+	counting := make(chan struct{})
+	go func() { s.usage.Run(countCtx); close(counting) }()
+	// After an uninstall nothing is written to disk: a purge may already have removed it.
+	defer func() {
+		stopCounting()
+		<-counting
+		s.mu.Lock()
+		closing := s.closing
+		s.mu.Unlock()
+		if !closing {
+			s.usage.Keep()
+		}
+	}()
 	done := make(chan struct{})
 	go func() { m.Run(ctx); close(done) }()
 	server := &http.Server{Handler: s, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 70 * time.Second, MaxHeaderBytes: 4096}
@@ -212,7 +228,15 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		return router.EnvironmentStatus(), nil
 	case "devices":
 		v, e := router.Devices(ctx)
-		return items(v), e
+		s.usage.Fill(v, time.Now(), time.Duration(r.Today)*time.Millisecond)
+		out := items(v)
+		if r.Today > 0 && router.HardwareOffload(ctx) {
+			out["hardware_offload"] = true
+		}
+		return out, e
+	case "device_traffic":
+		today, counted := s.usage.Today(time.Now(), time.Duration(r.Today)*time.Millisecond)
+		return map[string]any{"counted": counted, "devices": today}, nil
 	case "network_preferences":
 		return router.ReadPreferences(ctx)
 	case "custom_rules":

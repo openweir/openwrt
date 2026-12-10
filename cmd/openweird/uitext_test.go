@@ -91,6 +91,8 @@ var unshown = []string{
 	"kernel state busy",               // kernel.ErrBusy: the version select retries until it is free
 	"manager already running",         // serve, on the command line
 	"network could not be restored",   // uninstall, on the command line
+	"conntrack netlink unavailable",   // errNoNetlink: the traffic count reads /proc instead
+	"truncated netlink message",       // a failed traffic count, read again a few seconds later
 	"expected serve, guard, uninstall, purge, notify-clock, notify-network, notify-source SOURCE or call METHOD",
 }
 

@@ -9,6 +9,7 @@ A LuCI app that turns an OpenWrt router into a transparent proxy for the whole n
 - Provider accounts, subscription URLs and local files in any common format (Clash, sing-box, Surge, Quantumult X, share links and more), converted by [subconv](https://github.com/openweir/subconv)
 - Built-in routing rules (from dler-io/Rules, updated daily) for subscriptions without rules or whose rules don't convert well
 - Smart (rule-based) or global mode, per-device routes, custom rules, automatic node failover
+- Each device's traffic for the day, proxied and direct
 - TProxy or TUN, chosen automatically, on fw4 or fw3, with IPv6
 - DNS protection with Fake-IP; a region bypass sends mainland China direct, or, for people abroad, everything but the mainland (lists updated weekly)
 - Follows network changes, works as a side router, and restores its firewall rules if they are wiped
@@ -21,6 +22,7 @@ A LuCI app that turns an OpenWrt router into a transparent proxy for the whole n
 - x86, ARM, MIPS, RISC-V 64 or LoongArch64
 - 256 MiB RAM with 128 MiB flash, or 512 MiB RAM with 64 MiB flash
 - fw4 recommended; on fw3 the router's own traffic, Fake-IP and the region bypass are unavailable
+- Optional: `kmod-nf-conntrack-netlink` makes per-device traffic counting lighter on routers with many connections
 
 ## Installation
 

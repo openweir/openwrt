@@ -19,6 +19,8 @@ type Device struct {
 	Name         string   `json:"name,omitempty"`
 	Addresses    []string `json:"addresses"`
 	Reachability string   `json:"reachability"`
+	// Today is the device's traffic over the viewer's day so far; see Usage.Fill.
+	Today *DeviceUsage `json:"today,omitempty"`
 }
 type neighbor struct {
 	IP        string   `json:"dst"`
@@ -66,6 +68,17 @@ func deviceMatch(address string) (obj, error) {
 	}
 	return nil, errors.New("expected a device MAC or IP prefix")
 }
+
+// HardwareOffload says whether fw4 hands forwarded flows to the SoC, whose driver may stop
+// telling connection tracking what they carry.
+func HardwareOffload(ctx context.Context) bool {
+	on := func(option string) bool {
+		b, _ := command(ctx, "uci", "-q", "get", "firewall.@defaults[0]."+option)
+		return strings.TrimSpace(string(b)) == "1"
+	}
+	return on("flow_offloading") && on("flow_offloading_hw")
+}
+
 func Devices(ctx context.Context) ([]Device, error) {
 	network, e := networkOptions(ctx)
 	if len(network.LAN) == 0 {

@@ -6,6 +6,7 @@
         "openweir": [
           "environment",
           "devices",
+          "device_traffic",
           "network_preferences",
           "custom_rules",
           "plugin_check",

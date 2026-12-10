@@ -9,6 +9,7 @@
 - 支持服务商账户、订阅链接和本地文件，常见格式（Clash、sing-box、Surge、Quantumult X、分享链接等）都由 [subconv](https://github.com/openweir/subconv) 统一转换
 - 订阅没有规则或规则转换不全时，自动使用内置分流规则（来自 dler-io/Rules，每日更新）
 - 智能分流或全局代理，可按设备分流、自定义规则，节点失联自动切换
+- 每台设备的当天流量，代理和直连都算在内
 - 自动选择 TProxy 或 TUN，支持 fw4、fw3 和 IPv6
 - DNS 保护（Fake-IP）；区域绕过可让大陆 IP 直连，人在海外时也可绕过海外、只让大陆网站走代理；国内列表每周自动更新
 - 自动适应网络变化，支持旁路由，防火墙规则被清掉后自动恢复
@@ -21,6 +22,7 @@
 - x86、ARM、MIPS、RISC-V 64 或 LoongArch64
 - 256 MiB 内存 + 128 MiB 闪存，或 512 MiB 内存 + 64 MiB 闪存
 - 推荐 fw4；fw3 上不代理路由器自身流量，也没有 Fake-IP 和区域绕过
+- 可选：装上 `kmod-nf-conntrack-netlink`，连接数多的路由器统计设备流量时负担更小
 
 ## 安装
 

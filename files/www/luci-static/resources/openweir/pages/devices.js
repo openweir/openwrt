@@ -1,4 +1,4 @@
-import { h, icon, segment, attach, emptyState } from '../dom.js';
+import { h, icon, segment, attach, emptyState, bytes } from '../dom.js';
 import { focusKeys } from './settings.js';
 
 const ways = [['@proxy', '代理'], ['@direct', '直连']];
@@ -6,12 +6,18 @@ const wayName = Object.fromEntries(ways);
 // A device's own way, if it has one; and the way it goes, its own or 新设备默认.
 const ownWay = (policy, d) => policy.devices?.find((r) => r.address.toLowerCase() === d.mac.toLowerCase())?.target || '';
 export const deviceWay = (policy, d) => ownWay(policy, d) || (policy.default_direct ? '@direct' : '@proxy');
+// The router adds up each device's traffic from the viewer's midnight, this long ago.
+const sinceMidnight = () => {
+	const now = new Date();
+	return now - new Date(now.getFullYear(), now.getMonth(), now.getDate());
+};
+const seenText = (d) => (d.reachability !== 'reachable' ? '离线' : d.today ? '今日 ' + bytes(d.today.up + d.today.down) : '');
 // The LAN's devices: whether each goes through the proxy, and the way to its connections. A device
 // without a choice of its own follows 新设备默认 and says so.
 export async function devices(ui) {
 	const intent = ui.status.intent,
 		policy = intent.policy || {};
-	const found = await ui.rpc('devices').catch(() => ({ unavailable: true, items: [] }));
+	const found = await ui.rpc('devices', { today: sinceMidnight() }).catch(() => ({ unavailable: true, items: [] }));
 	const all = found.items || [];
 	const fallback = policy.default_direct ? '@direct' : '@proxy';
 	const own = (d) => ownWay(policy, d);
@@ -45,7 +51,8 @@ export async function devices(ui) {
 	const list = h('div', { class: 'ow-list ow-device-list' });
 	const filters = h('div', { class: 'ow-segment ow-sm', role: 'group', 'aria-label': '设备筛选' });
 	// A device's line follows its row through searches and filters.
-	const lines = new Map();
+	const lines = new Map(),
+		seen = new Map();
 	function policyControl(d) {
 		const name = d.name || d.mac;
 		if (own(d)) {
@@ -62,11 +69,13 @@ export async function devices(ui) {
 		go.append(icon('right', 14, 2));
 		go.setAttribute('aria-label', '查看 ' + (d.name || d.mac) + ' 的连接');
 		go.dataset.focusKey = 'records:' + d.mac;
+		const traffic = h('small', { class: 'ow-device-seen' }, seenText(d));
+		seen.set(d.mac, traffic);
 		const item = h('div', { class: 'ow-device-row' },
 			h('span', { class: 'ow-dot' + (reachable ? ' good' : ''), 'aria-label': reachable ? '在线' : '离线', role: 'img' }),
 			h('strong', { class: 'ow-device-name' }, d.name || d.mac),
 			h('small', { class: 'ow-mono ow-device-address' }, d.addresses.join(' · ') || d.mac),
-			h('small', { class: 'ow-device-seen' }, reachable ? '' : '离线'),
+			traffic,
 			h('span', { class: 'ow-device-way' }, policyControl(d)),
 			go);
 		if (!lines.has(d.mac)) lines.set(d.mac, ui.feedback());
@@ -100,8 +109,17 @@ export async function devices(ui) {
 		draw();
 	});
 	draw();
+	ui.poll(async () => {
+		const now = await ui.rpc('device_traffic', { today: sinceMidnight() }).catch(() => null);
+		if (!now?.counted) return;
+		for (const d of all) {
+			d.today = now.devices?.[d.mac] || { up: 0, down: 0 };
+			seen.get(d.mac)?.replaceChildren(seenText(d));
+		}
+	}, 10000);
 	return h('div', { class: 'ow-stack ow-devices-page' }, head, headLine,
 		h('div', { class: 'ow-toolbar' }, filters, h('label', { class: 'ow-search ow-device-search' }, icon('search', 14), query)),
 		list,
-		h('p', { class: 'ow-muted ow-page-foot' }, '没有单独设置的设备跟随「新设备默认」；点「默认 · ' + wayName[fallback] + '」可以给这台设备单独设置'));
+		h('p', { class: 'ow-muted ow-page-foot' }, '没有单独设置的设备跟随「新设备默认」；点「默认 · ' + wayName[fallback] + '」可以给这台设备单独设置'),
+		found.hardware_offload ? h('p', { class: 'ow-muted ow-page-foot' }, '防火墙开启了硬件流量分载，部分路由器上直连流量统计不全') : null);
 }
