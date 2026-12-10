@@ -6,6 +6,9 @@ import { h, diagnosticMessage } from '../dom.js';
 // in the log.
 const noStable = 'publisher has no stable release';
 
+// OpenWeir's own kernels are tagged openweir-vX.Y.Z; the version reads without the prefix.
+export const kernelVersion = (tag) => tag.replace(/^openweir-/, '');
+
 export function bootstrapState(status) {
 	if (status.selected || !status.bootstrap) return '';
 	switch (status.bootstrap.stage) {
@@ -135,7 +138,7 @@ export function kernelSummary(ui, status, updates, setup = false) {
 		status = next;
 		const state = bootstrapState(status);
 		// Outside setup the row reads like the plugin row: a title, the version underneath.
-		const current = status.selected || state || '未安装';
+		const current = (status.selected && kernelVersion(status.selected)) || state || '未安装';
 		const text = setup ? current : '内核';
 		if (label.textContent !== text) label.textContent = text;
 		if (note.dataset.version && (status.pending || state === '下载失败')) {
@@ -150,15 +153,15 @@ export function kernelSummary(ui, status, updates, setup = false) {
 			note.dataset.tone = 'error';
 		}
 		if (!setup && (!note.textContent || note.dataset.version)) {
-			note.textContent = status.selected ? '当前 ' + status.selected : current;
+			note.textContent = status.selected ? '当前 ' + kernelVersion(status.selected) : current;
 			note.dataset.version = '1';
 			delete note.dataset.tone;
 		}
 		let name = busy;
 		if (!name) {
-			if (status.staged && status.staged !== status.selected) name = '使用 ' + status.staged;
+			if (status.staged && status.staged !== status.selected) name = '使用 ' + kernelVersion(status.staged);
 			else if (!status.selected) name = state === '正在下载' ? '' : state ? '重新下载' : '下载内核';
-			else if (latest) name = '更新到 ' + latest.tag;
+			else if (latest) name = '更新到 ' + kernelVersion(latest.tag);
 			else if (!setup) name = checked ? '已是最新' : '检查更新';
 		}
 		if (action.textContent !== name) action.textContent = name;

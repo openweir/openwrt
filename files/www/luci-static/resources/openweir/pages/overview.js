@@ -1,7 +1,7 @@
 import { h, fill, planExpired, icon, bytes, day, segment, modeNames, say, hush, attach, diagnosticMessage, probeMethod } from '../dom.js';
 import { region, regionOf } from '../regions.js';
 import { worldMap } from '../map.js';
-import { installLatest, kernelSummary, watchKernel } from './versions.js';
+import { installLatest, kernelSummary, kernelVersion, watchKernel } from './versions.js';
 import { onboarding } from './sources.js';
 import { groupPanel, emptyPanel, router } from './proxy.js';
 import { deviceWay, sinceMidnight } from './devices.js';
@@ -518,7 +518,7 @@ function checksCard(ui, running) {
 function updateCard(ui, kernel) {
 	const version = ui.status.version && ui.status.version !== 'dev' ? 'v' + ui.status.version : '—';
 	return h('section', { class: 'ow-summary-card ow-summary-extra' },
-		h('div', { class: 'ow-summary-head' }, h('span', {}, '更新'), h('small', {}, '内核 ' + (kernel.selected || '未安装'))),
+		h('div', { class: 'ow-summary-head' }, h('span', {}, '更新'), h('small', {}, '内核 ' + (kernel.selected ? kernelVersion(kernel.selected) : '未安装'))),
 		h('strong', { class: 'ow-summary-figure ow-num' }, version, h('small', {}, ' 插件')),
 		h('div', { class: 'ow-summary-foot' }, h('small', {}, '更新时代理重启，全屋断网约 10 秒'), ui.button('检查更新', () => ui.go('settings'), 'ow-sm')));
 }

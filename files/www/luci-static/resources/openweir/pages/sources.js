@@ -1,5 +1,5 @@
 import { fill, planExpired, bytes, tlsMessage, datetime, day, attach, diagnosticMessage, providerErrors, icon, providerMark, siteLogo, emptyState, badge as statusBadge, modeNames } from '../dom.js';
-import { installLatest } from './versions.js';
+import { installLatest, kernelVersion } from './versions.js';
 import { environmentRows, environmentReady, firewallName } from './environment.js';
 // Subscription secrets are submitted directly to rpcd and never enter a route, storage key or
 // display label.
@@ -732,7 +732,7 @@ export function onboarding(u, checks) {
         const ok = environmentReady(checks.env);
         const { plugins = [], manual = [] } = checks.rows.find(([key]) => key === '其他代理插件')?.[2] || {};
         const kernel = checks.kernel?.selected;
-        const summary = [kernel ? '内核 ' + kernel : '连接时下载内核', firewallName(checks.env),
+        const summary = [kernel ? '内核 ' + kernelVersion(kernel) : '连接时下载内核', firewallName(checks.env),
             ...(checks.env?.firewall_tproxy ? ['TProxy 可用'] : checks.env?.firewall_tun ? ['TUN 可用'] : []), checks.env && !checks.env.dns_issue && 'DNS 可以接管'].filter(Boolean).join(' · ');
         const rows = environmentRows(checks.rows);
         rows.hidden = true;
@@ -816,7 +816,7 @@ export function onboarding(u, checks) {
             u.h('div', { class: 'ow-setup-result' },
                 u.h('span', { class: 'ow-success-mark' }, icon('check', 22, 2)),
                 u.h('strong', {}, '已导入 ' + (s?.name || '订阅')),
-                u.h('small', { class: 'ow-num' }, [(s?.node_count ?? 0) + ' 个节点', '规则已就绪', kernel.selected ? '内核 ' + kernel.selected : '连接时下载内核'].join(' · '))),
+                u.h('small', { class: 'ow-num' }, [(s?.node_count ?? 0) + ' 个节点', '规则已就绪', kernel.selected ? '内核 ' + kernelVersion(kernel.selected) : '连接时下载内核'].join(' · '))),
             u.h('div', { class: 'ow-list ow-kv-list' },
                 u.h('div', { class: 'ow-kv' }, u.h('span', { class: 'ow-label' }, u.h('span', {}, '代理模式'), u.h('small', {}, saved.mode === 'global' ? '全部流量走代理' : '大陆网站直连，其余走代理')), u.h('span', { class: 'ow-kv-value' }, mode)),
                 u.h('div', { class: 'ow-kv' }, u.h('span', { class: 'ow-label' }, u.h('span', {}, '局域网设备'), u.h('small', {}, saved.policy?.default_direct ? '新设备默认直连' : '新设备默认走代理')), u.h('span', { class: 'ow-kv-value ow-num' }, (devices.items?.length ?? 0) + ' 台'))),

@@ -53,7 +53,7 @@ export function fixture(empty = false, preparing = false) {
 		{ id: 'rule-3', match: { ip_cidr: ['192.0.2.0/24'] }, target: '@reject', enabled: false },
 	];
 	const saved = { revision: 5, mode: 'smart', enabled: !empty, source: empty ? '' : 'p0', policy: empty ? {} : { rules: customRules }, choices: {} };
-	const kernel = { target: 'arm64', selected: preparing ? '' : 'v0.1.3', trust_ready: false };
+	const kernel = { target: 'arm64', selected: preparing ? '' : 'openweir-v0.1.3', trust_ready: false };
 	if (preparing) kernel.bootstrap = {id:'initial', action:'kernel/bootstrap', stage:'running'};
 	const installs = [];
 	const probes = { url: {}, tcp: {} };
@@ -429,7 +429,7 @@ export function fixture(empty = false, preparing = false) {
 				return { counted: true, devices: Object.fromEntries(Object.entries(controls.deviceTraffic).map(([mac, [up, down]]) => [mac, { up, down }])) };
 			case 'kernel_read':
 				return r.action === 'status' ? kernel : job([
-					{ tag: 'v0.1.4', prerelease: false, installable: true, asset: 'mihomo-0.1.4-linux-arm64.tar.gz' },
+					{ tag: 'openweir-v0.1.4', prerelease: false, installable: true, asset: 'mihomo-0.1.4-linux-arm64.tar.gz' },
 					{ tag: 'v0.0.0-alpha.2ca4a53', prerelease: true, installable: true, asset: 'mihomo-linux-arm64-alpha-2ca4a53.gz' },
 					{ tag: 'v0.1.5-rc1', prerelease: true, installable: false },
 				]);

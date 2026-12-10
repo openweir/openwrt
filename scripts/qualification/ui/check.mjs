@@ -170,7 +170,7 @@ async function checkKernelPreparation(browser, base, viewport) {
 		await page.evaluate(() => { window.model.controls.kernelInstallError = ''; });
 		await setup.getByRole('button', { name: '重新下载' }).click();
 		await setup.getByText('v0.1.4', { exact: true }).waitFor();
-		assert.deepEqual(await page.evaluate(() => window.model.installs), [{ tag: 'v0.1.4', mode: 'double' }]);
+		assert.deepEqual(await page.evaluate(() => window.model.installs), [{ tag: 'openweir-v0.1.4', mode: 'double' }]);
 		await page.keyboard.press('Escape');
 		await page.clock.runFor(4000); // let the home page finish re-rendering after the setup closes
 		const reads = () => page.evaluate(() => window.model.trace.filter((op) => op === 'kernel_read').length);
@@ -183,7 +183,7 @@ async function checkKernelPreparation(browser, base, viewport) {
 		await kernelRow(page).getByText('正在下载', { exact: true }).waitFor();
 		await page.evaluate(() => {
 			const kernel = window.model.kernel;
-			kernel.staged = 'v0.1.5';
+			kernel.staged = 'openweir-v0.1.5';
 			kernel.bootstrap = { id: 'initial', action: 'kernel/bootstrap', stage: 'done',
 				result: { staged: kernel.staged, reason: 'preflight_failed' } };
 		});
@@ -1323,11 +1323,11 @@ try {
 		await page.screenshot({ path: path.join(output, 'kernel-' + width + '.png') });
 		await upgrade.click();
 		await kernel.getByRole('button', { name: '已是最新' }).waitFor();
-		assert.deepEqual(await page.evaluate(() => window.model.installs), [{ tag: 'v0.1.4', mode: 'double' }]);
+		assert.deepEqual(await page.evaluate(() => window.model.installs), [{ tag: 'openweir-v0.1.4', mode: 'double' }]);
 		const storage = page.getByRole('group', { name: '内核存储位置' });
 		await storage.getByRole('button', { name: '内存' }).click();
 		await page.waitForFunction(() => window.model.installs.length === 2);
-		assert.deepEqual(await page.evaluate(() => window.model.installs[1]), { tag: 'v0.1.4', mode: 'tmp' });
+		assert.deepEqual(await page.evaluate(() => window.model.installs[1]), { tag: 'openweir-v0.1.4', mode: 'tmp' });
 		await storage.getByRole('button', { name: '闪存' }).click();
 		await page.waitForFunction(() => window.model.installs.length === 3);
 		await page.evaluate(() => window.model.installs.splice(1));
