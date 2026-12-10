@@ -17,6 +17,16 @@
 - 代理异常时回退直连；停止或卸载后总能恢复原网络
 - 内核下载经过校验，可回滚
 
+## 截图
+
+![首页：策略组、出口地图、模式和开关](docs/screenshots/zh/home.jpg)
+
+![设备：每台设备的去向和当天流量](docs/screenshots/zh/devices.jpg)
+
+![规则：命中测试和规则集](docs/screenshots/zh/rules.jpg)
+
+![活动：每条连接的规则、策略组和出口](docs/screenshots/zh/activity.jpg)
+
 ## 要求
 
 - OpenWrt 23.05 / 24.10（`.ipk`）或 25.12（`.apk`）

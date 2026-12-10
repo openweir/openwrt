@@ -17,6 +17,16 @@ A LuCI app that turns an OpenWrt router into a transparent proxy for the whole n
 - Falls back to direct when the proxy fails; stopping or uninstalling always restores the network
 - Verified mihomo core downloads with rollback
 
+## Screenshots
+
+![Home: proxy groups beside a map of the exit, the mode and the switch](docs/screenshots/en/home.jpg)
+
+![Devices: each device's route and its traffic today](docs/screenshots/en/devices.jpg)
+
+![Rules: the rule test and rule sets](docs/screenshots/en/rules.jpg)
+
+![Activity: each connection's rule, proxy group and exit](docs/screenshots/en/activity.jpg)
+
 ## Requirements
 
 - OpenWrt 23.05 / 24.10 (`.ipk`) or 25.12 (`.apk`)
