@@ -145,7 +145,7 @@ async function checkKernelPreparation(browser, base, viewport) {
 		await setup.getByRole('button', { name: '详情' }).click();
 		await setup.getByText('正在下载', { exact: true }).waitFor();
 		await page.evaluate(() => {
-			window.model.saved.revision++;
+			window.model.controls.saveElsewhere();
 			Object.assign(window.model.kernel.bootstrap, { stage: 'failed', error: 'latest stable release unreachable' });
 		});
 		await page.clock.runFor(4000);
@@ -695,6 +695,131 @@ async function checkSteadiness(browser, base) {
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
+// Round 3: the page keeps its place and focus through redraws, a node picked redraws nothing, saves
+// name the revision now current, background errors stay off dialogs, and times age.
+async function checkInPlace(browser, base) {
+	const errors = [];
+	// On a phone a redraw keeps the scroll position.
+	const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });
+	phone.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await phone.goto(base + '/#settings');
+		const record = phone.getByRole('switch', { name: '记录连接' });
+		await record.scrollIntoViewIfNeeded();
+		await phone.evaluate(() => scrollBy(0, 200));
+		const y = await phone.evaluate(() => scrollY);
+		assert.ok(y > 300, 'the page scrolled down');
+		const page = await phone.locator('.ow-settings').elementHandle();
+		await record.click();
+		await phone.waitForFunction((el) => !el.isConnected, page);
+		await phone.waitForTimeout(200);
+		assert.ok(Math.abs(await phone.evaluate(() => scrollY) - y) < 40, 'a redraw keeps the phone where it was');
+		// Nor does a node picked further down the home page move it.
+		await go(phone, '首页');
+		const node = phone.getByRole('complementary', { name: '策略组与节点' }).getByRole('button', { name: /^日本 02/ });
+		await node.scrollIntoViewIfNeeded();
+		const at = await phone.evaluate(() => scrollY);
+		await node.click();
+		await phone.waitForTimeout(3500);
+		assert.ok(Math.abs(await phone.evaluate(() => scrollY) - at) < 40, 'a node picked keeps the phone where it was');
+	} finally { await phone.close(); }
+	const viewport = { width: 1280, height: 900 };
+	const page = await browser.newPage({ viewport, colorScheme: 'light' });
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await page.clock.install();
+		await page.goto(base);
+		await stateTitle(page, '全屋已保护').waitFor();
+		const panel = page.getByRole('complementary', { name: '策略组与节点' });
+		// A node picked changes the revision but redraws nothing; the panel and the map follow it.
+		const land = await page.locator('.ow-map-land').first().elementHandle();
+		const reads = () => page.evaluate(() => window.model.trace.filter((m) => m === 'subscription_read').length);
+		const before = await reads();
+		await panel.getByRole('button', { name: /^日本 02/ }).click();
+		await panel.getByRole('button', { name: /^日本 02/, pressed: true }).waitFor();
+		await page.clock.runFor(6000);
+		assert.ok(await land.evaluate((el) => el.isConnected), 'a node picked does not redraw the page');
+		assert.equal(await reads(), before, 'a node picked reads no subscription again');
+		await page.locator('.ow-map-node').getByText('日本 02', { exact: true }).waitFor();
+		// A node switch the core answers with another member reads in Chinese.
+		await page.evaluate(() => { window.model.controls.fail = { select_node: 'core returned another member' }; });
+		await panel.getByRole('button', { name: /^香港 01/ }).click();
+		await panel.locator('.ow-banner').filter({ hasText: '切换到 香港 01 失败：内核选中了组里的另一个节点' }).waitFor();
+		await page.evaluate(() => { delete window.model.controls.fail; });
+		// The time since the last measurement shows, and ages.
+		await panel.getByRole('button', { name: '测速', exact: true }).click();
+		await panel.locator('.ow-panel-title small').filter({ hasText: /刚刚测速$/ }).waitFor();
+		await page.clock.runFor(5 * 60000);
+		await panel.locator('.ow-panel-title small').filter({ hasText: /5 分钟前测速$/ }).waitFor();
+		// The connectivity check says how long ago it ran.
+		const checks = page.locator('.ow-checks-card');
+		await checks.getByRole('button', { name: '检测' }).click();
+		await checks.getByText('连通性 · 刚刚', { exact: true }).waitFor();
+		await page.clock.runFor(3 * 60000);
+		await checks.getByText(/^连通性 · [3-9] 分钟前$/).waitFor();
+		// Keyboard: 测速 hands the focus to 取消; Tab out of a menu goes on from its button.
+		await page.evaluate(() => { window.model.controls.holdProbe = true; });
+		await panel.getByRole('button', { name: '测速', exact: true }).focus();
+		await page.keyboard.press('Enter');
+		await panel.getByRole('button', { name: '取消', exact: true }).waitFor();
+		assert.equal(await page.evaluate(() => document.activeElement.textContent), '取消', '测速 hands the focus to 取消');
+		await page.keyboard.press('Enter');
+		await panel.getByRole('button', { name: '测速', exact: true }).waitFor();
+		await panel.getByRole('button', { name: '节点排序' }).focus();
+		await page.keyboard.press('Enter');
+		await page.getByRole('menu').waitFor();
+		await page.keyboard.press('Tab');
+		await page.getByRole('menu').waitFor({ state: 'detached' });
+		assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), '新建本地策略组', 'Tab leaves a menu for what follows its button');
+		// An error in the background stays off an open dialog.
+		await page.keyboard.press('Enter');
+		const fresh = page.getByRole('dialog', { name: '新建本地策略组' });
+		await fresh.waitFor();
+		await page.evaluate(() => { window.model.controls.fail = { traffic: 'core credential unavailable' }; });
+		await page.clock.runFor(6000);
+		await page.locator('.ow-alert').filter({ hasText: '内核控制凭据不可用' }).waitFor({ state: 'attached' });
+		assert.ok(await fresh.locator('.ow-modal-status').isHidden(), 'a poll\'s error does not reach an unrelated dialog');
+		await page.evaluate(() => { delete window.model.controls.fail; });
+		await page.keyboard.press('Escape');
+		// A rule saved after a node was picked elsewhere names the revision now current.
+		await page.evaluate(() => { window.model.saved.revision += 3; });
+		await go(page, '规则');
+		await page.evaluate(() => { window.model.saved.revision += 1; });
+		await page.getByRole('button', { name: '添加规则' }).click();
+		const adding = page.getByRole('dialog', { name: '添加规则' });
+		await adding.getByLabel('匹配内容').fill('example.org');
+		await adding.getByRole('button', { name: '添加', exact: true }).click();
+		await adding.waitFor({ state: 'detached' });
+		await page.waitForFunction(() => window.model.saved.policy.rules.some((r) => [r.match?.domain_suffix].flat().includes('example.org')));
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+	// A question says what it will do; a flow's next step takes the focus; provider cards answer the
+	// arrow keys.
+	const setup = await browser.newPage({ viewport, colorScheme: 'light' });
+	setup.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await setup.goto(base + '/#rules');
+		await setup.locator('.ow-rule-row').first().waitFor();
+		await choose(setup, setup.locator('.ow-rule-row').first().getByRole('button', { name: /的操作$/ }), '删除…');
+		const asked = setup.locator('dialog[open]');
+		const described = await asked.getAttribute('aria-describedby');
+		assert.ok(described && /无法找回/.test(await setup.locator('#' + described).textContent()), 'a question is described by what it does');
+		await setup.keyboard.press('Escape');
+		await setup.goto(base + '/?empty');
+		const flow = setup.getByRole('dialog', { name: '启用全屋代理' });
+		await flow.getByRole('button', { name: '下一步' }).focus();
+		await setup.keyboard.press('Enter');
+		await flow.getByText('第 2 步，共 3 步 · 添加订阅').waitFor();
+		await setup.waitForFunction(() => document.querySelector('dialog[open]')?.contains(document.activeElement));
+		const cards = flow.getByRole('radio');
+		await cards.first().waitFor();
+		await cards.first().focus();
+		await setup.keyboard.press('ArrowRight');
+		assert.equal(await cards.nth(1).getAttribute('aria-checked'), 'true', 'an arrow key picks the next provider');
+		assert.equal(await setup.evaluate(() => document.activeElement.getAttribute('aria-checked')), 'true');
+		assert.deepEqual(errors, []);
+	} finally { await setup.close(); }
+}
 async function checkRedesign(browser, base) {
 	const viewport = { width: 1280, height: 900 };
 	const page = await browser.newPage({ viewport, colorScheme: 'light' });
@@ -835,7 +960,7 @@ async function checkRedesign(browser, base) {
 		await go(page, '首页');
 		await panel.getByRole('button', { name: '节点排序' }).click();
 		await page.getByRole('menu').waitFor();
-		await page.evaluate(() => { window.model.saved.revision++; });
+		await page.evaluate(() => window.model.controls.saveElsewhere());
 		await page.getByRole('menu').waitFor({ state: 'detached', timeout: 6000 });
 		// A broken takeover offers to write the rules again or restart the proxy.
 		await page.evaluate(() => Object.assign(window.model.controls, { phase: 'fail_open', problem: 'network ownership lost', repair: ['rules', 'restart'] }));
@@ -1235,7 +1360,7 @@ try {
 		await actionShows(page, '取消');
 		assert.ok(await focused(), 'the focus follows the button into the redraw');
 		const connecting = await power.elementHandle();
-		await page.evaluate(() => { window.model.saved.revision++; });
+		await page.evaluate(() => window.model.controls.saveElsewhere());
 		await page.waitForFunction((el) => !el.isConnected, connecting);
 		await actionShows(page, '取消');
 		assert.ok(await focused(), 'a redraw keeps the focus on the button');
@@ -1767,6 +1892,8 @@ try {
 	console.log('1280×900 rail, pending count, device ways and records, rule from a connection, hit test, rule editor, test progress, paused follow, repair, local groups, providers and setup connect passed');
 	await checkSteadiness(browser, base);
 	console.log('1280×900 the map drawn once, the node cap by region, menus that go with their rows, quick changes kept, refused choices put back, filters kept and the DNS order passed');
+	await checkInPlace(browser, base);
+	console.log('390 and 1280 scroll and focus kept through redraws, node picks in place, current revisions, dialog errors, ages, menus and steps by keyboard passed');
 } finally {
 	await browser.close();
 	await new Promise((resolve) => server.close(resolve));

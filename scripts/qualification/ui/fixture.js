@@ -125,6 +125,12 @@ export function fixture(empty = false, preparing = false) {
 	controls.log = (entry) => { logs = [entry, ...logs]; };
 	// controls.grow(bytes) lets the first connection carry more, as the core reports it.
 	controls.grow = (bytes) => { connections[0] = { ...connections[0], download: connections[0].download + bytes }; };
+	// controls.saveElsewhere() changes a setting as another browser would; the pages redraw for it,
+	// while a node picked (a new revision alone) they follow in place.
+	controls.saveElsewhere = () => {
+		saved.policy = { ...saved.policy, elsewhere: (saved.policy.elsewhere || 0) + 1 };
+		saved.revision++;
+	};
 	// controls.addNodes(n) gives the first subscription n more nodes in 香港, all in 流媒体.
 	controls.addNodes = (n) => {
 		for (let i = 0; i < n; i++) {
@@ -464,14 +470,15 @@ export function fixture(empty = false, preparing = false) {
 					const waiting = [...r.args.nodes];
 					controls.answer = () => {
 						const id = waiting.shift();
-						if (id) probes[r.method][id] = { node: id, latency: { measured_at: Date.now(), delay_ms: 64 } };
+						if (id) probes[r.method][id] = { node: id, latency: { measured_at: Math.floor(Date.now() / 1000), delay_ms: 64 } };
 					};
 					return {task: pendingProbe};
 				}
 				for (const id of r.args.nodes) {
 					const node = nodes.find(n => n.id === id);
 					if (!node || (r.method === 'tcp' && !node.tcp_probe)) throw Error('Invalid fixture probe target');
-					probes[r.method][id] = {node: id, latency: { measured_at: 100, delay_ms: r.method === 'tcp' ? 12 : 87 }};
+					// The router stamps a measurement in seconds.
+					probes[r.method][id] = {node: id, latency: { measured_at: Math.floor(Date.now() / 1000), delay_ms: r.method === 'tcp' ? 12 : 87 }};
 				}
 				return job({});
 			}
@@ -484,6 +491,8 @@ export function fixture(empty = false, preparing = false) {
 			case 'live_groups':
 				return { items: groups.map((g) => ({ tag: g.id, selected: choices[g.id]?.saved || g.members[0] })) };
 			case 'select_node':
+				// The router keeps the choice with the settings and bumps their revision.
+				saved.choices = { ...saved.choices, [saved.source]: { ...saved.choices?.[saved.source], [r.group]: r.node } };
 				choices[r.group] = {
 					state: phase() === 'running' ? 'applied' : 'saved',
 					saved: r.node,
@@ -509,9 +518,11 @@ export function fixture(empty = false, preparing = false) {
 				saved.policy = r.policy;
 				break;
 			case 'save_rules':
+				if (r.revision !== saved.revision) throw Error('configuration revision changed');
 				saved.policy.rules = r.args;
 				break;
 			case 'source':
+				if (r.revision !== saved.revision) throw Error('configuration revision changed');
 				probes.url = {};
 				probes.tcp = {};
 				saved.source = r.source;
@@ -522,11 +533,11 @@ export function fixture(empty = false, preparing = false) {
 				break;
 			case 'custom_rules':
 				return { items: saved.policy.rules || [] };
+			// Each list comes whole in one read, up to 512 records; logs take no filters.
 			case 'logs':
-				// The router matches a query against message codes only.
-				return { items: r.query ? logs.filter((v) => v.message.includes(r.query)) : logs };
+				return { items: logs.slice(r.offset || 0, (r.offset || 0) + Math.min(r.limit || 100, 512)) };
 			case 'connections':
-				return { items: connections };
+				return { items: connections.slice(r.offset || 0, (r.offset || 0) + Math.min(r.limit || 100, 512)) };
 			case 'clear':
 				if (r.page === 'logs') logs = [];
 				else connections = [];
