@@ -49,13 +49,14 @@ const browser = await chromium.launch({
 	executablePath: process.env.OPENWEIR_CHROME || undefined,
 	headless: true,
 });
-// The fixture's provider site publishes a logo; every page is served it, and nothing leaves the machine.
+// The fixture's provider sites, the account's and the one signed in to on the page, publish a logo;
+// every page is served it, and nothing leaves the machine.
 const providerLogo = 'https://platform.invalid/api/v1/app/logos/site/logo';
 const openPage = browser.newPage.bind(browser);
 browser.newPage = async (options) => {
 	const page = await openPage(options);
-	await page.route('https://platform.invalid/**', (route) =>
-		route.request().url() === providerLogo
+	await page.route(/^https:\/\/[a-z0-9.-]+\.(invalid|example)\//, (route) =>
+		new URL(route.request().url()).pathname === new URL(providerLogo).pathname
 			? route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#365ff5"/></svg>' })
 			: route.fulfill({ status: 404, body: '' }));
 	return page;
