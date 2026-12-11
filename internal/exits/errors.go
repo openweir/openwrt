@@ -13,6 +13,9 @@ var (
 	ErrWarpRegistration = errors.New("warp_registration_failed")
 	ErrWarpBadResponse  = errors.New("warp_bad_response")
 	ErrWarpNotEnabled   = errors.New("warp_not_enabled")
+
+	ErrVPNGateUnreachable = errors.New("vpngate_unreachable")
+	ErrVPNGateList        = errors.New("vpngate_list_invalid")
 )
 
 // Error is a code with what the far side said, for logs; Error() is the code alone.
