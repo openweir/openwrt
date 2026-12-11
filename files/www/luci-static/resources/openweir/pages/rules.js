@@ -1,5 +1,6 @@
 // The rules page: a hit test, the rule sets of the active subscription and the custom rules.
-import { attach, hush, diagnosticMessage, day, mainlandSets, isMainland, mainlandName, setLabel, setRefs, icon, tag, emptyState } from '../dom.js';
+import { attach, hush, diagnosticMessage, day, mainlandSets, isMainland, mainlandName, setLabel, setRefs, icon, tag, emptyState, segment, select } from '../dom.js';
+import { planName, planMenu, usePlan, groupsTab, groupDialog, regionName, targetGroups } from './plans.js';
 import { t, tc, tn } from '../i18n.js';
 import { ids, field, input, choice, read, date, form, importSource, reimport } from './sources.js';
 
@@ -81,18 +82,22 @@ function matchValue(key, typed) {
     return key === 'network' ? values.map((v) => v.toLowerCase()) : values;
 }
 // Where a rule can send its matches: direct, reject, the subscription's groups and local groups.
+// Where a rule can send traffic, under their heads in a plan: the groups, the regions, the networks,
+// the chained exits, then 直连 and 拦截. ruleTargets is the same list without the heads.
+export async function ruleTargetHeads(u, source, isLocal, current) {
+    const ready = source && u.sources?.some((s) => s.source === source && s.ready);
+    const cat = ready ? u.catalogue || (await u.catalog().catch(() => null)) : null;
+    const heads = cat ? targetGroups(u, cat) : [['', [['@direct', t('直连')], ['@reject', t('拦截')]]]];
+    if (cat && u.ruleGroups) heads[0][1] = [...u.ruleGroups.filter((g) => !g.hidden).map((g) => [g.id, g.name]), ...heads[0][1].filter(([id]) => id.startsWith('local:'))];
+    if (isLocal) heads.at(-1)[1].unshift(['@default', t('默认代理')]);
+    if (current && !heads.some(([, list]) => list.some(([id]) => id === current)))
+        heads.push(['', [[current, t('不可用 · {name}', { name: routeName(u, current) })]]]);
+    return heads;
+}
 export async function ruleTargets(u, source, isLocal, current) {
-    const targets = [
-        ['@direct', t('直连')],
-        ['@reject', t('拦截')],
-    ];
-    if (isLocal) targets.push(['@default', t('默认代理')]);
-    if (source && u.sources?.some((s) => s.source === source && s.ready))
-        for (const g of u.ruleGroups || (await allGroups(u, source))) targets.push([g.id, g.name]);
-    for (const g of u.status.intent?.policy?.groups || []) targets.push([g.id, g.name]);
-    if (current && !targets.some(([id]) => id === current))
-        targets.push([current, t('不可用 · {name}', { name: routeName(u, current) })]);
-    return targets;
+    const flat = (await ruleTargetHeads(u, source, isLocal, current)).flatMap(([, list]) => list);
+    // 直连 and 拦截 first, as the activity's quick rule lists them.
+    return [...flat.filter(([id]) => id === '@direct' || id === '@reject'), ...flat.filter(([id]) => id !== '@direct' && id !== '@reject')];
 }
 // A rule's preview: one core rule a value, as the router writes them.
 function preview(u, key, typed, target) {
@@ -118,7 +123,7 @@ async function editRule(u, custom, index, source, isLocal) {
     });
     const problem = u.h('small', { class: 'ow-field-error', role: 'alert' });
     val.setAttribute('aria-describedby', (problem.id = 'ow-rule-' + ids()));
-    const target = choice(u, await ruleTargets(u, source, isLocal, old?.target), old?.target || (u.ruleGroups?.[0]?.id ?? '@direct'), t('去向'));
+    const target = choice(u, await ruleTargetHeads(u, source, isLocal, old?.target), old?.target || (u.ruleGroups?.[0]?.id ?? '@direct'), t('去向'));
     const note = input(u, { value: old?.note || '', maxlength: 256, placeholder: t('可选') });
     const raw = u.h('textarea', { rows: 5, required: true, spellcheck: false, 'aria-label': t('匹配条件 JSON') });
     if (complex) raw.value = JSON.stringify(old.match, null, 2);
@@ -526,27 +531,133 @@ export async function rules(u) {
     const source = u.status.intent?.source,
         primary = (u.sources || []).find((s) => s.source === source),
         ready = primary?.ready;
+    const policy = u.status.intent?.policy || {};
+    const own = policy.routing === 'subscription';
+    const tab = own ? 'rules' : u.detail === 'groups' ? 'groups' : u.detail === 'rules' ? 'rules' : u.memory.rulesTab || 'rules';
+    u.memory.rulesTab = tab;
     const emptyPage = { items: [], positions: [], sets: {}, binary: {}, total: 0, local: false };
-    const [customResponse, groups, initial, hits] = await Promise.all([
+    const [customResponse, groups, initial, hits, cat, exits] = await Promise.all([
         u.rpc('custom_rules'),
         ready ? allGroups(u, source) : [],
         // As many rules as one read returns, so more of the rule sets show where they lead.
         ready ? read(u, 'rules', { source, limit: 256 }) : emptyPage,
         u.rpc('rule_hits').catch(() => ({})),
+        u.catalog().catch(() => ({ nodes: [], groups: [] })),
+        tab === 'groups' ? u.rpc('exits').catch(() => ({})) : null,
     ]);
     const name = u.name,
-        labels = new Map([...groups, ...(u.status.intent?.policy?.groups || [])].map((g) => [g.id, g.name]));
-    u = { ...u, ruleGroups: groups, name: (id) => labels.get(id) || name(id) };
+        labels = new Map([...groups, ...(policy.groups || [])].map((g) => [g.id, g.name]));
+    u = { ...u, ruleGroups: groups, catalogue: cat, name: (id) => labels.get(id) || (id.startsWith('region:') ? regionName(id) : id === 'exit:warp' ? t('WARP 出口') : id === 'exit:vpngate' ? t('VPN Gate 出口') : id.startsWith('mesh:') ? (policy.mesh || []).find((m) => 'mesh:' + m.id === id)?.name || id : name(id)) };
     const custom = customResponse.items || [];
-    const add = u.button(t('添加规则'), () => editRule(u, custom, -1, source, initial.local), 'ow-primary');
-    add.prepend(icon('plus', 16));
-    add.dataset.focusKey = 'add-rule';
+    const subscriptionName = primary?.name || t('当前订阅');
+    // 订阅自带 routes by the subscription's own groups and rules alone; 我的方案 adds the plan in use.
+    const routing = segment(u, t('规则来源'), [['subscription', t('订阅自带')], ['plan', t('我的方案')]], own ? 'subscription' : 'plan', async (v) => {
+        await u.savePolicy((p) => ({ ...p, routing: v === 'subscription' ? 'subscription' : undefined }));
+        await u.refresh();
+    });
+    let action;
+    if (own) {
+        action = u.button(t('以此创建我的方案'), () => fromSubscription(u, subscriptionName));
+        action.prepend(icon('copy', 16));
+    } else if (tab === 'groups') {
+        action = u.button(t('新建策略组'), () => groupDialog(u), 'ow-primary');
+        action.prepend(icon('plus', 16));
+    } else {
+        action = u.button(t('添加规则'), () => editRule(u, custom, -1, source, initial.local), 'ow-primary');
+        action.prepend(icon('plus', 16));
+    }
+    action.dataset.focusKey = own ? 'new-plan' : tab === 'groups' ? 'add-group' : 'add-rule';
+    const head = u.h('div', { class: 'ow-page-head' },
+        u.h('div', { class: 'ow-page-title' }, u.h('h1', {}, t('规则')),
+            u.h('span', { class: 'ow-page-note' }, own ? t('使用「{name}」自带的规则', { name: subscriptionName }) : t('使用我的方案「{plan}」', { plan: planName(policy) }))),
+        u.h('div', { class: 'ow-actions' }, routing, action));
+    if (own) {
+        return u.h('div', { class: 'ow-stack ow-rules-page' }, head,
+            u.h('div', { class: 'ow-banner', 'data-tone': 'info' }, u.h('span', { class: 'ow-banner-text' }, t('订阅自带的规则只读，随订阅更新。想改规则、加策略组、用链式出口或组网，先「以此创建我的方案」复制一份。'))),
+            hitTest(u, primary),
+            subscriptionView(u, groups, initial, source));
+    }
+    // The plan bar: which plan, its ⋯, and the two tabs; where its nodes come from on the right.
+    const plans = [[policy.plan_id || 'daily', planName(policy)], ...(policy.plans || []).map((x) => [x.id, x.name || t('日常')])];
+    const pickPlan = select(t('方案'), plans, policy.plan_id || 'daily', async (id) => {
+        await u.savePolicy((p) => usePlan(p, id));
+        await u.refresh();
+    });
+    pickPlan.classList.add('ow-plan-pick');
+    const tabs = segment(u, t('规则或策略组'), [['rules', t('规则')], ['groups', t('策略组')]], tab, (v) => {
+        u.memory.rulesTab = v;
+        history.replaceState(history.state, '', '#rules/' + v);
+        return u.refresh();
+    }, { size: 'sm' });
+    const fromNames = [...new Set([source, ...(policy.groups || []).flatMap((g) => (g.members || []).map((m) => m.source))].filter(Boolean))]
+        .map((id) => (u.sources || []).find((s) => s.source === id)?.name).filter(Boolean);
+    const bar = u.h('div', { class: 'ow-plan-bar' },
+        u.h('label', { class: 'ow-plan-label' }, u.h('span', {}, t('方案')), pickPlan), planMenu(u), tabs,
+        u.h('span', { class: 'ow-spacer' }),
+        fromNames.length ? u.h('small', { class: 'ow-muted' }, t('节点来自{list}', { list: fromNames.map((x) => t('「{name}」', { name: x })).join(t('和')) })) : null);
+    // Once after the upgrade: the router's own rules and rule sets became this plan.
+    const sets = Object.keys(initial.sets || {}).length;
+    const note = policy.upgraded && u.h('div', { class: 'ow-banner', 'data-tone': 'info', role: 'status' },
+        u.h('span', { class: 'ow-banner-text' }, u.h('strong', {}, t('原来的规则已经放进我的方案「{plan}」', { plan: planName(policy) })), u.h('br'),
+            custom.length ? t('升级时，原来的 {n} 条自定义规则和 {sets} 个规则集变成了这套方案，现在就在用它，什么都没丢。订阅自带的规则只读；要改规则就在这里改。', { n: custom.length, sets })
+                : t('升级时，原来的 {sets} 个规则集变成了这套方案，现在就在用它，什么都没丢。订阅自带的规则只读；要改规则就在这里改。', { sets })),
+        u.button(t('知道了'), async () => {
+            await u.savePolicy((p) => ({ ...p, upgraded: undefined }));
+            await u.refresh();
+        }, 'ow-sm'));
     // The hit test across the page; then the rule sets and, beside them, the user's own rules.
     return u.h(
         'div',
         { class: 'ow-stack ow-rules-page' },
-        u.h('div', { class: 'ow-page-head' }, u.h('div', { class: 'ow-page-title' }, u.h('h1', {}, t('规则'))), u.h('div', { class: 'ow-actions' }, add)),
-        hitTest(u, primary),
-        u.h('div', { class: 'ow-rules' }, ruleSetList(u, source, primary, initial, hits), customList(u, custom, source, initial.local)),
+        head,
+        bar,
+        note,
+        ...(tab === 'groups'
+            ? [await groupsTab(u, cat, exits)]
+            : [hitTest(u, primary), u.h('div', { class: 'ow-rules' }, ruleSetList(u, source, primary, initial, hits), customList(u, custom, source, initial.local))]),
     );
+}
+// 订阅自带, read only: the subscription's groups, and its rules with a search.
+function subscriptionView(u, groups, initial, source) {
+    const shown = groups.filter((g) => !g.hidden);
+    const kind = { selector: 'select', urltest: 'url-test', fallback: 'fallback', loadbalance: 'load-balance' };
+    const groupList = u.h('section', { class: 'ow-set-group' },
+        u.h('div', { class: 'ow-list-head' }, u.h('h2', {}, t('策略组')), tag(tc('groups', '{n} 个', { n: shown.length }))),
+        u.h('div', { class: 'ow-list ow-card ow-group-card' }, ...shown.map((g) => u.h('div', { class: 'ow-group-item' },
+            u.h('span', { class: 'ow-group-text' }, u.h('strong', {}, g.name), u.h('small', {}, (kind[g.kind] || g.kind) + ' · ' + t('{n} 个成员', { n: g.members.length })))))));
+    const items = initial.items || [];
+    const total = initial.total || items.length;
+    const line = (r) => describeRule(r.match).map((x) => x.type + ',' + x.value).join(' ');
+    const search = u.h('input', { type: 'search', placeholder: t('搜索规则'), 'aria-label': t('搜索规则') });
+    const body = u.h('tbody');
+    const draw = () => {
+        const q = search.value.trim().toLowerCase();
+        const rows = items.filter((r) => !q || (line(r) + ' ' + routeName(u, r.target)).toLowerCase().includes(q));
+        const head = q ? rows : rows.slice(0, 11);
+        body.replaceChildren(...head.map((r) => u.h('tr', {}, u.h('td', { class: 'ow-mono' }, line(r)), u.h('td', {}, routeName(u, r.target)))),
+            ...(!q && total > head.length ? [u.h('tr', { class: 'ow-more-row' }, u.h('td', { colspan: 2 }, t('… 中间还有 {n} 条', { n: total - head.length })))] : []),
+            ...(!q && initial.final ? [u.h('tr', {}, u.h('td', { class: 'ow-mono' }, 'MATCH'), u.h('td', {}, routeName(u, initial.final)))] : []));
+    };
+    let typing;
+    search.addEventListener('input', () => {
+        clearTimeout(typing);
+        typing = setTimeout(draw, 150);
+    });
+    draw();
+    const ruleList = u.h('section', { class: 'ow-set-group' },
+        u.h('div', { class: 'ow-list-head' }, u.h('h2', {}, t('规则')), tag(tc('rules', '{n} 条', { n: total })), u.h('span', { class: 'ow-spacer' }), u.h('label', { class: 'ow-search' }, icon('search', 14), search)),
+        u.h('div', { class: 'ow-card ow-table-card' }, u.h('table', { class: 'ow-table ow-own-rules' }, u.h('thead', {}, u.h('tr', {}, u.h('th', {}, t('匹配')), u.h('th', {}, t('去向')))), body)));
+    void source;
+    return u.h('div', { class: 'ow-rules ow-own' }, groupList, ruleList);
+}
+// 以此创建我的方案: a new plan over the subscription's rules, used at once.
+function fromSubscription(u, subscriptionName) {
+    const input = u.h('input', { required: true, maxlength: 64, value: t('{name} 方案', { name: subscriptionName }) });
+    const d = u.dialog(t('以此创建我的方案'), form(u, [field(u, t('名称'), input), u.h('p', { class: 'ow-hint' }, t('订阅自带的规则集都在新方案里；之后可以加自己的规则、策略组、链式出口和组网。'))], t('创建并使用'), async () => {
+        const id = 'plan-' + ids().slice(0, 12);
+        await u.savePolicy((p) => usePlan({ ...p, routing: undefined, plans: [...(p.plans || []), { id, name: input.value.trim() }] }, id));
+        d.close();
+        await u.refresh();
+    }, { cancel: u.button(t('取消'), () => d.close()) }));
+    input.select();
 }

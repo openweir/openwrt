@@ -1,0 +1,155 @@
+/* 账号: a section each account, its head and menu, then two columns: the subscription in use, and the
+   account's subscriptions over 账户与安全. The sign-in's steps sit in a card of their own. */
+.ow .ow-accounts-page {
+	gap: 28px;
+}
+.ow .ow-account {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	min-width: 0;
+}
+.ow .ow-account-head {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+.ow .ow-account-head h2 {
+	margin: 0;
+	color: var(--ow-strong);
+	font-size: 18px;
+	line-height: 26px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.ow .ow-account-head > small,
+.ow .ow-account-head > .ow-warn-text {
+	min-width: 0;
+	overflow: hidden;
+	font-size: 13px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ow .ow-account-head > small {
+	color: var(--ow-subtle);
+}
+.ow .ow-account-body {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px;
+	align-items: start;
+}
+.ow .ow-account-col {
+	gap: 10px;
+	min-width: 0;
+}
+.ow .ow-account-label {
+	margin: 4px 0 0;
+	color: var(--ow-subtle);
+	font-size: 13px;
+	line-height: 20px;
+	font-weight: 500;
+}
+.ow .ow-account-label:first-child {
+	margin-top: 0;
+}
+.ow .ow-kv-card {
+	gap: 0;
+	padding: 4px 16px;
+}
+.ow .ow-kv-card > .ow-kv:first-child {
+	border-top: 0;
+}
+.ow .ow-kv-card .ow-kv {
+	min-height: 56px;
+}
+.ow .ow-plan-name {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.ow .ow-plan-name strong {
+	color: var(--ow-strong);
+	font-size: 14px;
+	font-weight: 600;
+}
+.ow .ow-usage {
+	display: grid;
+	justify-items: end;
+	gap: 8px;
+}
+.ow .ow-usage .ow-meter {
+	width: 180px;
+	height: 6px;
+}
+.ow .ow-kv-actions {
+	justify-content: flex-start;
+	gap: 10px;
+	min-height: 0;
+	padding: 12px 0;
+}
+.ow button.ow-add-provider {
+	align-self: flex-start;
+}
+.ow .ow-signin {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	width: min(600px, 100%);
+	padding: 0 16px 16px;
+	border-radius: 14px;
+	background: var(--ow-base);
+	box-shadow: var(--ow-card-shadow);
+}
+.ow .ow-signin .ow-modal-head {
+	padding: 16px 0 0;
+}
+.ow .ow-signin .ow-modal-head h2 {
+	margin: 0;
+	color: var(--ow-strong);
+	font-size: 16px;
+	font-weight: 600;
+}
+.ow .ow-signin .ow-modal-head h2:focus {
+	outline: none;
+}
+.ow .ow-signin .ow-modal-foot {
+	position: static;
+	margin: 0;
+	padding: 0;
+	background: none;
+}
+.ow .ow-signin .ow-providers {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.ow .ow-code-row {
+	display: flex;
+	gap: 8px;
+}
+.ow .ow-code-row > input {
+	flex: 1;
+}
+.ow button.ow-send-code {
+	flex: none;
+	min-width: 120px;
+}
+.ow .ow-plan-option.is-off strong {
+	color: var(--ow-subtle);
+	font-weight: 500;
+}
+.ow .ow-center {
+	display: flex;
+	justify-content: center;
+}
+@container (max-width: 900px) {
+	.ow .ow-account-body {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@container (max-width: 650px) {
+	.ow .ow-signin .ow-providers {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}

@@ -67,16 +67,35 @@
 }
 .ow .ow-panel-tools {
 	display: flex;
-	align-items: center;
-	gap: 6px;
+	flex-direction: column;
+	gap: 12px;
 }
 .ow .ow-panel-tools > .ow-search {
 	height: 32px;
 }
-.ow .ow-panel-tools > button.ow-icon-button {
-	width: 32px;
-	height: 32px;
-	border-radius: 9px;
+/* 全部 and the regions: one chosen, tinted. */
+.ow .ow-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 0 2px;
+}
+.ow button.ow-chip {
+	height: 26px;
+	padding: 0 10px;
+	border-radius: 999px;
+	background: var(--ow-base);
+	box-shadow: inset 0 0 0 1px var(--ow-line);
+	color: var(--ow-strong);
+	font-size: 12px;
+	font-weight: 400;
+	white-space: nowrap;
+}
+.ow button.ow-chip[aria-checked='true'] {
+	background: var(--ow-brand-tint);
+	box-shadow: inset 0 0 0 1px var(--ow-brand);
+	color: var(--ow-link);
+	font-weight: 600;
 }
 .ow .ow-group-list {
 	flex: 1;

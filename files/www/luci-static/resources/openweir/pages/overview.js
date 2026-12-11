@@ -1,15 +1,13 @@
-import { h, fill, planExpired, icon, bytes, day, segment, modeNames, say, hush, attach, diagnosticMessage, probeMethod } from '../dom.js';
+import { h, fill, icon, bytes, usedOf, segment, modeNames, say, hush, attach, diagnosticMessage, probeMethod } from '../dom.js';
 import { places, region, regionOf } from '../regions.js';
 import { dragged, worldMap } from '../map.js';
-import { installLatest, kernelSummary, kernelVersion, watchKernel } from './versions.js';
+import { installLatest, kernelSummary, watchKernel } from './versions.js';
 import { onboarding } from './sources.js';
 import { groupPanel, emptyPanel, router } from './proxy.js';
-import { deviceWay, sinceMidnight } from './devices.js';
 import { focusKeys } from './settings.js';
 import { firewallDetails, conflictRow, storageRow } from './environment.js';
-import { t, tc, tn } from '../i18n.js';
+import { t } from '../i18n.js';
 
-const modeName = Object.fromEntries(modeNames.map(([id, name]) => [id, t('{mode}模式', { mode: name })]));
 // How long the proxy has run, in its largest unit.
 function uptime(ms) {
 	const s = Math.max(0, Math.floor(ms / 1000));
@@ -43,24 +41,18 @@ const looks = {
 	mend: [t('状态待修复'), 'bad', 'bad'],
 };
 const shields = { good: 'shieldCheck', bad: 'shieldX' };
-const bypassNames = { mainland: t('国内网站直连'), overseas: t('海外网站直连') };
 // The phone and the wide card lay the map out differently: pixels a degree, and where the place sits.
 const mapLayout = (width) => (width <= 650 ? { scale: 9.5, at: [0.425, 0.565] } : { scale: 7.5, at: [0.45, 0.49] });
 const dotted = (...parts) => parts.filter(Boolean).flatMap((part, i) => (i ? [' · ', part] : [part]));
 // What the takeover's repair buttons say they do while they run.
 const repairs = { rules: [t('重新写入'), t('正在重新写入…')], restart: [t('重启代理'), t('正在重启代理…')] };
-// The probes of the connectivity card, two a row.
-const probeNames = [['core', t('核心')], ['dns', 'DNS'], ['baidu', t('百度')], ['google', 'Google'], ['youtube', 'YouTube'], ['github', 'GitHub']];
-// 首页: the policy groups on the left; the map card, which is the switch, and a row of summaries.
+// 首页: the policy groups on the left; the map card, which is the switch.
 export async function overview(ui) {
 	const intent = ui.status.intent,
 		running = ui.status.phase === 'running';
 	const method = probeMethod();
-	const today = () => ui.rpc('device_traffic', { today: sinceMidnight() }).catch(() => null);
-	const [prefs, devices, firstDay, initialKernel, cat, picks, speeds, live, firstTraffic] = await Promise.all([
-		ui.rpc('network_preferences'),
+	const [devices, initialKernel, cat, picks, speeds, live, firstTraffic] = await Promise.all([
 		ui.rpc('devices').catch(() => ({ unavailable: true, items: [] })),
-		today(),
 		ui.kernelStatus(),
 		ui.catalog(),
 		ui.rpc('groups').catch(() => ({})),
@@ -72,7 +64,6 @@ export async function overview(ui) {
 	const kernelUpdates = new EventTarget();
 	kernelUpdates.addEventListener('change', (event) => { kernel = event.detail; }, { signal: ui.signal });
 	watchKernel(ui, kernel, kernelUpdates);
-	const policy = intent.policy || {};
 	// What the router said about the groups: the saved and running choices and the latencies, shared
 	// by the panel and the map, read again every few seconds. A read that answers after a later one is
 	// dropped; one that changes anything redraws both through changed().
@@ -115,10 +106,6 @@ export async function overview(ui) {
 		return end?.startsWith('node:') ? end : '';
 	}
 	let nodeId = exitNode();
-	const proxiedDevice = (d) => deviceWay(policy, d) !== '@direct';
-	const proxied = devices.items.filter(proxiedDevice).length;
-	const reachable = devices.items.filter((d) => d.reachability === 'reachable');
-	const online = reachable.length;
 	// Off, the card's button says what a press does first; while a press downloads the kernel it says so.
 	let preparing = false;
 	let look = powerLook(ui.status);
@@ -138,7 +125,8 @@ export async function overview(ui) {
 	const title = h('h2', { class: 'ow-map-title' }),
 		line = h('p', { class: 'ow-map-line' }),
 		note = h('small', { class: 'ow-map-note' });
-	const stats = h('dl', { class: 'ow-map-stats' });
+	// Top right, the subscription's usage this period, when it has a quota.
+	const usage = usageCard(cat.primary);
 	// Under the status line: why the proxy is not running as asked, with the repairs on offer, or
 	// what the last start said. It keeps the proxy from working, so it is announced at once, but
 	// only as news: the page redraws at every phase, and after a fault the router's retries clear the
@@ -193,19 +181,13 @@ export async function overview(ui) {
 		confirmEnd = confirmEnd && end <= confirmEnd + 1000 ? Math.min(confirmEnd, end) : end;
 	}
 	let traffic = null;
-	const sideRouter = running && ui.status.side_router;
 	const ip = (via) => (exit?.via === via && exit.ip) || '—';
 	function lines(now) {
 		const node = byId.get(nodeId);
 		const words = running && ui.status.running_since ? uptime(now - ui.status.running_since) : '';
-		const flow = traffic?.available ? ['↓ ' + bytes(traffic.down_bytes), '↑ ' + bytes(traffic.up_bytes)] : null;
 		switch (state()) {
 			case 'running':
-				return [
-					[...dotted(node?.name || entryName, t('出口 IP {ip}', { ip: ip('proxy') })), words && h('span', { class: 'ow-wide-only' }, ' · ' + words)],
-					dotted(modeName[intent.mode], intent.mode === 'smart' ? bypassNames[prefs.region_bypass] : intent.mode === 'global' && t('所有流量走代理'), t('{n} 台设备经过代理', { n: proxied }), sideRouter && t('旁路由')),
-					dotted(words, flow?.join(' '), t('在线 {online} / {total}', { online, total: devices.items.length })),
-				];
+				return [[...dotted(node?.name || entryName, t('出口 IP {ip}', { ip: ip('proxy') })), words && h('span', { class: 'ow-wide-only' }, ' · ' + words)], null, words];
 			case 'connecting':
 				return [phase === 'starting' && confirmEnd
 					? t('已接管流量，确认中 {n} 秒', { n: Math.max(1, Math.ceil((confirmEnd - now) / 1000)) })
@@ -236,11 +218,7 @@ export async function overview(ui) {
 		const [first, wide, phone] = lines(Date.now());
 		line.replaceChildren(...[first].flat().filter(Boolean));
 		note.replaceChildren(...[wide, phone].map((text, i) => text?.length && h('span', { class: i ? 'ow-phone-only' : 'ow-wide-only' }, text)).filter(Boolean));
-		if (running)
-			stats.replaceChildren(
-				h('div', {}, h('dt', {}, t('本次流量')), h('dd', {}, traffic?.available ? '↓ ' + bytes(traffic.down_bytes) + ' · ↑ ' + bytes(traffic.up_bytes) : '—')),
-				h('div', {}, h('dt', {}, t('实时')), h('dd', {}, traffic?.available ? '↓ ' + bytes(traffic.down_bytes_per_second) + '/s · ↑ ' + bytes(traffic.up_bytes_per_second) + '/s' : '—')),
-			);
+		drawSession();
 	}
 	// The button: its word, its look, and whether a press does anything now.
 	function paint() {
@@ -389,7 +367,7 @@ export async function overview(ui) {
 		}, 5000);
 	}
 	map.addEventListener('pointerdown', (e) => {
-		if (e.button !== 0 || e.target.closest('.ow-map-status, .ow-map-stats, .ow-map-panel')) return;
+		if (e.button !== 0 || e.target.closest('.ow-map-status, .ow-map-usage, .ow-map-panel')) return;
 		e.preventDefault();
 		clearTimeout(idle);
 		cancelAnimationFrame(flight);
@@ -420,32 +398,25 @@ export async function overview(ui) {
 	}, { once: true });
 	// Kernel progress changes what an idle card offers.
 	kernelUpdates.addEventListener('change', () => look === 'off' && !preparing && paint(), { signal: ui.signal });
-	// The whole house's traffic today, proxied and direct, over the mode and the switch. A router
-	// that keeps no counts leaves it out.
-	const todayRow = h('div', { class: 'ow-map-today' });
-	function drawToday(day) {
-		todayRow.hidden = !day?.counted;
-		if (!day?.counted) return;
-		const all = Object.values(day.devices || {});
-		const up = all.reduce((n, d) => n + d.up, 0), down = all.reduce((n, d) => n + d.down, 0);
-		fill(todayRow, h('strong', {}, t('今日 {amount}', { amount: bytes(up + down) })), h('small', {}, ...dotted('↓ ' + bytes(down), '↑ ' + bytes(up), t('在线 {n} 台', { n: online }))));
+	// This session's traffic and the rates now, over the mode and the switch, while the proxy runs.
+	const sessionRow = h('div', { class: 'ow-map-today' });
+	function drawSession() {
+		sessionRow.hidden = !running || !traffic?.available;
+		if (sessionRow.hidden) return;
+		fill(sessionRow, h('strong', {}, t('本次 {amount}', { amount: bytes(traffic.down_bytes + traffic.up_bytes) })),
+			h('small', {}, ...dotted('↓ ' + bytes(traffic.down_bytes_per_second) + '/s', '↑ ' + bytes(traffic.up_bytes_per_second) + '/s')));
 	}
-	drawToday(firstDay);
-	ui.poll(async () => {
-		const day = await today();
-		if (day && !ui.signal.aborted) drawToday(day);
-	}, 10000);
 	const modes = focusKeys(segment(ui, t('代理模式'), modeNames, intent.mode, async (mode) => {
 		await ui.write((saved) => ui.run('mode', { mode, revision: saved.revision }));
 		await ui.refresh();
 	}, { full: true }), 'mode');
-	const conn = h('div', { class: 'ow-map-panel' }, todayRow, ...(cat.primary ? [modes, ui.feedback(modes)] : []), action);
+	const conn = h('div', { class: 'ow-map-panel' }, sessionRow, ...(cat.primary ? [modes, ui.feedback(modes)] : []), action);
 	map.append(
 		world,
 		tip,
 		h('div', { class: 'ow-map-glow' }),
 		h('div', { class: 'ow-map-status' }, title, line, note, powerLine, repairLine, logLink),
-		...(running ? [stats] : []),
+		usage,
 		conn,
 	);
 	mapCard.append(map);
@@ -475,8 +446,7 @@ export async function overview(ui) {
 		drawMap();
 		timer();
 	}) : emptyPanel(ui, ui.sources.some((s) => !s.revoked));
-	const summaries = h('div', { class: 'ow-summary' }, subscriptionCard(ui, cat), deviceCard(ui, devices, proxiedDevice), checksCard(ui, running), updateCard(ui, kernel));
-	const content = h('div', { class: 'ow-home' }, panel, h('div', { class: 'ow-home-main' }, mapCard, summaries));
+	const content = h('div', { class: 'ow-home' }, panel, h('div', { class: 'ow-home-main' }, mapCard));
 	ui.watch({
 		// The countdown keeps in step while an open dialog holds a redraw back.
 		each: (st) => st.phase === ui.status.phase && confirming(st),
@@ -504,102 +474,13 @@ export async function overview(ui) {
 	}
 	return content;
 }
-// A summary card: its title, linking on when it has a page, then the figure and a line.
-function summary(ui, title, page, ...body) {
-	const head = page
-		? h('button', { type: 'button', class: 'ow-summary-head', 'data-focus-key': 'summary:' + page }, h('span', {}, title), icon('right', 14, 2))
-		: h('div', { class: 'ow-summary-head' }, title);
-	if (page) head.addEventListener('click', () => ui.go(page));
-	return h('section', { class: 'ow-summary-card' }, head, ...body);
-}
-function subscriptionCard(ui, cat) {
-	const s = cat.primary;
-	const pending = ui.sources.find((x) => !x.revoked && x.pending_update?.code === 'confirmation_required');
-	const waiting = pending && h('span', { class: 'ow-warn-text' }, t('{name}有变更待确认', { name: pending.name || pending.source }));
-	if (!s)
-		return summary(ui, t('订阅'), 'subscriptions', h('strong', { class: 'ow-summary-figure' }, t('还没有订阅')),
-			h('small', {}, ui.sources.length ? t('在订阅页选一个当前订阅') : t('登录服务商、粘贴订阅链接或导入配置文件')));
-	const p = s.usage || s.plan;
-	if (planExpired(s))
-		return summary(ui, t('订阅 · {name}', { name: s.name || s.source }), 'subscriptions', h('strong', { class: 'ow-summary-figure ow-bad-text' }, t('套餐已到期')),
-			h('small', {}, ...dotted(p.expireAt && tc('expired', '{date} 到期', { date: day(p.expireAt) }), t('续费后在订阅页更新'), waiting)));
-	const used = p ? (Number(p.upload) || 0) + (Number(p.download) || 0) : 0;
-	const share = p?.total > 0 ? Math.min(1, used / p.total) : 0;
-	if (!(p?.total > 0))
-		return summary(ui, t('订阅 · {name}', { name: s.name || s.source }), 'subscriptions',
-			h('strong', { class: 'ow-summary-figure ow-num' }, t('{n} 个节点', { n: s.node_count || cat.nodes.length })),
-			h('small', {}, ...dotted(p?.expireAt ? t('到期 {date}', { date: day(p.expireAt) }) : t('长期有效'), waiting)));
-	return summary(ui, t('订阅 · {name}', { name: s.name || s.source }), 'subscriptions',
-		h('strong', { class: 'ow-summary-figure ow-num' }, bytes(used), h('small', {}, ' / ' + bytes(p.total))),
-		h('div', { class: 'ow-meter' + (share >= 0.9 ? ' bad' : share >= 0.8 ? ' warn' : ''), role: 'img', 'aria-label': t('已用 {percent}%', { percent: Math.round(share * 100) }) }, h('i', { style: { width: (share * 100).toFixed(1) + '%' } })),
-		h('small', {}, ...dotted(p.expireAt ? t('到期 {date}', { date: day(p.expireAt) }) : t('长期有效'), waiting)));
-}
-function deviceCard(ui, devices, proxied) {
-	if (devices.unavailable)
-		return summary(ui, t('设备'), 'devices', h('strong', { class: 'ow-summary-figure' }, '—'), h('small', {}, t('局域网接口尚未就绪')));
-	const on = devices.items.filter((d) => d.reachability === 'reachable');
-	const through = on.filter(proxied).length;
-	return summary(ui, t('设备'), 'devices',
-		h('strong', { class: 'ow-summary-figure ow-num' }, ...tn('在线 {n}{total}', { n: on.length, total: h('small', {}, ' / ' + devices.items.length) })),
-		h('small', { class: 'ow-num' }, t('代理 {proxy} · 直连 {direct}', { proxy: through, direct: on.length - through })));
-}
-function checksCard(ui, running) {
-	const probes = h('div', { class: 'ow-checks' });
-	const head = h('div', { class: 'ow-summary-head' }, h('span', {}, t('连通性')));
-	// A check outlives a redraw of the page: the card drawn meanwhile follows it to its end.
-	async function follow(job) {
-		check.textContent = t('检测中');
-		draw(true);
-		try {
-			await job;
-		} finally {
-			check.textContent = t('检测');
-			draw();
-		}
-	}
-	const check = ui.button(t('检测'), () => follow(ui.memory.checking ||= ui.run('health_check', {})
-		.then((res) => { ui.memory.checks = { since: ui.status.running_since, result: res, at: Date.now() }; })
-		.finally(() => { ui.memory.checking = null; })), 'ow-sm');
-	check.dataset.focusKey = 'checks';
-	check.disabled = !running;
-	// Why it cannot run shows beside it, as a tooltip is out of reach on a phone.
-	if (!running) check.title = t('连接后可以检测');
-	head.append(check);
-	const reason = !running && h('small', { class: 'ow-disabled-reason ow-phone-only' }, t('连接后可以检测'));
-	// The head says how long ago the last check ran, and ages with it.
-	const age = () => {
-		const minutes = Math.floor((Date.now() - (ui.memory.checks?.at || 0)) / 60000);
-		return minutes < 1 ? t('刚刚') : minutes < 60 ? t('{n} 分钟前', { n: minutes }) : minutes < 1440 ? t('{n} 小时前', { n: Math.floor(minutes / 60) }) : '';
-	};
-	let shown = false;
-	const label = (busy) => {
-		const when = shown && !busy && age();
-		head.firstChild.textContent = when ? t('连通性 · {when}', { when }) : t('连通性');
-	};
-	ui.poll(() => label(!!ui.memory.checking), 30000);
-	function draw(busy = false) {
-		const v = ui.memory.checks?.since === ui.status.running_since && running ? ui.memory.checks?.result : null;
-		shown = !!v;
-		label(busy);
-		probes.replaceChildren(...probeNames.map(([k, n]) => {
-			const r = v?.[k];
-			const state = busy && k !== 'core' ? 'busy' : r ? (r.ok ? 'good' : 'bad') : k === 'core' && running ? 'good' : '';
-			return h('span', { class: 'ow-check-item', 'data-probe': k },
-				state === 'busy' ? h('span', { class: 'ow-spinner ow-sm', 'aria-hidden': 'true' }) : h('i', { class: 'ow-dot' + (state ? ' ' + state : '') }),
-				h('span', {}, n),
-				h('em', { class: r && !r.ok && !busy ? 'ow-bad-text' : null }, k === 'core' ? (!running ? t('未运行') : r && !r.ok ? t('无响应') : t('运行中')) : busy ? '…' : r ? (r.ok ? r.delay_ms + ' ms' : t('超时')) : '—'));
-		}));
-	}
-	draw();
-	if (ui.memory.checking) follow(ui.memory.checking).catch(() => {});
-	const card = h('section', { class: 'ow-summary-card ow-checks-card' }, head, reason, probes);
-	return h('div', { class: 'ow-summary-slot' }, card, ui.feedback(card));
-}
-// On a wide screen: the plugin's and the kernel's versions, and the way to their updates.
-function updateCard(ui, kernel) {
-	const version = ui.status.version && ui.status.version !== 'dev' ? 'v' + ui.status.version : '—';
-	return h('section', { class: 'ow-summary-card ow-summary-extra' },
-		h('div', { class: 'ow-summary-head' }, h('span', {}, tc('section', '更新')), h('small', {}, kernel.selected ? t('内核 {version}', { version: kernelVersion(kernel.selected) }) : t('内核 未安装'))),
-		h('strong', { class: 'ow-summary-figure ow-num' }, version, h('small', {}, t(' 插件'))),
-		h('div', { class: 'ow-summary-foot' }, h('small', {}, t('更新时代理重启，全屋断网约 10 秒')), ui.button(t('检查更新'), () => ui.go('settings'), 'ow-sm')));
+// 本期流量: what the subscription's period has used of its quota, with a bar; none without a quota.
+function usageCard(s) {
+	const p = s?.usage || s?.plan;
+	if (!(p?.total > 0)) return null;
+	const used = (Number(p.upload) || 0) + (Number(p.download) || 0);
+	const share = Math.min(1, used / p.total);
+	return h('div', { class: 'ow-map-usage' },
+		h('div', { class: 'ow-map-usage-row' }, h('span', {}, t('本期流量')), h('strong', { class: 'ow-num' }, usedOf(used, p.total))),
+		h('div', { class: 'ow-meter' + (share >= 0.9 ? ' bad' : share >= 0.8 ? ' warn' : ''), role: 'img', 'aria-label': t('已用 {percent}%', { percent: Math.round(share * 100) }) }, h('i', { style: { width: (share * 100).toFixed(1) + '%' } })));
 }

@@ -64,6 +64,11 @@ const icons = {
 	sort: 'M7 4v16 M3 8l4-4 4 4 M17 20V4 M13 16l4 4 4-4',
 	back: 'M15 6l-6 6 6 6',
 	copy: 'M9 9h11v11H9z M5 15H4V4h11v1',
+	pause: 'M9 5v14 M15 5v14',
+	play: 'M7 4.5l12 7.5-12 7.5z',
+	external: 'M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6',
+	pencil: 'M4 20h4L19 9l-4-4L4 16z M13 7l4 4',
+	layers: 'M12 3l9 5-9 5-9-5z M3 13l9 5 9-5',
 };
 export function icon(name, size = 16, stroke = 1.8) {
 	const svg = document.createElementNS(svgNS, 'svg');
@@ -119,6 +124,17 @@ export const badge = (text, kind) => h('span', { class: 'ow-badge', 'data-kind':
 export const tag = (text, blue = false) => h('span', { class: 'ow-tag' + (blue ? ' ow-tag-blue' : '') }, text);
 // The code of the region a node is in, as a small block before its name.
 export const regionBadge = (place) => place && h('span', { class: 'ow-region', title: place.name }, place.code);
+// A region's round flag, from the bundled circle-flags; its two letters show until it loads, or if it cannot.
+const flagBase = new URL('./flags/', import.meta.url);
+export function regionFlag(place) {
+	if (!place) return null;
+	const mark = h('span', { class: 'ow-flag', title: place.name, 'aria-hidden': 'true' }, h('span', {}, place.code));
+	const img = h('img', { src: new URL(place.code.toLowerCase() + '.svg', flagBase).href, alt: '', decoding: 'async', width: 18, height: 18 });
+	img.addEventListener('load', () => mark.classList.add('is-loaded'), { once: true });
+	img.addEventListener('error', () => img.remove(), { once: true });
+	mark.append(img);
+	return mark;
+}
 // A latency under 100 ms reads green, up to 300 ms orange, slower or no answer red.
 export const latencyTone = (sample) => {
 	const ms = sample?.latency?.delay_ms;
@@ -253,6 +269,18 @@ export function bytes(n) {
 		i++;
 	}
 	return n.toLocaleString(undefined, { maximumFractionDigits: i ? 1 : 0 }) + ' ' + units[i];
+}
+// Used of a quota in the quota's unit: 186 / 500 GB.
+export function usedOf(used, total) {
+	const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+	let i = 0;
+	while (total >= 1024 && i < units.length - 1) {
+		total /= 1024;
+		used /= 1024;
+		i++;
+	}
+	const fmt = (n) => n.toLocaleString(undefined, { maximumFractionDigits: n < 10 && i ? 1 : 0 });
+	return fmt(used) + ' / ' + fmt(total) + ' ' + units[i];
 }
 export function clock(t) {
 	if (!t) return '—';
@@ -524,6 +552,8 @@ const taskText = {
     'repair/rules': t('重新写入规则'),
     providers: t('读取服务商列表'),
     'repair/restart': t('重启代理'),
+    'exits/warp': t('注册 WARP'),
+    'exits/vpngate': t('读取 VPN Gate 列表'),
 };
 const taskStep = {
     configure: t('修改设置'), login: t('登录'), logout: t('退出登录'), site: t('获取站点信息'),
@@ -658,6 +688,38 @@ const errorText = {
     'duplicate local group identity': t('自定义策略组的标识重复'),
     'too many local groups': t('自定义策略组过多'),
     'invalid local group': t('自定义策略组无效'),
+    'invalid group name filter': t('按名称匹配的正则写法不对'),
+    'invalid routing choice': t('规则来源无效'),
+    'invalid plan': t('方案无效'),
+    'override too large': t('覆写太长，每段最多 64 KB'),
+    'invalid region': t('地区无效'),
+    'invalid chained exit': t('链式出口的设置无效'),
+    'invalid mesh network': t('组网的设置无效'),
+    'invalid request': t('请求无效'),
+    'network still in use': t('这个网络还在方案里，先删除它'),
+    'warp_protocol_unknown': t('不支持这种 WARP 协议'),
+    'warp_account_invalid': t('WARP 账户已失效，请重新注册'),
+    'warp_unreachable': t('连不上 Cloudflare，请检查经由的节点'),
+    'warp_rate_limited': t('Cloudflare 限制了注册频率，请稍后再试，或换一个经由的节点'),
+    'warp_registration_failed': t('Cloudflare 拒绝了注册'),
+    'warp_bad_response': t('Cloudflare 的回答无法识别'),
+    'warp_not_enabled': t('Cloudflare 没有为这台设备开启 WARP'),
+    'vpngate_unreachable': t('连不上 VPN Gate，请检查经由的节点'),
+    'vpngate_list_invalid': t('VPN Gate 返回的不是服务器列表'),
+    'mesh_kind_unknown': t('不支持这种组网类型'),
+    'mesh_id_invalid': t('网络标识无效'),
+    'mesh_name_invalid': t('名称不能为空，不能含逗号或换行'),
+    'mesh_dialer_invalid': t('经由必须是一个策略组'),
+    'mesh_hostname_invalid': t('设备名只能包含字母、数字和中间的连字符，最长 63 个字符'),
+    'mesh_control_url_invalid': t('控制服务器须是 https 地址'),
+    'mesh_auth_key_invalid': t('授权密钥格式不对（Tailscale 的密钥以 tskey- 开头）'),
+    'mesh_network_id_invalid': t('网络 ID 应为 16 位十六进制'),
+    'mesh_network_name_invalid': t('请填写网络名称'),
+    'mesh_network_secret_missing': t('请填写网络密钥'),
+    'mesh_network_secret_invalid': t('网络密钥不能含换行等控制字符，最长 512 个字符'),
+    'mesh_peers_missing': t('至少填写一个对等节点'),
+    'mesh_peer_invalid': t('对等节点地址无效，例如 tcp://example.com:11010'),
+    'mesh_ipv4_invalid': t('本机地址应写成 IPv4 加前缀长度，例如 10.144.144.2/24'),
     'invalid explicit source/node reference': t('所选订阅或节点的引用无效'),
     'expected a device MAC or IP prefix': t('设备须以 MAC 地址或 IP 段指定'),
     'invalid native rule': t('分流规则无效'),

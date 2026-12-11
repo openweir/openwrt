@@ -54,7 +54,7 @@
 .ow .ow-map[data-dragging] {
 	cursor: grabbing;
 }
-.ow :is(.ow-map-status, .ow-map-stats, .ow-map-panel) {
+.ow :is(.ow-map-status, .ow-map-usage, .ow-map-panel) {
 	cursor: auto;
 }
 .ow .ow-map-svg {
@@ -163,37 +163,37 @@
 	margin-top: 4px;
 }
 /* What floats over the map is frosted glass. */
-.ow :is(.ow-map-stats, .ow-map-panel) {
+.ow :is(.ow-map-usage, .ow-map-panel) {
 	background: var(--ow-frost);
 	-webkit-backdrop-filter: blur(14px) saturate(1.6);
 	backdrop-filter: blur(14px) saturate(1.6);
 }
-.ow .ow-map-stats {
+/* 本期流量 at the top right: the figure, then the bar. */
+.ow .ow-map-usage {
 	position: absolute;
 	top: 20px;
 	right: 20px;
 	display: grid;
-	gap: 8px;
-	min-width: 236px;
-	margin: 0;
-	padding: 12px 14px;
+	gap: 10px;
+	width: 220px;
+	padding: 12px 14px 14px;
 	border-radius: 10px;
 	box-shadow: 0 0 0 1px var(--ow-frost-line), var(--ow-stats-shadow);
 	font-size: 13px;
-	font-variant-numeric: tabular-nums;
 }
-.ow .ow-map-stats > div {
+.ow .ow-map-usage-row {
 	display: flex;
 	justify-content: space-between;
 	gap: 16px;
-}
-.ow .ow-map-stats dt {
 	color: var(--ow-subtle);
 }
-.ow .ow-map-stats dd {
-	margin: 0;
+.ow .ow-map-usage-row strong {
 	color: var(--ow-strong);
-	font-weight: 500;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.ow .ow-map-usage .ow-meter {
+	height: 4px;
 }
 .ow .ow-map-panel {
 	position: absolute;
@@ -265,123 +265,10 @@
 	cursor: default;
 }
 
-/* ---- Summaries: the subscription, the devices, connectivity, and on a wide screen updates -------- */
-.ow .ow-summary {
-	flex: none;
-	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 12px;
-}
-.ow .ow-summary-slot {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	min-width: 0;
-}
-.ow .ow-summary-slot > .ow-summary-card {
-	flex: 1;
-}
-.ow .ow-summary-card {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	min-width: 0;
-	padding: 14px 16px;
-	border-radius: 14px;
-	background: var(--ow-base);
-	box-shadow: var(--ow-card-shadow);
-}
-.ow .ow-summary-head,
-.ow button.ow-summary-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	min-height: 24px;
-	height: auto;
-	padding: 0;
-	background: none;
-	box-shadow: none;
-	color: var(--ow-subtle);
-	font-size: 13px;
-	font-weight: 400;
-	text-align: left;
-}
-.ow button.ow-summary-head:hover {
-	background: none;
-	color: var(--ow-text);
-}
-.ow .ow-summary-head > span {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.ow .ow-summary-head > button {
-	margin: -2px 0;
-}
-.ow .ow-summary-figure {
-	color: var(--ow-strong);
-	font-size: 20px;
-	line-height: 26px;
-	font-weight: 600;
-}
-.ow .ow-summary-figure > small {
-	font-size: 13px;
-	font-weight: 400;
-}
-.ow .ow-summary-card .ow-meter {
-	height: 5px;
-}
-.ow .ow-summary-foot {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-}
-.ow .ow-summary-extra {
-	display: none;
-}
-.ow .ow-checks {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 4px 12px;
-	font-size: 12px;
-}
-.ow .ow-check-item {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-	white-space: nowrap;
-	color: var(--ow-text);
-}
-.ow .ow-check-item > span:not(.ow-spinner) {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.ow .ow-check-item > em {
-	flex: none;
-	margin-left: auto;
-	color: var(--ow-subtle);
-	font-style: normal;
-	font-variant-numeric: tabular-nums;
-}
-.ow .ow-check-item > em.ow-bad-text {
-	color: var(--ow-danger-text);
-}
-
-/* ---- Wide screens add a column for updates and widen the panel --------------------------------- */
+/* ---- Wide screens widen the panel ------------------------------------------------------------ */
 @container (min-width: 1700px) {
 	.ow .ow-home {
 		grid-template-columns: 400px minmax(0, 1fr);
-	}
-	.ow .ow-summary {
-		grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-	}
-	.ow .ow-summary-extra {
-		display: flex;
 	}
 }
 
@@ -426,21 +313,6 @@
 		flex: none;
 		height: 460px;
 	}
-	.ow .ow-summary {
-		order: 1;
-	}
-}
-/* Narrower, connectivity takes a row of its own, three checks a row. */
-@container (min-width: 651px) and (max-width: 1099px) {
-	.ow .ow-summary {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-	.ow .ow-summary-slot:has(> .ow-checks-card) {
-		grid-column: 1 / -1;
-	}
-	.ow .ow-checks {
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-	}
 }
 /* ---- Phone width ------------------------------------------------------------------------------- */
 @container (max-width: 650px) {
@@ -451,10 +323,7 @@
 	.ow .ow-map {
 		height: 400px;
 	}
-	.ow .ow-summary {
-		grid-template-columns: minmax(0, 1fr);
-	}
-	.ow .ow-map-stats {
+	.ow .ow-map-usage {
 		display: none;
 	}
 	.ow .ow-map-status {

@@ -1,9 +1,8 @@
-import { h, field, select, pages, planExpired, icon, tag, attach, emptyState, regionBadge, latencyTone, protocolNames, providerMark, siteLogo, probeMethod, diagnosticMessage } from '../dom.js';
+import { h, planExpired, icon, tag, attach, emptyState, regionFlag, latencyTone, protocolNames, providerMark, siteLogo, probeMethod, diagnosticMessage } from '../dom.js';
 import { regionOf } from '../regions.js';
 import { t } from '../i18n.js';
 
 const kindName = { selector: t('手选'), urltest: t('自动'), loadbalance: t('负载均衡'), fallback: t('故障转移') };
-const sorts = [['default', t('默认顺序')], ['delay', t('按延迟')], ['name', t('按名称')]];
 // The minutes since the last measurement, while it is from today; the router gives seconds.
 function since(at) {
 	const minutes = Math.floor((Date.now() - at * 1000) / 60000);
@@ -36,7 +35,7 @@ export function groupPanel(ui, cat, net, changed) {
 	const { intent } = ui.status,
 		global = intent.mode === 'global';
 	const groups = allGroups.filter((g) => !g.hidden || g.id === ui.detail);
-	const state = (ui.memory.proxy ||= { open: new Set(), regions: new Map(), query: '', sort: 'default' });
+	const state = (ui.memory.proxy ||= { open: new Set(), regions: new Map(), query: '', region: '' });
 	if (ui.detail) state.open.add(ui.detail);
 	const method = probeMethod();
 	const data = new Map([...nodes, ...allGroups].map((x) => [x.id, x]));
@@ -58,11 +57,8 @@ export function groupPanel(ui, cat, net, changed) {
 		return routes.get(id);
 	};
 	const revisions = new Map();
-	// How many nodes each open region shows, by group and region; a switch that failed, by group.
-	const limits = new Map();
+	// A switch that failed, by group.
 	const failed = new Map();
-	const compact = matchMedia('(max-width: 640px)').matches;
-	const initialLimit = compact ? 6 : global ? 16 : 9;
 	let probeJob = null;
 	const chosenOf = (g) => net.picks[g.id]?.saved || preferred(g.id) || (g.kind === 'selector' ? g.default || g.members[0] : '');
 	// A group's way out: the node its choice leads to, or 直连 and 拦截.
@@ -138,7 +134,10 @@ export function groupPanel(ui, cat, net, changed) {
 		noticeTimer = setTimeout(() => (notice.hidden = true), 8000);
 	}
 	ui.signal.addEventListener('abort', () => clearTimeout(noticeTimer), { once: true });
-	const visibleIds = () => (global ? nodes.map((n) => n.id) : groups.flatMap((g) => g.members)).filter((id) => matches(label(id)));
+	// 全部 and the regions the nodes are in, a chip each, when there are two or more; the one chosen
+	// keeps each group to its nodes there.
+	const inRegion = (id) => !state.region || place(id)?.code === state.region;
+	const visibleIds = () => (global ? nodes.map((n) => n.id) : groups.flatMap((g) => g.members)).filter((id) => matches(label(id)) && inRegion(id));
 	// The head: the subscription, its node count and when it was measured, and 测速 or its progress.
 	const head = h('div', { class: 'ow-panel-head' });
 	const progress = h('div', { class: 'ow-meter ow-probe-progress', role: 'progressbar', 'aria-label': t('测速进度'), hidden: true }, h('i'));
@@ -184,33 +183,34 @@ export function groupPanel(ui, cat, net, changed) {
 	search.addEventListener('input', () => {
 		state.query = search.value;
 		clearTimeout(typing);
-		typing = setTimeout(() => {
-			limits.clear();
-			draw();
-		}, 150);
+		typing = setTimeout(draw, 150);
 	});
 	ui.signal.addEventListener('abort', () => clearTimeout(typing), { once: true });
-	const sortButton = ui.menu(t('节点排序'), () => sorts.map(([id, text]) => [text, () => {
-		state.sort = id;
-		draw();
-	}, { checked: state.sort === id }]), { trigger: h('button', { type: 'button', class: 'ow-icon-button', 'aria-label': t('节点排序'), 'data-focus-key': 'panel:sort' }, icon('sort', 16)) });
-	const add = ui.button('', () => localGroupDialog(ui), 'ow-icon-button');
-	add.append(icon('plus', 16, 2));
-	add.setAttribute('aria-label', t('新建本地策略组'));
-	add.dataset.focusKey = 'panel:add';
-	const tools = h('div', { class: 'ow-panel-tools' }, h('label', { class: 'ow-search' }, icon('search', 14), search), sortButton, global ? null : add);
+	const regions = [];
+	for (const n of nodes) {
+		const where = place(n.id);
+		if (where && !regions.some((r) => r.code === where.code)) regions.push(where);
+	}
+	if (!regions.some((r) => r.code === state.region)) state.region = '';
+	const chips = regions.length >= 2 && h('div', { class: 'ow-chips', role: 'radiogroup', 'aria-label': t('地区') },
+		...[{ code: '', name: t('全部') }, ...regions].map((r) => {
+			const b = ui.button(r.name, () => {
+				state.region = r.code;
+				for (const c of chips.children) c.setAttribute('aria-checked', String(c === b));
+				draw();
+			}, 'ow-chip');
+			b.setAttribute('role', 'radio');
+			b.setAttribute('aria-checked', String(state.region === r.code));
+			b.dataset.focusKey = 'chip:' + r.code;
+			return b;
+		}));
+	const tools = h('div', { class: 'ow-panel-tools' }, h('label', { class: 'ow-search' }, icon('search', 14), search), chips);
 	const list = h('div', { class: 'ow-group-list' });
 	// Each group reports its choices and tests on its own line, which outlives the redraws.
 	const lines = new Map();
 	const lineOf = (id) => {
 		if (!lines.has(id)) lines.set(id, ui.feedback());
 		return lines.get(id);
-	};
-	const order = (ids) => {
-		const out = [...ids];
-		if (state.sort === 'name') out.sort((a, b) => label(a).localeCompare(label(b)));
-		if (state.sort === 'delay') out.sort((a, b) => (sample(route(a).at(-1))?.latency?.delay_ms ?? Infinity) - (sample(route(b).at(-1))?.latency?.delay_ms ?? Infinity));
-		return out;
 	};
 	// A node's row; in a group chosen by hand, a press picks it.
 	function nodeRow(g, id, chosen) {
@@ -256,12 +256,11 @@ export function groupPanel(ui, cat, net, changed) {
 			changed();
 		}
 	}
-	// The nodes under their regions, in the order the regions first come, or the fastest first when
-	// sorting by latency; members no name places go last, under 其他. The region of the chosen node
-	// and the first ones open until the user says otherwise.
+	// The nodes under their regions, in the order the regions first come; members no name places go
+	// last, under 其他. The region of the chosen node and the first ones open until the user says otherwise.
 	function members(g, found) {
 		const chosen = chosenOf(g);
-		const ids = order(g.members.filter((id) => found || matches(label(id) + ' ' + (data.get(id)?.protocol || ''))));
+		const ids = g.members.filter((id) => (found || matches(label(id) + ' ' + (data.get(id)?.protocol || ''))) && inRegion(id));
 		const regions = new Map();
 		for (const id of ids) {
 			const where = place(id);
@@ -270,18 +269,16 @@ export function groupPanel(ui, cat, net, changed) {
 			regions.get(key).ids.push(id);
 		}
 		let blocks = [...regions.values()];
-		if (state.sort === 'delay') blocks.sort((x, y) => (fastest(x.ids)?.ms ?? Infinity) - (fastest(y.ids)?.ms ?? Infinity));
-		if (state.sort === 'name') blocks.sort((x, y) => (x.where?.name || '').localeCompare(y.where?.name || ''));
 		blocks = [...blocks.filter((r) => r.where), ...blocks.filter((r) => !r.where)];
 		const opened = state.regions.get(g.id) || new Map();
 		const chosenRegion = place(chosen)?.code;
 		const out = [];
 		blocks.forEach((r, i) => {
-			const open = state.query.trim() !== '' || blocks.length === 1 ||
+			const open = state.query.trim() !== '' || state.region !== '' || blocks.length === 1 ||
 				(opened.has(r.key) ? opened.get(r.key) : r.key === chosenRegion || i < (chosenRegion && blocks[0]?.key !== chosenRegion ? 1 : 2));
 			const best = fastest(r.ids);
 			const toggle = h('button', { type: 'button', class: 'ow-region-row', 'aria-expanded': String(open), 'data-focus-key': 'region:' + g.id + ':' + r.key },
-				icon(open ? 'chevron' : 'right', 14, 2), regionBadge(r.where), h('strong', {}, r.where?.name || t('其他')),
+				icon(open ? 'chevron' : 'right', 14, 2), regionFlag(r.where), h('strong', {}, r.where?.name || t('其他')),
 				h('small', {}, t('{n} 个节点', { n: r.ids.length })), h('span', { class: 'ow-spacer' }),
 				best ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample(best.id)) }, best.ms + ' ms') : h('span', { class: 'ow-latency ow-muted' }, '—'));
 			toggle.addEventListener('click', () => {
@@ -292,20 +289,7 @@ export function groupPanel(ui, cat, net, changed) {
 			});
 			out.push(toggle);
 			if (!open) return;
-			// A long region shows its first nodes and the chosen one; 显示更多 under it adds the next ones.
-			const key = g.id + ':' + r.key,
-				limit = limits.get(key) || initialLimit,
-				shown = r.ids.filter((id, at) => at < limit || id === chosen);
-			for (const id of shown) out.push(nodeRow(g, id, chosen));
-			const hidden = r.ids.length - shown.length;
-			if (hidden) {
-				const more = ui.button(t('显示更多节点（{n}）', { n: hidden }), () => {
-					limits.set(key, limit + 96);
-					draw();
-				}, 'ow-link ow-node-more');
-				more.dataset.focusKey = 'more-nodes:' + key;
-				out.push(more);
-			}
+			for (const id of r.ids) out.push(nodeRow(g, id, chosen));
 		});
 		return out;
 	}
@@ -327,15 +311,6 @@ export function groupPanel(ui, cat, net, changed) {
 				await net.update();
 			}, 'ow-sm'));
 	}
-	function testButton(g, name) {
-		const test = ui.button('', () => measure(g.members), 'ow-icon-button ow-sm');
-		test.append(icon('bolt', 14));
-		test.setAttribute('aria-label', t('测速 {name}', { name }));
-		test.title = t('测速 {name}', { name });
-		test.dataset.focusKey = 'test:' + g.id;
-		test.disabled = !canMeasure();
-		return test;
-	}
 	// What a closed group shows at its right: where it goes out, or how many nodes a group that
 	// chooses by itself has.
 	function summary(g) {
@@ -345,7 +320,7 @@ export function groupPanel(ui, cat, net, changed) {
 			const best = fastest(g.members);
 			return h('span', { class: 'ow-group-choice' }, t('{n} 个节点', { n: g.members.length }), best && latency(best.id));
 		}
-		return h('span', { class: 'ow-group-choice' }, regionBadge(place(end)), h('span', { class: 'ow-truncate' }, end ? label(end) : t('未选择')), end && latency(end, { dash: false }));
+		return h('span', { class: 'ow-group-choice' }, regionFlag(place(end)), h('span', { class: 'ow-truncate' }, end ? label(end) : t('未选择')), end && latency(end, { dash: false }));
 	}
 	function groupBlock(g, { found, open, note }) {
 		const local = g.id.startsWith('local:');
@@ -353,7 +328,7 @@ export function groupPanel(ui, cat, net, changed) {
 			icon(open ? 'chevron' : 'right', 16, 2),
 			h('strong', {}, g.name),
 			open ? tag((kindName[g.kind] || g.kind) + ' · ' + g.members.length) : null,
-			local ? tag(t('本地'), true) : null);
+			local ? tag(t('自建'), true) : null);
 		toggle.addEventListener('click', () => {
 			if (state.query.trim()) return;
 			state.touched = true;
@@ -362,17 +337,8 @@ export function groupPanel(ui, cat, net, changed) {
 			draw();
 		});
 		const end = endOf(g);
-		const right = open
-			? [latency(end, { dash: false }), g.members.some(measurable) ? testButton(g, g.name) : null]
-			: [summary(g)];
-		const more = local && ui.menu(t('{name} 的操作', { name: g.name }), () => [
-			[t('编辑…'), () => localGroupDialog(ui, g.id)],
-			[t('测速这一组'), () => measure(g.members), { disabled: !canMeasure() }],
-			'-',
-			[t('删除…'), () => removeLocal(ui, g.id), { danger: true }],
-		]);
-		if (more) more.dataset.focusKey = 'more:' + g.id;
-		const row = h('div', { class: 'ow-group-row' + (open ? ' is-open' : '') }, toggle, ...right.filter(Boolean), more);
+		const right = open ? latency(end, { dash: false }) : summary(g);
+		const row = h('div', { class: 'ow-group-row' + (open ? ' is-open' : '') }, toggle, right);
 		const line = lineOf(g.id);
 		const block = h('section', { class: 'ow-group' + (open ? ' is-open' : ''), 'aria-label': g.name }, row);
 		if (open) block.append(...[note && h('p', { class: 'ow-group-note' }, note), failure(g), ...members(g, found)].filter(Boolean));
@@ -392,8 +358,8 @@ export function groupPanel(ui, cat, net, changed) {
 			blocks.push(block);
 		} else {
 			for (const [i, g] of groups.entries()) {
-				const found = matches(g.name);
-				if (!found && !g.members.some((id) => matches(label(id) + ' ' + (data.get(id)?.protocol || '')))) continue;
+				const found = matches(g.name) && (!state.region || g.members.some(inRegion));
+				if (!found && !g.members.some((id) => matches(label(id) + ' ' + (data.get(id)?.protocol || '')) && inRegion(id))) continue;
 				const open = state.query.trim() !== '' || state.open.has(g.id) || (!state.touched && !ui.detail && i === 0);
 				blocks.push(groupBlock(g, { found, open }));
 			}
@@ -422,139 +388,4 @@ export function emptyPanel(ui, hasSources) {
 		h('div', { class: 'ow-panel-head' }, h('span', { class: 'ow-avatar' }, icon('inbox', 16)),
 			h('span', { class: 'ow-panel-title' }, h('strong', {}, t('还没有订阅')), h('small', {}, t('添加后这里列出策略组和节点')))),
 		h('div', { class: 'ow-skeleton', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'), h('i'))));
-}
-const localKinds = [['selector', t('手动选择')], ['urltest', t('自动选择（延迟最低）')], ['fallback', t('故障转移')], ['loadbalance', t('负载均衡')]];
-const kindHint = { selector: t('在首页面板里手动选一个节点'), urltest: t('定时测速，自动用延迟最低的节点'), fallback: t('按列表顺序使用第一个可用的节点'), loadbalance: t('按连接分散到已选节点') };
-const kindTitle = { selector: t('手动选择'), urltest: t('自动选择'), fallback: t('故障转移'), loadbalance: t('负载均衡') };
-// Deleting a local group moves the custom rules that point at it to the subscription's first group,
-// so the configuration still builds; the question lists them.
-async function removeLocal(ui, id, within) {
-	const policy = ui.status.intent.policy || {},
-		groups = policy.groups || [];
-	const g = groups.find((x) => x.id === id);
-	if (!g) return;
-	const cat = await ui.catalog();
-	const heir = cat.groups.find((x) => !x.hidden && !x.id.startsWith('local:') && x.id !== '@default') || cat.groups.find((x) => x.id === '@default');
-	const rules = (policy.rules || []).map((r, i) => [r, i]).filter(([r]) => r.target === id);
-	const detail = rules.length > 0 && h('dl', { class: 'ow-facts ow-rule-moves' }, rules.map(([r, i]) => h('div', {},
-		h('dt', {}, h('strong', {}, '#' + (i + 1) + ' ' + Object.values(r.match || {}).flat().join(', ')), r.note && h('small', {}, r.note)),
-		h('dd', {}, '→ ' + (heir?.name || t('直连'))))));
-	return ui.confirm(t('删除本地策略组「{name}」？', { name: g.name }),
-		rules.length ? t('引用它的 {n} 条规则改走「{group}」；删除后无法找回。', { n: rules.length, group: heir?.name || t('直连') }) : t('删除后无法找回。'),
-		t('删除'),
-		async () => {
-			await ui.savePolicy((now) => ({
-				...now,
-				groups: (now.groups || []).filter((x) => x.id !== id),
-				rules: (now.rules || []).map((r) => (r.target === id ? { ...r, target: heir?.id || '@direct' } : r)),
-			}));
-			await ui.refresh();
-		},
-		{ detail, within });
-}
-// New and existing local groups share one 600px form: name, type, and the nodes under their regions,
-// each region saying how many of its nodes are picked. 删除 waits at the left of an existing one.
-export async function localGroupDialog(ui, id = '') {
-	const policy = ui.status.intent.policy || {},
-		existing = policy.groups || [];
-	const g = existing.find((x) => x.id === id) || null;
-	const ready = ui.sources.filter((x) => x.ready);
-	// Subscriptions are read one after another: each read parses one on the router.
-	const latencies = ui.rpc('latencies', { method: 'url' }).catch(() => ({}));
-	const all = [];
-	for (const s of ready) for (const n of await pages(ui, s.source, 'nodes')) if (n.availability !== 'unsupported') all.push({ s, n });
-	const speeds = await latencies;
-	const title = h('input', { required: true, maxlength: 128, placeholder: t('例如 游戏加速') }),
-		kind = select(t('类型'), localKinds, 'selector', () => counted()),
-		hint = h('small', {}),
-		query = h('input', { type: 'search', placeholder: t('搜索节点或地区'), 'aria-label': t('搜索节点或地区') }),
-		picker = h('div', { class: 'ow-picker ow-region-picker' }),
-		count = h('small', {}),
-		choices = [];
-	const several = new Set(all.map(({ s }) => s.source)).size > 1;
-	const regions = new Map();
-	for (const { s, n } of all) {
-		const where = regionOf(n.name);
-		const key = where?.code || '';
-		if (!regions.has(key)) regions.set(key, { key, where, rows: [] });
-		const choice = {
-			checked: !!g?.members.some((r) => r.node === n.id && r.source === s.source),
-			text: (n.name + ' ' + (where?.name || '') + ' ' + (where?.code || '')).toLowerCase(),
-			ref: { source: s.source, node: n.id },
-			row: null,
-		};
-		// A row is made the first time it shows: a long subscription has thousands of nodes.
-		choice.draw = () => {
-			if (choice.row) return choice.row;
-			const b = h('input', { type: 'checkbox' });
-			b.checked = choice.checked;
-			b.addEventListener('change', () => {
-				choice.checked = b.checked;
-				counted();
-			});
-			const sample = speeds[n.id];
-			choice.row = h('label', { class: 'ow-pick' }, b, regionBadge(where) || h('span', { 'aria-hidden': 'true' }),
-				h('span', {}, h('strong', {}, n.name), h('small', {}, [protocolNames[n.protocol] || n.protocol, several && (s.name || s.source)].filter(Boolean).join(' · '))),
-				sample?.latency ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample) }, sample.latency.delay_ms + ' ms')
-					: sample?.error ? h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('未响应')) : h('span'));
-			return choice.row;
-		};
-		choices.push(choice);
-		regions.get(key).rows.push(choice);
-	}
-	const blocks = [...regions.values()].sort((x, y) => Number(!x.where) - Number(!y.where));
-	const heads = blocks.map((r) => h('div', { class: 'ow-region-head' }, r.where ? regionBadge(r.where) : null, h('strong', {}, r.where?.name || t('其他')), h('small', {})));
-	// Each region shows its first nodes and every picked one; 显示全部 shows the rest.
-	const regionLimit = 30;
-	const whole = new Set();
-	function counted() {
-		const n = choices.filter((c) => c.checked).length;
-		hint.textContent = kindHint[kind.value];
-		count.textContent = n ? (kind.value === 'fallback' ? t('已选 {n} 个 · 按顺序转移', { n }) : t('已选 {n} 个', { n })) : t('至少选择一个节点');
-		blocks.forEach((r, i) => (heads[i].lastChild.textContent = t('已选 {picked} / {total}', { picked: r.rows.filter((c) => c.checked).length, total: r.rows.length })));
-	}
-	function draw() {
-		const q = query.value.trim().toLowerCase();
-		picker.replaceChildren(...blocks.flatMap((r, i) => {
-			const rows = r.rows.filter((c) => !q || c.text.includes(q));
-			if (!rows.length) return [];
-			const shown = whole.has(r.key) ? rows : rows.filter((c, at) => at < regionLimit || c.checked);
-			const rest = rows.length - shown.length;
-			const more = rest > 0 && ui.button(t('显示全部 {n} 个', { n: rows.length }), () => {
-				whole.add(r.key);
-				draw();
-			}, 'ow-link ow-pick-more');
-			return [heads[i], ...shown.map((c) => c.draw()), more];
-		}));
-		if (!picker.firstChild) picker.append(h('p', { class: 'ow-empty' }, t('没有匹配的节点')));
-	}
-	let typing;
-	query.addEventListener('input', () => {
-		clearTimeout(typing);
-		typing = setTimeout(draw, 150);
-	});
-	title.value = g?.name || '';
-	kind.value = g?.kind || 'selector';
-	const save = ui.button(g ? t('保存') : t('创建'), async () => {
-		if (!title.reportValidity()) return;
-		const selected = choices.filter((c) => c.checked).map((c) => c.ref);
-		if (!selected.length) throw Error(t('请至少选择一个节点'));
-		const groupId = g?.id || 'local:' + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(16)).join('');
-		const next = { id: groupId, name: title.value.trim(), members: selected };
-		if (kind.value !== 'selector') next.kind = kind.value;
-		await ui.savePolicy((now) => ({ ...now, groups: [...(now.groups || []).filter((x) => x.id !== groupId), next] }));
-		d.close();
-		await ui.refresh();
-	}, 'ow-primary');
-	const form = h('div', { class: 'ow-stack' },
-		h('div', { class: 'ow-field-pair' }, field(t('名称'), title), field(t('类型'), kind)),
-		hint,
-		h('div', { class: 'ow-field' }, h('span', { class: 'ow-row' }, t('节点'), count), h('label', { class: 'ow-search ow-search-lg' }, icon('search', 14), query), picker),
-		ui.foot(g && ui.button(t('删除'), () => removeLocal(ui, g.id, d), 'ow-text ow-quiet-danger'), ui.button(t('取消'), () => d.close()), save));
-	counted();
-	draw();
-	const d = ui.dialog(g ? t('编辑本地策略组') : t('新建本地策略组'), form, {
-		size: 'l',
-		description: g ? g.name + ' · ' + kindTitle[g.kind || 'selector'] : t('只在这台路由器上生效，订阅更新时保留'),
-	});
 }

@@ -37,6 +37,18 @@ function lasted(c) {
 }
 // What a connection carried, by the direction that carried more.
 const carried = (c) => (!c.upload && !c.download ? '—' : (c.download || 0) >= (c.upload || 0) ? '↓ ' + bytes(c.download) : '↑ ' + bytes(c.upload));
+// Whether a connection is still open: the core relays it and the page can close it.
+const live = (c) => c.id && !c.closed_at && c.result !== 'failed' && c.outbound !== '@reject';
+// How fast an open connection moves now, by the faster direction.
+const speed = (c) => (!live(c) ? '—' : (c.down_rate || 0) >= (c.up_rate || 0) ? '↓ ' + bytes(c.down_rate || 0) + '/s' : '↑ ' + bytes(c.up_rate) + '/s');
+// The orders the connections can take, newest first by default; each sorts the largest first.
+const sorts = [['time', t('按时间排序')], ['rate', t('按速率排序')], ['traffic', t('按流量排序')], ['duration', t('按时长排序')]];
+const sortKey = {
+	time: (c) => c.created_at || 0,
+	rate: (c) => (live(c) ? (c.down_rate || 0) + (c.up_rate || 0) : -1),
+	traffic: (c) => (c.download || 0) + (c.upload || 0),
+	duration: (c) => (c.created_at && c.outbound !== '@reject' ? (c.closed_at || Date.now()) - c.created_at : -1),
+};
 // Mihomo's rule types, as the page names them.
 const mihomoRules = {
 	Domain: t('域名'), DomainSuffix: t('域名后缀'), DomainKeyword: t('域名关键词'), DomainRegex: t('域名正则'), DomainWildcard: t('域名通配'),
@@ -62,6 +74,7 @@ export async function records(ui) {
 		limit: 40,
 		device: '',
 		rule: '',
+		sort: 'time',
 	});
 	if (ui.detail && state.detail !== ui.detail) {
 		const rule = !logs && ui.detail.startsWith('rule:') ? ui.detail.slice(5) : '';
@@ -138,12 +151,24 @@ export async function records(ui) {
 		state.rule = ruleFilter.value;
 		draw();
 	});
+	// Where the table is too narrow for the rate, traffic and duration columns, a list sorts; where they
+	// show, their heads do.
+	const sorter = select(t('排序'), sorts, state.sort, (v) => {
+		state.sort = v;
+		draw();
+	});
+	sorter.classList.add('ow-sm', 'ow-records-sort');
 	let requestId = 0;
-	// 实时跟随: on, the list keeps to the newest records. Looking back down the list turns it off;
-	// what arrives meanwhile is counted, and 回到最新 goes back and follows again.
-	const follow = ui.button('', () => setFollow(!state.follow, true), 'ow-switch');
-	follow.setAttribute('role', 'switch');
-	follow.setAttribute('aria-label', t('实时跟随'));
+	// 实时跟随 (连接) and 暂停 / 继续 (日志): on, the list keeps to the newest records. Looking back down the
+	// list turns it off; what arrives meanwhile is counted, and 回到最新 or 继续 goes back and follows again.
+	const follow = ui.button('', () => {
+		if (!state.follow) scroller.scrollTop = 0;
+		setFollow(!state.follow, true);
+	}, logs ? 'ow-sm' : 'ow-switch');
+	if (!logs) {
+		follow.setAttribute('role', 'switch');
+		follow.setAttribute('aria-label', t('实时跟随'));
+	}
 	const paused = h('small', { class: 'ow-follow-note' });
 	const latest = ui.button('', () => {
 		scroller.scrollTop = 0;
@@ -152,8 +177,9 @@ export async function records(ui) {
 	let unseen = 0;
 	function setFollow(on, fetch) {
 		state.follow = on;
-		follow.setAttribute('aria-checked', String(on));
-		paused.textContent = on ? '' : t('已暂停');
+		if (logs) follow.replaceChildren(icon(on ? 'pause' : 'play', 14, 2), on ? t('暂停') : t('继续'));
+		else follow.setAttribute('aria-checked', String(on));
+		paused.textContent = on ? '' : logs && unseen ? t('已暂停 · {n} 条新日志', { n: unseen }) : t('已暂停');
 		if (on) {
 			unseen = 0;
 			requestId++;
@@ -162,7 +188,8 @@ export async function records(ui) {
 		showLatest();
 	}
 	function showLatest() {
-		latest.hidden = state.follow || !unseen;
+		if (logs) paused.textContent = state.follow ? '' : unseen ? t('已暂停 · {n} 条新日志', { n: unseen }) : t('已暂停');
+		latest.hidden = logs || state.follow || !unseen;
 		latest.textContent = t('回到最新 · {n} 条新记录', { n: unseen });
 	}
 	const scroller = h('div', { class: 'ow-records-scroll' });
@@ -174,7 +201,10 @@ export async function records(ui) {
 	scroller.append(display);
 	let entries = [],
 		shown = [];
-	const columns = [t('时间'), tc('column', '设备'), t('目标'), t('策略组'), t('出口'), t('命中规则'), t('流量'), t('时长'), t('结果')];
+	const columns = [t('时间'), tc('column', '设备'), t('目标'), t('策略组'), t('出口'), t('命中规则'), t('速率'), t('流量'), t('时长'), t('结果')];
+	// The columns a narrower table leaves out, and the order their heads sort by.
+	const optional = { 6: 'rate', 7: 'traffic', 8: 'time' };
+	const sortOf = { 6: 'rate', 7: 'traffic', 8: 'duration' };
 	const groupOf = (c) =>
 		c.chain
 			?.slice()
@@ -189,6 +219,7 @@ export async function records(ui) {
 		groupOf(c),
 		c.outbound === '@reject' ? '—' : ui.name(c.outbound),
 		ruleLabel(c.rule),
+		speed(c),
 		carried(c),
 		lasted(c),
 		outcome(c.result),
@@ -200,6 +231,32 @@ export async function records(ui) {
 	};
 	const typeOf = (v) => (v.result === 'failed' ? 'failed' : v.outbound === '@direct' ? 'direct' : v.outbound === '@reject' ? 'reject' : 'proxy');
 	let selected = '';
+	const running = ui.status.phase === 'running';
+	// 关闭 an open connection at once with its row's ×; 全部关闭 asks first.
+	function closeButton(c) {
+		const b = ui.button('', async () => {
+			await ui.rpc('close_connections', { id: c.id });
+			await update();
+		}, 'ow-icon-button ow-ghost ow-sm');
+		b.append(icon('x', 14, 2));
+		b.setAttribute('aria-label', t('关闭连接 {target}', { target: c.destination || '' }));
+		b.dataset.focusKey = 'close:' + c.id;
+		return b;
+	}
+	// 全部关闭 sits in the toolbar, and on a phone in the head beside 实时跟随.
+	const closeAllOf = (where) => {
+		const b = ui.button(t('全部关闭'), () => {
+			const open = entries.filter(live).length;
+			return ui.confirm(t('关闭全部连接？'), t('正在进行的 {n} 条连接会断开，下载和通话会中断；应用通常会自己重连。', { n: open.toLocaleString('en-US') }), t('全部关闭'), async () => {
+				await ui.rpc('close_connections', {});
+				await update();
+			});
+		}, 'ow-sm ow-close-all');
+		b.dataset.place = where;
+		b.dataset.focusKey = 'close-all:' + where;
+		return b;
+	};
+	const closeAll = closeAllOf('toolbar'), closeAllHead = closeAllOf('head');
 	function draw() {
 		// A row that had the focus has it again in the new table.
 		const focusedRow = display.contains(document.activeElement) ? document.activeElement.closest('tr')?.dataset.id : '';
@@ -219,6 +276,18 @@ export async function records(ui) {
 				(!q || rowValues(v).join(' ').toLocaleLowerCase().includes(q))
 			);
 		});
+		if (!logs && state.sort !== 'time') {
+			const key = sortKey[state.sort];
+			shown = shown.map((c) => [key(c), c]).sort((a, b) => b[0] - a[0]).map(([, c]) => c);
+		}
+		if (!logs) {
+			sorter.value = state.sort;
+			const open = entries.filter(live).length;
+			for (const b of [closeAll, closeAllHead]) {
+				b.disabled = !running || !open;
+				b.title = running ? '' : t('连接后可以关闭连接');
+			}
+		}
 		if (!logs) {
 			// The filters' choices are rebuilt only when they change, so an open list stays open.
 			const values = [...new Set(entries.map((c) => c.device).filter(Boolean))];
@@ -293,7 +362,18 @@ export async function records(ui) {
 				h(
 					'table',
 					{ class: 'ow-table ow-connections' },
-					h('thead', {}, h('tr', {}, columns.map((x, j) => h('th', { scope: 'col', 'data-column': j === 6 ? 'traffic' : j === 7 ? 'time' : null }, x)))),
+					h('thead', {}, h('tr', {}, columns.map((x, j) => {
+						const by = sortOf[j];
+						if (!by) return h('th', { scope: 'col', 'data-column': optional[j] || null }, x);
+						const sorted = state.sort === by;
+						const b = ui.button('', () => {
+							state.sort = sorted ? 'time' : by;
+							draw();
+						}, 'ow-sort-head');
+						b.append(...[x, sorted && icon('down', 12, 2)].filter(Boolean));
+						b.dataset.focusKey = 'sort:' + by;
+						return h('th', { scope: 'col', 'data-column': optional[j], 'aria-sort': sorted ? 'descending' : null }, b);
+					}), h('th', { scope: 'col', class: 'ow-close-col' }, h('span', { class: 'ow-sr' }, t('关闭'))))),
 					h(
 						'tbody',
 						{},
@@ -309,10 +389,12 @@ export async function records(ui) {
 								v[5],
 								h('span', { class: 'ow-num' }, v[6]),
 								h('span', { class: 'ow-num' }, v[7]),
-								h('span', { class: 'ow-latency' }, h('i', { class: 'ow-dot ' + resultDot(c) }), c.outbound === '@reject' && c.result !== 'failed' ? t('已拦截') : v[8]),
+								h('span', { class: 'ow-num' }, v[8]),
+								h('span', { class: 'ow-latency' }, h('i', { class: 'ow-dot ' + resultDot(c) }), c.outbound === '@reject' && c.result !== 'failed' ? t('已拦截') : v[9]),
 							];
 							const row = h('tr', { tabindex: '0', 'aria-selected': String(selected === c.id), 'data-id': c.id || null },
-								cells.map((cell, j) => h('td', { 'data-label': columns[j], 'data-result': j === 8 ? c.result : null, 'data-column': j === 6 ? 'traffic' : j === 7 ? 'time' : null }, cell)));
+								cells.map((cell, j) => h('td', { 'data-label': columns[j], 'data-result': j === 9 ? c.result : null, 'data-column': optional[j] || null }, cell)),
+								h('td', { class: 'ow-close-col' }, running && live(c) ? closeButton(c) : null));
 							const open = () => detail(c, row);
 							row.addEventListener('click', (e) => !e.target.closest('button,a') && open());
 							row.addEventListener('keydown', (e) => {
@@ -513,66 +595,15 @@ export async function records(ui) {
 		'-',
 		[logs ? t('清空日志…') : t('清空连接记录…'), clearAll, { danger: true }],
 	]);
-	const filters = h('div', { class: 'ow-records-filters' }, category, logs ? source : [device, ruleFilter], h('label', { class: 'ow-search' }, icon('search', 14), search));
-	const toolbar = h('div', { class: 'ow-toolbar ow-records-toolbar' }, filters, h('span', { class: 'ow-spacer' }), more);
+	const filters = h('div', { class: 'ow-records-filters' }, category, logs ? source : [device, sorter, ruleFilter], h('label', { class: 'ow-search' }, icon('search', 14), search));
+	const toolbar = h('div', { class: 'ow-toolbar ow-records-toolbar' }, filters, h('span', { class: 'ow-spacer' }), logs ? null : closeAll, more);
 	attach(toolbar, line);
-	const tools = h('div', { class: 'ow-actions ow-records-tools' }, h('span', { class: 'ow-follow' }, follow, h('span', {}, t('实时跟随')), paused));
+	const tools = h('div', { class: 'ow-actions ow-records-tools' }, logs ? h('span', { class: 'ow-follow' }, paused, follow) : [closeAllHead, h('span', { class: 'ow-follow' }, follow, h('span', {}, t('实时跟随')), paused)]);
 	const header = h('div', { class: 'ow-page-head ow-records-header' },
 		h('div', { class: 'ow-page-title' }, h('h1', {}, t('活动')), tabs),
 		tools);
-	// 实时跟随 and 导出诊断 report on the line under the header.
+	// 实时跟随 and 暂停 report on the line under the header.
 	const headerLine = ui.feedback(header);
-	if (logs) {
-		const exporter = ui.button(t('导出诊断'), async () => {
-			const [status, kernel, env, events] = await Promise.all([
-				ui.rpc('status'),
-				ui.rpc('kernel_read', { action: 'status' }),
-				ui.rpc('environment'),
-				entries,
-			]);
-			const report = {
-				schema_version: 1,
-				exported_at: new Date().toISOString(),
-				phase: status.phase,
-				mode: status.saved.mode,
-				fail_open: status.fail_open,
-				core: {
-					target: kernel.target,
-					active: kernel.active,
-					selected: kernel.selected,
-					trust_ready: kernel.trust_ready,
-				},
-				environment: env,
-				// Codes, counts and settings only: no names, links, servers or notice details.
-				sources: ui.sources.map((s) => {
-					const t = s.template;
-					return {
-						kind: s.kind,
-						ready: s.ready,
-						format: s.format || null,
-						node_count: s.node_count,
-						rule_count: s.rule_count,
-						// The 分流规则 setting (unset: the subscription's own rules, or the built-in
-						// template when they are missing or too lossy) and what the current profile
-						// routes by: its own rules, the template, or the router's local default.
-						routing: s.rules || 'auto',
-						routing_in_effect: !s.ready ? null : s.local ? 'local' : t ? 'template' : 'subscription',
-						local: !!s.local,
-						local_fallback: !!s.local_fallback,
-						template: t
-							? { version: t.version, reason: t.reason, cached: !!t.cached, dropped: t.dropped || 0, total: t.total || 0 }
-							: null,
-						last_failure: s.last_failure || null,
-						notices: [...new Set((s.notices || []).map((n) => n.code))],
-					};
-				}),
-				events: events.map(({ time, source, level, message, detail }) => ({ time, source, level, message, detail })),
-			};
-			download('openweir-diagnostics.json', JSON.stringify(report, null, 2));
-		});
-		exporter.prepend(icon('download', 16));
-		tools.append(exporter);
-	}
 	const chip = h('div', { class: 'ow-records-chip', hidden: true });
 	setFollow(state.follow, false);
 	draw();

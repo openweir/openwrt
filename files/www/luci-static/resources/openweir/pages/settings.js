@@ -1,5 +1,6 @@
 import { h, icon, kv, segment, day, say, hush, diagnosticMessage, probeMethod, setProbeMethod } from '../dom.js';
-import { kernelStorage, kernelSummary, watchKernel } from './versions.js';
+import { kernelStorage, kernelSummary, kernelVersion, watchKernel } from './versions.js';
+import { backupDialog, restoreDialog, exportDiagnostics } from './backup.js';
 import { firewallName, firewallDetails, environmentNeeds, environmentRows, environmentReady } from './environment.js';
 import { t, tc } from '../i18n.js';
 
@@ -75,16 +76,16 @@ export async function settings(ui) {
 	const failOpenLabel = t('代理无响应时回退直连');
 	const fallback = toggle(ui, failOpenLabel, failOpen, (v) => saveP({ fail_open: v }));
 	fallback.setAttribute('aria-describedby', 'ow-fail-open-help');
-	const inspect = ui.button(t('检查运行环境'), () => environmentDialog(ui), 'ow-sm');
-	const ok = environmentReady(env);
+	const exporter = ui.button(t('导出…'), () => exportDiagnostics(ui), 'ow-sm');
+	exporter.dataset.focusKey = 'diagnostics';
 	const faultGroup = group(t('故障与恢复'),
-		lined(kv(t('防火墙'), h('small', { class: 'ow-mono' }, [firewallName(env), prefs.method === 'tun' ? 'TUN' : 'TProxy', env && (ok ? t('运行环境正常') : t('需要处理'))].filter(Boolean).join(' · ')), inspect)),
 		lined(kv(failOpenLabel, h('small', { id: 'ow-fail-open-help' }, failOpen ? t('连续 3 次检查失败后恢复直连') : t('内核故障时代理流量中断')), fallback)),
 		lined(kv(t('节点失联时自动切换'), t('切到同组可用节点'),
 			toggle(ui, t('节点失联时自动切换'), policy.auto_failover !== false, (v) => savePolicy({ auto_failover: v })))),
 		lined(kv(t('记录连接'), t('在活动里保留每条连接的去向'),
 			toggle(ui, t('记录连接'), policy.record_connections !== false, (v) => savePolicy({ record_connections: v })))),
 		kv(t('日志'), t('服务、内核和后台任务的记录'), onward(ui, t('查看日志'), () => ui.go('logs'))),
+		lined(kv(t('诊断信息'), t('日志、配置和运行环境打包成一个文件，去掉密钥和订阅链接'), exporter), 'diagnostics'),
 	);
 	const updateGroup = group(tc('section', '更新'),
 		lined(kv(t('订阅自动更新'), prefs.update_hours > 0 ? updateInterval(ui, prefs.update_hours, saveP) : t('只在手动更新时获取'),
@@ -113,11 +114,78 @@ export async function settings(ui) {
 		},
 	), 'ow-sm ow-quiet-danger');
 	restore.dataset.focusKey = 'restore-defaults';
-	const restoreGroup = group(t('恢复'),
+	const backup = ui.button(t('导出…'), () => backupDialog(ui), 'ow-sm');
+	backup.dataset.focusKey = 'backup';
+	const recover = ui.button(t('恢复…'), () => restoreDialog(ui), 'ow-sm');
+	recover.dataset.focusKey = 'restore';
+	const restoreGroup = group(t('备份与恢复'),
+		lined(kv(t('导出到文件'), t('插件设置、订阅、方案和覆写；不含服务商的登录凭据'), backup), 'backup'),
+		lined(kv(t('从文件恢复'), t('选择合并或替换现在的内容'), recover), 'restore'),
 		lined(kv(t('恢复默认设置'), t('DNS、区域绕过、故障回退和自动切换恢复默认，代理重启一次；订阅、规则和设备设置不变'), restore), 'repair'));
 	return h('div', { class: 'ow-stack ow-settings-page' },
 		h('div', { class: 'ow-page-head' }, h('div', { class: 'ow-page-title' }, h('h1', {}, t('设置')))),
-		h('div', { class: 'ow-settings' }, proxyGroup, dnsGroup, faultGroup, updateGroup, restoreGroup));
+		h('div', { class: 'ow-settings' }, proxyGroup, dnsGroup, checkGroup(ui, env, kernel, prefs), faultGroup, updateGroup, restoreGroup));
+}
+// 检查: the environment, the core, DNS and reaching the sites, each a row with its result. It runs as
+// the page opens when the last one is over ten minutes old; 重新检查 runs it again.
+const sites = [['baidu', t('百度')], ['google', 'Google'], ['youtube', 'YouTube'], ['github', 'GitHub']];
+function checkGroup(ui, firstEnv, kernel, prefs) {
+	const running = ui.status.phase === 'running';
+	const memory = (ui.memory.checks ||= {});
+	let env = firstEnv;
+	const when = h('small', { class: 'ow-num' });
+	const again = ui.button(t('重新检查'), () => run(), 'ow-sm');
+	again.dataset.focusKey = 'check-again';
+	const list = h('div', { class: 'ow-list' });
+	const state = (tone, text) => h('span', { class: 'ow-state' + (tone === 'bad' ? ' ow-bad-text' : '') }, h('i', { class: 'ow-dot ' + tone }), text);
+	const busy = () => h('span', { class: 'ow-checking' }, h('span', { class: 'ow-spinner ow-sm', 'aria-hidden': 'true' }), t('检查中'));
+	const row = (title, line, right) => h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, title), h('small', {}, line)), h('span', { class: 'ow-kv-value' }, right));
+	const ms = (r) => (r?.ok ? r.delay_ms + ' ms' : r ? t('超时') : '…');
+	function age() {
+		if (!memory.at) return '';
+		const minutes = Math.floor((Date.now() - memory.at) / 60000);
+		return minutes < 1 ? t('刚刚') : minutes < 60 ? t('{n} 分钟前', { n: minutes }) : minutes < 1440 ? t('{n} 小时前', { n: Math.floor(minutes / 60) }) : '';
+	}
+	function draw(checking = false) {
+		const r = memory.result || null;
+		const ok = environmentReady(env);
+		const inspect = ui.button(t('查看'), () => environmentDialog(ui), 'ow-link');
+		inspect.append(icon('right', 12, 2.4));
+		const firewall = [firewallName(env), prefs.method === 'tun' ? 'TUN' : 'TProxy', env && (ok ? t('透明代理和 DNS 接管可用') : t('有需要处理的项'))].filter(Boolean).join(' · ');
+		const off = h('span', { class: 'ow-muted' }, t('连接后检查'));
+		const uptime = running && ui.status.running_since ? Math.floor((Date.now() - ui.status.running_since) / 86400000) : null;
+		const down = r ? sites.filter(([k]) => !r[k]?.ok).length : 0;
+		list.replaceChildren(
+			row(t('运行环境'), h('span', { class: 'ow-mono' }, firewall), checking ? busy() : !env ? '—' : ok ? state('good', t('正常')) : h('span', { class: 'ow-row' }, state('warn', t('需要处理')), inspect)),
+			row(t('内核'), [kernel.selected ? kernelVersion(kernel.selected) : t('未安装'), uptime != null && (uptime ? t('已运行 {n} 天', { n: uptime }) : t('今天启动'))].filter(Boolean).join(' · '),
+				!running ? state('', t('未运行')) : checking ? busy() : r && !r.core?.ok ? state('bad', t('无响应')) : state('good', t('运行中'))),
+			row('DNS', !prefs.dns ? t('DNS 保护已关闭') : r?.dns ? (r.dns.ok ? t('解析 {ms}', { ms: ms(r.dns) }) : t('解析超时')) : t('经内核解析'),
+				!running || !prefs.dns ? off : checking ? busy() : !r ? '—' : r.dns?.ok ? state('good', t('正常')) : state('bad', t('出错'))),
+			row(t('访问网站'), sites.map(([k, n]) => n + ' ' + (r ? ms(r[k]) : '…')).join(' · '),
+				!running ? off : checking ? busy() : !r ? '—' : !down ? state('good', t('正常')) : state('warn', t('{n} 个超时', { n: down }))),
+		);
+		when.textContent = checking ? t('正在检查…') : age();
+		again.disabled = checking || !running;
+		again.title = running ? '' : t('连接后可以检查');
+	}
+	async function run() {
+		draw(true);
+		try {
+			const [nextEnv, result] = await Promise.all([ui.rpc('environment').catch(() => env), running ? ui.run('health_check', {}) : null]);
+			env = nextEnv;
+			if (result) memory.result = result;
+			memory.at = Date.now();
+		} finally {
+			if (list.isConnected) draw();
+		}
+	}
+	ui.poll(() => {
+		if (!again.disabled || !running) when.textContent = age();
+	}, 30000);
+	draw();
+	if (running && (!memory.at || Date.now() - memory.at > 600000)) ui.afterRender = () => run().catch((e) => ui.report(again, e));
+	return h('section', { class: 'ow-set-group', 'aria-label': t('检查') },
+		h('div', { class: 'ow-set-head' }, h('h2', {}, t('检查')), h('span', { class: 'ow-spacer' }), when, again), list);
 }
 // A row from the [title, action, note] the update helpers return.
 function kvOf(title, action, note) {

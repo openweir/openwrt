@@ -2,6 +2,7 @@ import { fill, planExpired, bytes, tlsMessage, datetime, day, attach, diagnostic
 import { installLatest, kernelVersion } from './versions.js';
 import { environmentRows, environmentReady, firewallName } from './environment.js';
 import { t, tc } from '../i18n.js';
+import { login } from './signin.js';
 // Subscription secrets are submitted directly to rpcd and never enter a route, storage key or
 // display label.
 const formats = {
@@ -27,7 +28,7 @@ const actions = (u, ...children) => u.h('div', { class: 'ow-actions' }, ...child
 const badge = (u, text, kind) => statusBadge(text, kind);
 export const field = (u, title, control, hint) =>
     u.h('label', { class: 'ow-field' }, u.h('span', {}, title), control, hint && u.h('small', {}, hint));
-async function write(u, action, args) {
+export async function write(u, action, args) {
     try {
         return await u.run('subscription_write', { action, args });
     } catch (err) {
@@ -38,11 +39,13 @@ async function write(u, action, args) {
     }
 }
 export const input = (u, attrs = {}) => u.h('input', attrs);
+// A list to choose from; a pair whose second part is a list is a heading over its choices.
 export const choice = (u, pairs, value, label) => {
+    const option = ([v, name]) => u.h('option', { value: v }, name);
     const select = u.h(
         'select',
         { 'aria-label': label },
-        ...pairs.map(([v, name]) => u.h('option', { value: v }, name)),
+        ...pairs.flatMap(([v, name]) => (Array.isArray(name) ? (v ? [u.h('optgroup', { label: v }, ...name.map(option))] : name.map(option)) : [option([v, name])])),
     );
     select.value = value;
     return select;
@@ -52,7 +55,7 @@ export async function read(u, action, args = {}) {
     if (result?.ok === false) throw new Error(result.error);
     return result?.data ?? result;
 }
-async function sourceURL(u, source) {
+export async function sourceURL(u, source) {
     const result = await u.rpc('source_url', { source });
     if (result?.ok === false) throw new Error(result.error);
     return result?.data ?? result;
@@ -380,6 +383,7 @@ function fileControl(u) {
         },
     };
 }
+export const hostOf = (url) => host(url);
 const host = (url) => {
     try { return new URL(url).host; } catch { return url; }
 };
@@ -390,235 +394,24 @@ function option(u, box, title, line, right) {
 // Signing in to a provider, in three steps inside one dialog: pick a provider from the list (or
 // type its address), sign in, then tick the plans to import. head(name, back) names the step in
 // the dialog's head; done(imported) takes over once plans are imported, else the dialog closes.
-// In the setup the list leaves room for the other two ways in (extra).
-function login(u, d, mount, { head, done = null, extra = null } = {}) {
-    let providers = null, failed = false, query = '', picked = null;
-    const added = new Set((u.sources || []).filter((s) => s.kind === 'platform' && !s.revoked && s.origin).map((s) => s.origin));
-    const cancel = () => u.button(t('取消'), () => d.close());
-    // The list is read once a dialog; when it arrives it replaces only its own loading view, never
-    // a step the person moved on to meanwhile.
-    async function fetchList(again = false) {
-        if (again) d.providers = null;
-        providers = null;
-        failed = false;
-        choose();
-        const loading = mount.querySelector('.ow-providers-loading');
-        try {
-            providers = await (d.providers ||= u.run('providers', {}).then((r) => r?.providers || []));
-        } catch (_) {
-            failed = true;
-            d.providers = null;
-        }
-        if (d.open && loading?.isConnected) choose();
-    }
-    function choose() {
-        head(t('选择服务商'), null);
-        if (failed || (providers && !providers.length)) return manual(failed);
-        const manualLink = u.button(t('手动输入服务商地址'), () => manual(false), 'ow-link');
-        const next = u.button(t('下一步'), () => picked && verify(new URL(picked.url).origin, picked), 'ow-primary');
-        next.disabled = !picked;
-        if (!providers) {
-            next.disabled = true;
-            mount.replaceChildren(
-                ...(extra ? [] : [u.h('label', { class: 'ow-search ow-search-lg' }, icon('search', 14), u.h('input', { type: 'search', placeholder: t('搜索服务商'), 'aria-label': t('搜索服务商'), disabled: true }))]),
-                u.h('div', { class: 'ow-providers ow-skeleton-cards', 'aria-hidden': 'true' }, u.h('i'), u.h('i'), u.h('i'), u.h('i')),
-                u.h('div', { class: 'ow-row ow-providers-loading' }, u.h('span', { class: 'ow-loading' }, u.h('span', { class: 'ow-spinner ow-sm' }), t('正在获取服务商列表…')), manualLink),
-                ...(extra ? [extra()] : []),
-                u.foot(cancel(), next),
-            );
-            return;
-        }
-        const grid = u.h('div', { class: 'ow-providers', role: 'radiogroup', 'aria-label': t('服务商') });
-        const fillGrid = () => grid.replaceChildren(...providers
-            .filter((p) => !query || (p.name + ' ' + p.url).toLowerCase().includes(query))
-            .map((p) => {
-                const origin = new URL(p.url).origin, done = added.has(origin);
-                const card = u.h('button', { type: 'button', class: 'ow-provider', role: 'radio', 'aria-checked': String(picked === p) });
-                card.append(providerMark(p, 32), u.h('strong', {}, p.name), u.h('small', { class: done ? '' : 'ow-mono' }, done ? t('已添加') : host(p.url)));
-                card.disabled = done;
-                card.setAttribute('aria-label', done ? t('{name}（已添加）', { name: p.name }) : t('{name}，{host}', { name: p.name, host: host(p.url) }));
-                card.addEventListener('click', () => {
-                    picked = p;
-                    next.disabled = false;
-                    draw();
-                    grid.querySelector('[aria-checked="true"]')?.focus();
-                });
-                card.addEventListener('dblclick', () => next.click());
-                return card;
-            }));
-        // One stop in the tab order, the chosen card or the first; the arrow keys pick another.
-        const enabled = () => [...grid.querySelectorAll('[role="radio"]:not(:disabled)')];
-        const roving = () => {
-            const cards = enabled(), on = cards.find((c) => c.getAttribute('aria-checked') === 'true') || cards[0];
-            for (const c of grid.querySelectorAll('[role="radio"]')) c.tabIndex = c === on ? 0 : -1;
-        };
-        grid.addEventListener('keydown', (e) => {
-            const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-            if (!step) return;
-            const cards = enabled(), at = cards.indexOf(document.activeElement);
-            if (at < 0 || !cards.length) return;
-            e.preventDefault();
-            cards[(at + step + cards.length) % cards.length].click();
-        });
-        const draw = () => {
-            fillGrid();
-            roving();
-        };
-        draw();
-        const search = !extra && providers.length > 4
-            ? u.h('input', { type: 'search', placeholder: t('搜索服务商'), 'aria-label': t('搜索服务商'), value: query })
-            : null;
-        search?.addEventListener('input', () => { query = search.value.trim().toLowerCase(); draw(); });
-        mount.replaceChildren(
-            ...(search ? [u.h('label', { class: 'ow-search ow-search-lg' }, icon('search', 14), search)] : []),
-            ...(extra ? [u.h('div', { class: 'ow-section-head' }, u.h('strong', {}, t('登录服务商')), u.h('small', {}, t('推荐，节点和到期时间自动同步')))] : []),
-            grid,
-            u.h('div', { class: 'ow-row' }, u.h('span', { class: 'ow-hint' }, extra ? '' : t('列表里没有？')), manualLink),
-            ...(extra ? [extra()] : []),
-            u.foot(cancel(), next),
-        );
-    }
-    // An address the list does not have: checked to be an OpenWeir provider before signing in.
-    function manual(failure) {
-        head(t('选择服务商'), null);
-        const origin = input(u, { type: 'url', required: true, placeholder: 'https://panel.example.com', autocomplete: 'url' });
-        const retry = u.button(t('重试'), () => fetchList(true));
-        mount.replaceChildren(
-            ...(failure ? [u.h('div', { class: 'ow-banner ow-sm', 'data-tone': 'warning' }, u.h('span', { class: 'ow-banner-text' }, t('服务商列表暂时获取不到，可以重试，或直接填写服务商地址')), retry)] : []),
-            form(u, [field(u, t('服务商地址'), origin, t('服务商的网站或面板地址'))], t('下一步'), async () => {
-                const url = new URL(origin.value.trim());
-                if (url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash || url.username || url.password)
-                    throw Error(t('请填写服务商 HTTPS 站点地址'));
-                await verify(url.origin, null);
-            }, { secondary: providers?.length ? u.button(t('从列表选择'), choose, 'ow-text') : null, cancel: cancel() }),
-            ...(extra ? [extra()] : []),
-        );
-        if (!extra) origin.focus();
-    }
-    async function verify(origin, provider) {
-        const site = await write(u, 'site', { origin });
-        signIn(origin, { name: site.name || provider?.name || host(origin), url: origin, logo: provider?.logo });
-    }
-    function signIn(origin, provider) {
-        const back = () => (providers?.length ? choose() : manual(failed));
-        head(t('登录'), back);
-        const email = input(u, { type: 'email', required: true, autocomplete: 'username' });
-        const password = input(u, { type: 'password', required: true, autocomplete: 'current-password' });
-        const eye = u.button('', () => {
-            const shown = password.type === 'text';
-            password.type = shown ? 'password' : 'text';
-            eye.setAttribute('aria-pressed', String(!shown));
-        }, 'ow-eye');
-        eye.append(icon('eye', 16));
-        eye.setAttribute('aria-label', t('显示密码'));
-        eye.setAttribute('aria-pressed', 'false');
-        const problem = u.h('small', { class: 'ow-field-error', role: 'alert' });
-        password.setAttribute('aria-describedby', (problem.id = 'ow-login-' + ids()));
-        const change = u.button(t('更换'), back, 'ow-link');
-        mount.replaceChildren(
-            u.h('div', { class: 'ow-option ow-provider-picked' }, providerMark(provider, 32),
-                u.h('span', {}, u.h('strong', {}, provider.name), u.h('small', { class: 'ow-mono' }, host(origin))), change),
-            form(u, [
-                field(u, t('邮箱'), email),
-                u.h('label', { class: 'ow-field' }, u.h('span', {}, t('密码')), u.h('span', { class: 'ow-password' }, password, eye), problem),
-            ], t('登录'), async () => {
-                problem.textContent = '';
-                password.removeAttribute('aria-invalid');
-                let data;
-                try {
-                    data = await write(u, 'login', { origin, email: email.value.trim(), password: password.value });
-                } catch (error) {
-                    if (error.name === 'AbortError') throw error;
-                    // The reason a login failed reads under the password.
-                    problem.textContent = diagnosticMessage(error.message);
-                    password.setAttribute('aria-invalid', 'true');
-                    return;
-                }
-                password.value = '';
-                await plans(data, email.value.trim(), () => signIn(origin, provider));
-            }, { cancel: cancel() }),
-        );
-        email.focus();
-    }
-    // The plans to import, ticked: those not on the router yet are ticked for you; one already
-    // imported is downloaded again if ticked; one that has ended cannot be ticked and says why.
-    async function plans(data, account, back) {
-        head(t('选择套餐'), back, account);
-        const list = data.plans || [];
-        const imported = new Set((u.sources || []).filter((s) => s.ready).map((s) => s.source));
-        const progress = u.h('p', { role: 'status', class: 'ow-hint', hidden: true });
-        const rows = list.map((p, i) => {
-            const box = input(u, { type: 'checkbox' });
-            const again = imported.has(data.sources[i]);
-            box.checked = p.usable && !again;
-            box.disabled = !p.usable;
-            box.addEventListener('change', count);
-            const line = !p.usable
-                ? (p.expireAt ? t('已于 {date} 到期，续费后可以导入', { date: date(p.expireAt).slice(0, 10) }) : t('暂不可用'))
-                : again ? t('已在这台路由器上；勾选后重新下载，替换现有节点和规则')
-                : [p.expireAt ? t('到期 {date}', { date: date(p.expireAt).slice(0, 10) }) : t('长期有效')].join(' · ');
-            const row = option(u, box, [p.planName || t('套餐'), again ? badge(u, t('已导入'), 'neutral') : null], line);
-            if (!p.usable) row.classList.add('is-off');
-            return { box, row, i };
-        });
-        const go = u.button('', async () => {
-            const chosen = rows.filter((r) => r.box.checked);
-            if (!chosen.length) return;
-            for (const r of rows) r.box.disabled = true;
-            options.setAttribute('aria-busy', 'true');
-            go.textContent = t('导入中…');
-            const ok = [];
-            try {
-                for (const r of chosen) {
-                    progress.hidden = false;
-                    if (await importSource(u, data.sources[r.i], '', progress, undefined, undefined, undefined, d)) ok.push(data.sources[r.i]);
-                    else return;
-                }
-            } finally {
-                for (const r of rows) r.box.disabled = !list[r.i].usable;
-                options.removeAttribute('aria-busy');
-                count();
-            }
-            if (done) return done(ok);
-            d.close();
-            await u.refresh();
-            u.toast(t('已导入 {n} 个套餐', { n: ok.length }), t('在订阅页选择当前用哪一个'));
-        }, 'ow-primary');
-        function count() {
-            const n = rows.filter((r) => r.box.checked).length;
-            go.textContent = n ? t('导入 {n} 个套餐', { n }) : t('导入');
-            go.disabled = !n;
-        }
-        const options = u.h('div', { class: 'ow-options' }, ...rows.map((r) => r.row));
-        count();
-        if (!rows.length) {
-            mount.replaceChildren(
-                emptyState({ icon: 'box', title: t('账户里还没有套餐'), text: t('在服务商购买套餐后，回到这里重新获取'), flat: true }),
-                u.foot(cancel(), u.button(t('重新获取'), back, 'ow-primary')),
-            );
-            return;
-        }
-        mount.replaceChildren(
-            options,
-            u.h('p', { class: 'ow-hint' }, t('导入后在订阅页选择当前用哪一个')),
-            progress,
-            u.foot(cancel(), go),
-        );
-    }
-    fetchList();
-}
-// 添加 › 登录服务商…: the three steps in a 600px dialog.
-function loginDialog(u) {
-    const mount = u.h('div', { class: 'ow-stack' });
-    const steps = { [t('选择服务商')]: 1, [t('登录')]: 2, [t('选择套餐')]: 3 };
-    const d = u.dialog(t('登录服务商'), mount, { size: 'l', steps: { at: 1, of: 3, name: t('选择服务商') } });
-    login(u, d, mount, { head: (name, back, description) => d.head({ steps: { at: steps[name], of: 3, name }, back, description }) });
-    return d;
-}
 // Save the subscription first so its row shows at once, then import in the background;
 // the row reads 正在获取… until the download and conversion finish. A failure is told on the
 // new row, unless the row already shows the failure the router recorded; on any other page it
 // goes to the alert at the top.
+// The account's other subscriptions import after the one chosen, beyond the page that asked.
+export function importLater(u, list) {
+    if (!list.length) return;
+    const importing = (u.memory.importing ||= new Set());
+    const background = { ...u, signal: new AbortController().signal };
+    for (const id of list) importing.add(id);
+    (async () => {
+        for (const id of list) {
+            await importSource(background, id, '').catch(() => {});
+            importing.delete(id);
+        }
+        await u.refresh();
+    })();
+}
 async function saveNewSource(u, config, content, close) {
     await write(u, 'configure', { config });
     const importing = (u.memory.importing ||= new Set());
@@ -643,12 +436,13 @@ async function saveNewSource(u, config, content, close) {
     return true;
 }
 // 添加 › 添加订阅链接…: the link, a name, and the request UA.
-function linkDialog(u, agents) {
+async function linkDialog(u) {
+    const agents = await read(u, 'agents');
     const link = input(u, { type: 'url', required: true, placeholder: 'https://', autocomplete: 'off', class: 'ow-mono' });
     const name = input(u, { type: 'text', maxlength: 128, placeholder: t('留空则用订阅名或域名') });
     const a = agentField(u, agents);
     const configured = { id: '' };
-    const d = u.dialog(t('添加订阅链接'), form(u, [field(u, t('订阅链接'), link), field(u, t('名称'), name), a.node], t('添加并导入'), async () => {
+    const d = u.dialog(t('从链接导入'), form(u, [field(u, t('订阅链接'), link), field(u, t('名称'), name), a.node], t('添加并导入'), async () => {
         if (!configured.id) configured.id = 'src-' + ids();
         await saveNewSource(u, { id: configured.id, name: name.value.trim(), kind: 'external', url: link.value.trim(), user_agent: a.values().user_agent }, '', () => d.close());
     }, { cancel: u.button(t('取消'), () => d.close()) }));
@@ -698,7 +492,7 @@ function fileDialog(u) {
     }, { cancel: u.button(t('取消'), () => d.close()) });
     submit = body.querySelector('.ow-primary');
     submit.disabled = true;
-    const d = u.dialog(t('导入配置文件'), body);
+    const d = u.dialog(t('导入文件'), body);
     return d;
 }
 export function reimport(u, source, feedback) {
@@ -763,8 +557,14 @@ export function onboarding(u, checks) {
             way('link', t('粘贴订阅链接'), t('Clash、sing-box 或 v2ray 分享链接'), linkStep),
             way('file', t('导入配置文件'), t('YAML 或 JSON，不超过 8 MiB'), fileStep));
         login(lasting, d, body, {
-            head: (name, back, description) => step(2, name === t('选择服务商') ? t('添加订阅') : t('添加订阅 · {step}', { step: name }), back || (name === t('选择服务商') ? environment : null), description),
-            done: (sources) => imported(sources[0]),
+            head: ({ at, name, back, description }) => step(2, at === 1 ? t('添加订阅') : t('添加订阅 · {step}', { step: name }), back || (at === 1 ? environment : null), description),
+            done: async ({ chosen, sources }) => {
+                const id = chosen || sources[0];
+                if (!id) return d.close();
+                if (!chosen && !(await importSource(lasting, id, '', undefined, undefined, undefined, undefined, d))) return;
+                importLater(u, sources.filter((x) => x !== id));
+                return imported(id);
+            },
             extra: others,
         });
     }
@@ -924,49 +724,18 @@ export function onboarding(u, checks) {
     }
     environment();
 }
-// The subscription's editor: its name, link and UA, its routing; 恢复上一份快照 waits at the left
-// and asks in the dialog's place.
-async function editSource(u, s, agents) {
-    const a = s.kind === 'external' ? agentField(u, agents, s) : null;
+// The subscription's editor: its name and link; 恢复上一份快照 waits at the left and asks in the
+// dialog's place. Which rules route, the subscription's own or a plan, is chosen on the rules page.
+export async function editSource(u, s) {
     const name = input(u, { type: 'text', value: s.name || '', required: true, maxlength: 128 });
     const previousURL = s.kind === 'external' ? (await sourceURL(u, s.source)).url || '' : '';
     const url = input(u, { type: 'url', value: previousURL, required: true, placeholder: 'https://', autocomplete: 'off', class: 'ow-mono' });
     const fallback = input(u, { type: 'checkbox' });
     fallback.checked = !!s.local_fallback;
-    // The routing choice in use (s.rules) changes only with an update read with the new one.
-    let routingValue = s.rules || '';
-    const switched = () => routingValue !== (s.rules || '');
-    // A file is not downloaded again: a new routing choice comes with the file imported again.
-    const file = s.kind === 'file' ? fileControl(u) : null;
-    const toggle = () => {
-        if (!file) return;
-        file.node.hidden = !switched();
-        file.input.disabled = !switched();
-    };
-    const routing = u.h('div', { class: 'ow-segment ow-full', role: 'group', 'aria-label': t('分流规则') });
-    const pick = (value) => {
-        routingValue = value;
-        for (const b of routing.children) b.setAttribute('aria-pressed', String(b.dataset.value === value));
-        toggle();
-    };
-    for (const [value, title] of [['', t('订阅自带')], ['template', t('内置规则')]]) {
-        const b = u.button(title, () => pick(value));
-        b.dataset.value = value;
-        routing.append(b);
-    }
-    pick(routingValue);
     const controls = [];
     if (s.kind !== 'platform') controls.push(field(u, t('名称'), name));
     if (s.kind === 'external') controls.push(field(u, t('订阅链接'), url));
-    if (a) controls.push(a.node);
-    controls.push(
-        u.h('div', { class: 'ow-field' }, u.h('span', {}, t('分流规则')), routing,
-            u.h('small', {}, s.template ? templateLine(s.template) : s.kind === 'file'
-                ? t('订阅自带：订阅没有可用的规则时改用内置规则。更改需重新导入配置文件，导入后生效。')
-                : t('订阅自带：订阅没有可用的规则时改用内置规则。'))),
-        ...(file ? [file.node] : []),
-        u.h('label', { class: 'ow-check' }, fallback, t('可转换时允许使用本地分流')),
-    );
+    controls.push(u.h('label', { class: 'ow-check' }, fallback, t('可转换时允许使用本地分流')));
     const rollback = s.has_history && u.button(t('恢复上一份快照'), () => u.confirm(
         t('恢复上一份快照？'),
         t('「{name}」回到上次更新前的节点和规则；当前这一版另存为快照，可以再换回来。', { name: s.name || untitled }),
@@ -978,26 +747,17 @@ async function editSource(u, s, agents) {
         { tone: 'primary', within: dialog },
     ), 'ow-text');
     const dialog = u.dialog(t('编辑订阅'), form(u, controls, t('保存'), async () => {
-        const content = file && switched() ? await file.text() : '';
         const preferences = {
-            ...(a ? a.values() : {}),
+            keep_user_agent: true,
+            user_agent: '',
             ...(s.kind === 'platform' ? {} : { name: name.value.trim() }),
             allow_local_fallback: fallback.checked,
         };
         await write(u, 'preferences', { source: s.source, preferences });
         const nextURL = url.value.trim();
-        // A changed link is verified by downloading it before it replaces the old one, and a
-        // changed routing choice by the update read with it: the router saves either only
-        // with the update it applies.
-        const change = {
-            ...(s.kind === 'external' && nextURL !== previousURL ? { replacement_url: nextURL } : {}),
-            ...(switched() ? { rules: routingValue } : {}),
-        };
-        if (Object.keys(change).length && !(await importSource(u, s.source, content, undefined, undefined, change, undefined, dialog))) {
-            // Cancelled or not applied: the editor shows the routing still in use.
-            pick(s.rules || '');
-            return;
-        }
+        // A changed link is verified by downloading it before it replaces the old one: the router
+        // saves it only with the update it applies.
+        if (s.kind === 'external' && nextURL !== previousURL && !(await importSource(u, s.source, '', undefined, undefined, { replacement_url: nextURL }, undefined, dialog))) return;
         dialog.close();
         await u.refresh();
     }, { secondary: rollback || null, cancel: u.button(t('取消'), () => dialog.close()) }), { description: (s.name || untitled) + ' · ' + kinds[s.kind] });
@@ -1012,12 +772,21 @@ function removeSource(u, s) {
             await u.refresh();
         });
 }
-function logout(u, account, plans) {
-    return u.confirm(t('退出「{account}」账户？', { account }),
-        t('这个账户下 {n} 个套餐的登录凭据、节点和快照都会删掉，无法找回；重新登录可以再导入。', { n: plans.length }),
-        t('退出账户'),
+// 退出登录: the account's subscriptions and its sign-in leave the router; the one in use, if it was
+// the account's, gives way to another.
+export function logout(u, account, plans) {
+    const current = u.status.intent?.source;
+    const using = plans.find((p) => p.source === current);
+    const next = using && (u.sources || []).find((s) => !s.revoked && s.ready && !plans.includes(s) && !s.login_required);
+    const name = (s) => (s.name?.includes(' · ') ? s.name.slice(s.name.indexOf(' · ') + 3) : s.name || untitled);
+    return u.confirm(t('退出「{account}」？', { account }),
+        [t('这个账户的 {n} 份订阅和登录凭据会从路由器上移除，无法找回', { n: plans.length }),
+            using && (next ? t('现在用的「{current}」会换成「{next}」', { current: name(using), next: next.name || untitled }) : t('现在用的「{current}」移除后没有可用的订阅', { current: name(using) })),
+        ].filter(Boolean).join(t('；')) + t('。重新登录可以再取回。'),
+        t('退出登录'),
         async () => {
             await write(u, 'logout', { source: plans[0].source });
+            if (next) await u.write((saved) => u.run('source', { source: next.source, revision: saved.revision }));
             await u.refresh();
         });
 }
@@ -1026,7 +795,7 @@ function logout(u, account, plans) {
 function useSource(u, s, current) {
     const facts = u.h('dl', { class: 'ow-facts' },
         u.h('div', {}, u.h('dt', {}, t('节点')), u.h('dd', { class: 'ow-num' }, (current?.node_count ?? 0) + ' → ' + (s.node_count ?? 0))),
-        ...((u.status.intent.policy?.groups || []).length ? [u.h('div', {}, u.h('dt', {}, t('本地策略组'), u.h('small', {}, t('{groups} 保留，节点重新匹配', { groups: u.status.intent.policy.groups.map((g) => g.name).join(t('、')) }))), u.h('dd'))] : []),
+        ...((u.status.intent.policy?.groups || []).length ? [u.h('div', {}, u.h('dt', {}, t('自建策略组'), u.h('small', {}, t('{groups} 保留，节点重新匹配', { groups: u.status.intent.policy.groups.map((g) => g.name).join(t('、')) }))), u.h('dd'))] : []),
         u.h('div', {}, u.h('dt', {}, t('设备'), u.h('small', {}, t('正在进行的连接断开重连，约 2 秒'))), u.h('dd')));
     return u.confirm(t('改用「{name}」？', { name: s.name || untitled }),
         current ? t('全屋改用它的节点和规则，替换现在的「{current}」；可以随时换回。', { current: current.name || untitled }) : t('全屋改用它的节点和规则；可以随时换回。'),
@@ -1039,14 +808,14 @@ function useSource(u, s, current) {
         },
         { tone: 'primary', detail: facts });
 }
-// The kinds of subscriptions, each under its head: a provider's account (one head an account), links,
-// then files.
-export async function subscriptions(u) {
+// The rows of subscriptions the 订阅 and 账号 pages share: each row's state, line and actions, and
+// 全部更新 over the rows given.
+export async function rowKit(u, sources) {
     // The catalog names the groups an update's review lists.
-    const [agents, prefs] = await Promise.all([read(u, 'agents'), u.rpc('network_preferences').catch(() => ({})), u.catalog().catch(() => null)]),
-        sources = (u.sources || []).filter((s) => !s.revoked);
+    const [agents, prefs] = await Promise.all([read(u, 'agents'), u.rpc('network_preferences').catch(() => ({})), u.catalog().catch(() => null)]);
     const current = u.status.intent?.source;
-    const currentSource = sources.find((s) => s.source === current);
+    const currentSource = (u.sources || []).find((s) => s.source === current);
+    const overrides = u.status.intent?.policy?.overrides || {};
     const feedback = new Map();
     const canRefresh = (s) => s.kind !== 'file' && !s.login_required;
     // 全部更新, or 重试 for the ones that failed: queued rows say they wait, and what failed ends in a
@@ -1128,7 +897,7 @@ export async function subscriptions(u) {
             used = plan ? (Number(plan.upload) || 0) + (Number(plan.download) || 0) : 0,
             share = plan?.total > 0 ? Math.min(1, used / plan.total) : 0;
         const updated = when(s.updated_at);
-        const interval = s.kind !== 'file' && Number.isInteger(prefs.update_hours) && prefs.update_hours > 0 ? t('每 {n} 小时自动更新', { n: prefs.update_hours }) : '';
+        const interval = s.kind === 'file' ? '' : s.manual ? t('自动更新已关闭') : Number.isInteger(prefs.update_hours) && prefs.update_hours > 0 ? t('每 {n} 小时自动更新', { n: prefs.update_hours }) : '';
         const failure = s.last_failure && failureMessage(s.last_failure, s.last_provider, s.last_tls);
         const agentLabel = s.kind === 'external' && (s.custom_agent ? t('自定义 UA') : '');
         const facts = [
@@ -1136,6 +905,7 @@ export async function subscriptions(u) {
             plan && (plan.total > 0 ? t('已用 {used} / {total}', { used: bytes(used), total: bytes(plan.total) }) : t('已用 {used}', { used: bytes(used) })),
             plan && !expired && (plan.expireAt ? t('{date} 到期', { date: day(plan.expireAt) }) : !s.usage || s.usage.no_expiry ? t('长期有效') : ''),
             !plan && (formats[s.format] || s.format),
+            overrides[s.source] && t('已覆写'),
             agentLabel,
             s.login_required ? t('重新登录后恢复更新')
                 : expired ? (plan.expireAt ? t('套餐已于 {date} 到期，续费后点「更新」恢复', { date: day(plan.expireAt) }) : t('套餐已到期，续费后点「更新」恢复'))
@@ -1143,7 +913,7 @@ export async function subscriptions(u) {
                 : pending ? pendingMessage(pending)
                 : s.needs_refresh ? (s.kind === 'file' ? t('内核已切换，请重新导入原文件以生成配置') : t('内核已切换，等待重新获取订阅'))
                 : updated && [(s.kind === 'file' ? t('{time} 导入', { time: updated }) : t('{time} 更新', { time: updated })), s.last_change && t('新增 {added}、移除 {removed}', { added: s.last_change.added, removed: s.last_change.removed })].filter(Boolean).join(t('，')),
-            !updated && interval,
+            (!updated || s.kind !== 'file' && !s.last_failure && !pending) && interval,
         ].filter(Boolean);
         const line = u.h('small', { class: 'ow-source-line' + (s.last_failure || s.login_required || expired ? ' is-bad' : '') }, facts.join(' · '));
         if (warning && !s.last_failure) line.append(' · ', u.h('details', { class: 'ow-notices' }, u.h('summary', {}, warning.split(' · ')[0]), review(u, s)));
@@ -1174,7 +944,7 @@ export async function subscriptions(u) {
         let running = null;
         const runUpdate = () => {
             if (s.kind === 'file') return reimport(u, s.source, message);
-            if (s.login_required) return loginDialog(u);
+            if (s.login_required) return u.go('accounts/login:' + s.source);
             if (!running) {
                 const busy = (on) => {
                     for (const b of [main, more].filter(Boolean))
@@ -1192,18 +962,22 @@ export async function subscriptions(u) {
         };
         // One button at the right says the next step; the rest wait in ⋯.
         const renewal = expired && /^https:\/\//.test(s.origin || '') ? s.origin : '';
-        const word = importing ? t('更新') : s.kind === 'file' ? t('重新导入…') : s.login_required ? t('重新登录') : renewal ? t('去续费') : expired ? t('更新') : s.last_failure ? t('重试')
+        const word = importing ? t('更新') : s.pasted ? t('导入更多…') : s.kind === 'file' ? t('重新导入…') : s.login_required ? t('重新登录…') : renewal ? t('续费') : expired ? t('更新') : s.last_failure ? t('重试')
             : pending ? pendingUpdates[pending.code]?.action || t('查看') : t('更新');
-        const main = u.button(word, renewal ? () => window.open(renewal, '_blank', 'noopener') : runUpdate, 'ow-sm');
+        const main = u.button(word, renewal ? () => window.open(renewal + '/subscription?id=' + (s.plan?.id || ''), '_blank', 'noopener') : s.pasted ? () => nodesDialog(u, s) : runUpdate, 'ow-sm');
+        if (renewal) main.append(icon('external', 12));
         main.disabled = importing;
         main.dataset.action = pending ? 'pending' : 'update';
         const removable = !isCurrent;
         const more = u.menu(t('{name} 的操作', { name: s.name || untitled }), () => [
             !isCurrent && [t('设为当前订阅…'), () => useSource(u, s, currentSource), { disabled: !!s.login_required || !!s.suspended || (!s.ready && s.kind === 'file') || importing }],
-            [t('编辑…'), () => editSource(u, s, agents), { disabled: importing }],
+            s.kind !== 'platform' && [t('编辑…'), () => editSource(u, s), { disabled: importing }],
             s.kind !== 'file' && !pending && (!s.last_failure || renewal) && !s.login_required && [t('立即更新'), runUpdate, { disabled: importing }],
-            '-',
-            [s.kind === 'platform' ? t('移除此套餐…') : t('移除…'), () => removeSource(u, s), { danger: removable, disabled: !removable, note: removable ? '' : t('使用中') }],
+            s.kind !== 'file' && [t('自动更新'), () => autoUpdate(u, s), { on: !s.manual }],
+            s.kind === 'external' && [t('复制订阅链接'), () => copyLink(u, s, rowLine)],
+            [t('编辑覆写…'), () => overrideDialog(u, s)],
+            s.kind !== 'platform' && '-',
+            s.kind !== 'platform' && [t('移除…'), () => removeSource(u, s), { danger: removable, disabled: !removable, note: removable ? '' : t('使用中') }],
         ]);
         more.dataset.action = 'more';
         more.disabled = importing;
@@ -1224,47 +998,181 @@ export async function subscriptions(u) {
     }
     // A provider's plans sit under the account; the plan's own name is what follows the provider's.
     const planName = (s) => (s.kind === 'platform' && s.name?.includes(' · ') ? s.name.slice(s.name.indexOf(' · ') + 3) : s.name || untitled);
-    const accounts = new Map();
-    for (const s of sources.filter((x) => x.kind === 'platform')) {
-        const key = s.origin || s.name?.split(' · ')[0] || s.source;
-        if (!accounts.has(key)) accounts.set(key, []);
-        accounts.get(key).push(s);
-    }
-    const section = (mark, title, note, more, rows) => u.h('section', { class: 'ow-source-group', 'aria-label': title },
-        u.h('div', { class: 'ow-source-group-head' }, mark, u.h('strong', {}, title), u.h('small', {}, note), u.h('span', { class: 'ow-spacer' }), more),
-        u.h('div', { class: 'ow-list' }, ...rows.map(sourceRow)));
+    return { sourceRow, updateMany, updateAll, allBanner, planName, canRefresh };
+}
+// The subscriptions with no account: links, files and pasted nodes, each under its head, and the
+// overrides. A provider's subscriptions are on the 账号 page.
+export async function subscriptions(u) {
+    const sources = (u.sources || []).filter((s) => !s.revoked && s.kind !== 'platform');
+    const kit = await rowKit(u, sources);
+    const current = u.status.intent?.source;
+    const inUse = (u.sources || []).find((s) => s.source === current && !s.revoked);
+    const section = (mark, title, note, rows) => u.h('section', { class: 'ow-source-group', 'aria-label': title },
+        u.h('div', { class: 'ow-source-group-head' }, u.h('span', { class: 'ow-source-mark' }, icon(mark, 14)), u.h('strong', {}, title), u.h('small', {}, note)),
+        u.h('div', { class: 'ow-list' }, ...rows));
     const groups = [];
-    for (const [key, plans] of accounts) {
-        const name = plans[0].name?.split(' · ')[0] || host(key);
-        const more = u.menu(t('{name} 账户的操作', { name }), [[t('退出账户…'), () => logout(u, name, plans), { danger: true }]]);
-        groups.push(section(providerMark({ name, logo: siteLogo(plans[0].origin) }, 24), name, [t('服务商账户'), host(key)].filter(Boolean).join(' · '), more, plans));
-    }
     const links = sources.filter((s) => s.kind === 'external');
-    if (links.length) groups.push(section(u.h('span', { class: 'ow-source-mark' }, icon('link', 14)), tc('section', '链接订阅'), t('无需账号'), null, links));
-    const files = sources.filter((s) => s.kind === 'file');
-    if (files.length) groups.push(section(u.h('span', { class: 'ow-source-mark' }, icon('file', 14)), tc('section', '本地文件'), t('不会自动更新'), null, files));
+    if (links.length) groups.push(section('link', tc('section', '链接订阅'), t('无需账号'), links.map(kit.sourceRow)));
+    const files = sources.filter((s) => s.kind === 'file' && !s.pasted);
+    if (files.length) groups.push(section('file', tc('section', '本地文件'), t('不会自动更新'), files.map(kit.sourceRow)));
+    const pasted = sources.filter((s) => s.kind === 'file' && s.pasted);
+    if (pasted.length) groups.push(section('layers', t('导入的节点'), t('粘贴的分享链接，不会自动更新'), pasted.map(kit.sourceRow)));
+    // 全局覆写: one YAML merged into every subscription, before each one's own.
+    const global = u.status.intent?.policy?.override || '';
+    const lines = global.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#')).length;
+    const globalRow = u.h('div', { class: 'ow-source-row' },
+        u.h('div', { class: 'ow-source-main' },
+            u.h('div', { class: 'ow-source-title' }, u.h('strong', {}, t('全局覆写'))),
+            u.h('small', { class: 'ow-source-line' }, [t('对所有订阅生效，在各订阅自己的覆写之前合并'), lines ? t('已设置 {n} 行', { n: lines }) : t('未设置')].join(' · '))),
+        u.h('div', { class: 'ow-actions' }, u.button(t('编辑…'), () => overrideDialog(u, null), 'ow-sm')));
+    if (sources.length || global) groups.push(section('pencil', t('覆写'), t('订阅运行前合并的一段 YAML'), [globalRow]));
     const add = u.menu(t('添加订阅'), [
-        [[icon('user', 16), t('登录服务商…')], () => loginDialog(u)],
-        [[icon('link', 16), t('添加订阅链接…')], () => linkDialog(u, agents)],
-        [[icon('file', 16), t('导入配置文件…')], () => fileDialog(u)],
+        [[icon('link', 16), t('从链接导入…')], () => linkDialog(u)],
+        [[icon('file', 16), t('导入文件…')], () => fileDialog(u)],
+        [[icon('layers', 16), t('导入节点…')], () => nodesDialog(u)],
     ], { trigger: u.h('button', { type: 'button', class: 'ow-primary', 'data-focus-key': 'add-source' }, icon('plus', 16), t('添加'), icon('chevron', 14, 2)) });
     const toolbar = u.h('div', { class: 'ow-page-head' },
         u.h('div', { class: 'ow-page-title' }, u.h('h1', {}, t('订阅')), u.h('span', { class: 'ow-page-note' }, t('当前订阅决定首页的节点和规则'))),
-        actions(u, updateAll, add));
+        actions(u, kit.updateAll, add));
+    const accounts = (u.sources || []).some((s) => s.kind === 'platform' && !s.revoked);
+    const foot = inUse?.kind === 'platform'
+        ? t('服务商的订阅在账号页。同一时间只用一个订阅，现在用的是账号里的「{name}」；在 ⋯ 菜单里「设为当前订阅」，确认后全屋改用它的节点和规则', { name: inUse.name || untitled })
+        : accounts ? t('服务商的订阅在账号页。同一时间只用一个订阅；在 ⋯ 菜单里「设为当前订阅」，确认后全屋改用它的节点和规则')
+        : t('同一时间只用一个订阅；在 ⋯ 菜单里「设为当前订阅」，确认后全屋改用它的节点和规则');
     const body = u.h(
         'div',
         { class: 'ow-stack ow-sources-page' },
         toolbar,
-        allBanner,
+        kit.allBanner,
         u.feedback(toolbar, 'update-all'),
         sources.length
             ? u.h('div', { class: 'ow-source-groups' }, ...groups)
-            : emptyState({ icon: 'inbox', title: t('尚未添加订阅'), text: t('登录服务商、粘贴订阅链接或从文件导入节点。'), action: u.button(t('添加订阅'), () => loginDialog(u), 'ow-primary') }),
-        sources.length > 1 && u.h('p', { class: 'ow-muted ow-page-foot' }, t('同一时间只用一个订阅；在 ⋯ 菜单里「设为当前订阅」，确认后全屋改用它的节点和规则')),
+            : emptyState({ icon: 'inbox', title: t('还没有外部订阅'), text: t('从链接导入、导入文件或粘贴节点；服务商的订阅在账号页。'), action: u.button(t('添加'), () => linkDialog(u), 'ow-primary') }),
+        (sources.length || accounts) && u.h('p', { class: 'ow-muted ow-page-foot' }, foot),
     );
-    if (u.detail === 'add') u.afterRender = () => {
+    // #subscriptions/link opens the link import, as the 账号 page's 「在订阅页从链接导入」 does.
+    if (u.detail === 'link' || u.detail === 'add') u.afterRender = () => {
         history.replaceState(history.state, '', '#subscriptions');
-        loginDialog(u);
+        linkDialog(u);
     };
     return body;
+}
+// 自动更新 in a subscription's ⋯: off, it waits for 更新.
+async function autoUpdate(u, s) {
+    await write(u, 'preferences', { source: s.source, preferences: { keep_user_agent: true, user_agent: '', allow_local_fallback: !!s.local_fallback, manual: !s.manual } });
+    await u.refresh();
+}
+// 复制订阅链接: the link carries the provider's credential, so it is read only when asked for.
+async function copyLink(u, s, line) {
+    const { url } = await sourceURL(u, s.source);
+    try {
+        await navigator.clipboard.writeText(url);
+        u.notify(t('已复制订阅链接'), 'info');
+    } catch (_) {
+        const area = u.h('textarea', { 'aria-label': t('订阅链接'), readonly: true, class: 'ow-mono' }, url);
+        u.dialog(t('复制订阅链接'), area);
+        area.select();
+    }
+}
+// 导入节点: share links, one a line, recognised as they are typed; the first line that is not one
+// is marked, and 导入 waits until it is fixed. For a pasted source, the links add to those it has.
+export function nodesDialog(u, s = null) {
+    const name = input(u, { type: 'text', maxlength: 128, value: s?.name || t('我的节点') });
+    const area = u.h('textarea', { class: 'ow-mono ow-links', rows: 6, spellcheck: false, 'aria-label': t('分享链接'), placeholder: 'vless://…' });
+    const hint = u.h('small', { class: 'ow-hint' });
+    const problem = u.h('small', { class: 'ow-field-error', role: 'alert' });
+    const lines = () => [...new Set(area.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean))];
+    // The schemes subconv reads; what follows them is checked when the router imports them.
+    const valid = (l) => /^(vless|vmess|trojan|trojan-go|ss|ssr|hysteria2|hy2|hysteria|tuic|anytls|naive\+https|naive\+quic|socks|socks5|http|https|wireguard|wg|ssh|snell|mieru|nowhere):\/\/\S/i.test(l);
+    let submit;
+    const check = () => {
+        const list = lines();
+        const at = area.value.split(/\r?\n/).findIndex((l) => l.trim() && !valid(l.trim()));
+        problem.textContent = at >= 0 ? t('第 {n} 行无效：不是支持的分享链接', { n: at + 1 }) : '';
+        area.toggleAttribute('aria-invalid', at >= 0);
+        hint.replaceChildren(t('每行一个；支持 vless、vmess、trojan、ss、hysteria2、tuic、anytls 等'), ...(list.length && at < 0 ? [' · ', u.h('strong', {}, t('识别出 {n} 个节点', { n: list.length }))] : []));
+        if (submit) {
+            submit.disabled = !list.length || at >= 0;
+            submit.textContent = list.length && at < 0 ? t('导入 {n} 个节点', { n: list.length }) : t('导入');
+        }
+    };
+    area.addEventListener('input', check);
+    const controls = [
+        ...(s ? [] : [field(u, t('名称'), name)]),
+        u.h('label', { class: 'ow-field' }, u.h('span', {}, t('分享链接')), area, problem, hint),
+        u.h('p', { class: 'ow-hint' }, s ? t('新的链接加在「{name}」原有的节点后面', { name: s.name || untitled }) : t('导入后成为一份「节点」订阅，不会自动更新；之后可以在它的 ⋯ 里再导入')),
+    ];
+    const body = form(u, controls, t('导入'), async () => {
+        const added = lines();
+        if (s) {
+            const { url: before } = await sourceURL(u, s.source);
+            const links = [...new Set([...(before || '').split('\n').map((l) => l.trim()).filter(Boolean), ...added])].join('\n');
+            if (!(await importSource(u, s.source, links, undefined, undefined, undefined, undefined, d))) return;
+            await write(u, 'preferences', { source: s.source, preferences: { keep_user_agent: true, user_agent: '', allow_local_fallback: !!s.local_fallback, links } });
+            d.close();
+            return u.refresh();
+        }
+        const links = added.join('\n');
+        await saveNewSource(u, { id: 'src-' + ids(), name: name.value.trim() || t('我的节点'), kind: 'file', pasted: true, links }, links, () => d.close());
+    }, { cancel: u.button(t('取消'), () => d.close()) });
+    submit = body.querySelector('.ow-primary');
+    check();
+    const d = u.dialog(s ? t('导入更多节点') : t('导入节点'), body, { size: 'l' });
+    area.focus();
+    return d;
+}
+// 编辑覆写…: one YAML, the subscription's own or the global one. The router checks it with the kernel
+// before it is kept; an error leaves the editor open, the line marked.
+export function overrideDialog(u, s) {
+    const policy = u.status.intent?.policy || {};
+    const before = s ? policy.overrides?.[s.source] || '' : policy.override || '';
+    const sample = (s ? [t('# 合并进订阅后再运行'), '# prepend-rules:', '#   - DOMAIN-SUFFIX,intranet.example,DIRECT'] : [t('# 对所有订阅生效，在各订阅自己的覆写之前合并'), t('# 例如统一改 DNS：'), '# dns:', '#   nameserver:', '#     - https://dns.example/dns-query']).join('\n') + '\n';
+    const area = u.h('textarea', { class: 'ow-mono ow-yaml', rows: 12, spellcheck: false, wrap: 'off', 'aria-label': t('覆写') }, before);
+    if (!before) area.placeholder = sample;
+    const problem = u.h('small', { class: 'ow-field-error', role: 'alert' });
+    const hint = u.h('small', { class: 'ow-hint' }, s ? t('YAML：全局覆写先合并，再合并这一段。保存前由内核检查') : t('YAML：保存前由内核检查，用到每一份订阅上'));
+    area.addEventListener('input', () => {
+        problem.textContent = '';
+        area.removeAttribute('aria-invalid');
+    });
+    const save = async (text) => {
+        problem.textContent = '';
+        area.removeAttribute('aria-invalid');
+        try {
+            await u.savePolicy((p) => {
+                if (s) {
+                    const next = { ...(p.overrides || {}) };
+                    if (text.trim()) next[s.source] = text;
+                    else delete next[s.source];
+                    return { ...p, overrides: Object.keys(next).length ? next : undefined };
+                }
+                return { ...p, override: text.trim() ? text : undefined };
+            });
+        } catch (e) {
+            if (e.name === 'AbortError') throw e;
+            problem.textContent = overrideMessage(e.message);
+            area.setAttribute('aria-invalid', 'true');
+            return false;
+        }
+        d.close();
+        await u.refresh();
+    };
+    const clear = s && before && u.button(t('清除覆写'), () => u.confirm(t('清除「{name}」的覆写？', { name: s.name || untitled }), t('这份订阅不再合并自己的覆写，全局覆写照常。'), t('清除'), () => save(''), { within: d }), 'ow-text ow-quiet-danger');
+    const body = form(u, [u.h('label', { class: 'ow-field' }, area, problem, hint)], t('保存'), () => save(area.value), { secondary: clear || null, cancel: u.button(t('取消'), () => d.close()) });
+    const d = u.dialog(s ? t('编辑「{name}」的覆写', { name: s.name || untitled }) : t('编辑全局覆写'), body, { size: 'l', description: s ? t('运行前合并进这份订阅') : t('对所有订阅生效') });
+    area.focus();
+    return d;
+}
+// What the router said of an override it could not use, with its line.
+export function overrideMessage(message) {
+    const m = /^(override_[a-z_]+)(?: line (\d+))?$/.exec(message || '');
+    if (!m) return diagnosticMessage(message);
+    const why = {
+        override_yaml: t('YAML 写法不对'),
+        override_not_mapping: t('这里要写成「键: 值」'),
+        override_not_list: t('这里要写成列表，每项一行，以「- 」开头'),
+        override_router_key: t('这一项由路由器接管流量时使用，覆写不能改'),
+        override_replaces_routing: t('规则、节点和策略组只能用 prepend- 或 append- 添加，不能整个替换'),
+    }[m[1]] || diagnosticMessage(m[1]);
+    return m[2] ? t('第 {n} 行：{reason}', { n: m[2], reason: why }) : why;
 }

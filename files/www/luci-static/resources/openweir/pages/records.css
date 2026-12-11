@@ -279,7 +279,7 @@
 	width: 170px;
 }
 .ow .ow-connections th:nth-child(3) {
-	width: calc((100cqw - 754px) * 0.6);
+	width: calc((100cqw - 794px) * 0.6);
 }
 .ow .ow-connections th:nth-child(4) {
 	width: 112px;
@@ -291,10 +291,38 @@
 	width: 110px;
 }
 .ow .ow-connections th:nth-child(8) {
-	width: 80px;
+	width: 100px;
 }
 .ow .ow-connections th:nth-child(9) {
+	width: 80px;
+}
+.ow .ow-connections th:nth-child(10) {
 	width: 92px;
+}
+.ow .ow-connections .ow-close-col {
+	width: 40px;
+	padding: 0 8px 0 0;
+	text-align: right;
+}
+.ow .ow-connections .ow-close-col > button {
+	color: var(--ow-subtle);
+}
+/* The heads that sort: 速率, 流量 and 时长, the largest first. */
+.ow .ow-connections button.ow-sort-head {
+	gap: 4px;
+	height: 24px;
+	margin: 0 -6px;
+	padding: 0 6px;
+	background: none;
+	box-shadow: none;
+	color: inherit;
+	font: inherit;
+}
+.ow .ow-connections button.ow-sort-head:hover {
+	background: var(--ow-tint);
+}
+.ow .ow-records-sort {
+	width: 124px;
 }
 .ow .ow-connections [data-column] {
 	white-space: nowrap;
@@ -392,10 +420,13 @@
 		width: 180px;
 	}
 	.ow .ow-connections th:nth-child(3) {
-		width: calc((100cqw - 976px) * 1.6 / 2.6);
+		width: calc((100cqw - 1116px) * 1.6 / 2.6);
 	}
 	.ow .ow-records-body:has(> .ow-drawer:not([hidden])) .ow-connections th:nth-child(3) {
-		width: calc((100cqw - 1432px) * 1.6 / 2.6);
+		width: calc((100cqw - 1572px) * 1.6 / 2.6);
+	}
+	.ow .ow-records-filters > .ow-records-sort {
+		display: none;
 	}
 	.ow .ow-connections th:nth-child(4) {
 		width: 120px;
@@ -403,7 +434,7 @@
 	.ow .ow-connections th:nth-child(5) {
 		width: 150px;
 	}
-	.ow .ow-connections th:nth-child(9) {
+	.ow .ow-connections th:nth-child(10) {
 		width: 96px;
 	}
 	.ow .ow-records-body:has(> .ow-drawer:not([hidden])) {
@@ -479,8 +510,24 @@
 	.ow .ow-connections td:nth-child(1) {
 		order: 1;
 	}
-	.ow .ow-connections td:nth-child(9) {
+	.ow .ow-connections td:nth-child(10) {
 		order: 2;
+	}
+	.ow .ow-connections tr {
+		position: relative;
+	}
+	.ow .ow-connections td.ow-close-col {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		width: auto;
+		padding: 0;
+	}
+	.ow .ow-connections td.ow-close-col::before {
+		content: none;
+	}
+	.ow .ow-connections td.ow-close-col:empty {
+		display: none;
 	}
 	.ow .ow-connections td:nth-child(2) {
 		order: 3;
@@ -533,7 +580,8 @@
 	.ow .ow-records-toolbar > .ow-more {
 		margin-top: 4px;
 	}
-	.ow .ow-records-tools > button {
+	.ow .ow-records-tools > button:not(.ow-close-all),
+	.ow .ow-records-toolbar > .ow-close-all {
 		display: none;
 	}
 	.ow .ow-records-filters {
@@ -604,4 +652,10 @@
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+
+@container (min-width: 651px) {
+	.ow .ow-records-tools > .ow-close-all {
+		display: none;
+	}
 }
