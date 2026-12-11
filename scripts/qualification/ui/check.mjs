@@ -111,41 +111,49 @@ async function placed(dialog, viewport, width) {
 	assert.ok(Math.abs(box.y + box.height / 2 - viewport.height / 2) <= 1, 'vertical center');
 	if (width) assert.equal(Math.round(box.width), width, 'dialog width');
 }
+// Signing in on 账号, in place: the provider, the sign-in, then the subscription to use. With none in
+// use, the account's only subscription is used at once; 稍后 keeps the one in use.
 async function checkAccountSelection(page, base, { existing = false, count = 1, retry = false } = {}) {
 	const query = new URLSearchParams({ scenario: 'login-' + [existing, count, retry].join('-') });
 	if (!existing) query.set('empty', '');
-	await page.goto(base + '/?' + query + '#subscriptions');
-	await page.keyboard.press('Escape');
-	await choose(page, page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }), '登录服务商…');
-	const login = page.getByRole('dialog', { name: '登录服务商' });
+	await page.goto(base + '/?' + query + '#accounts');
+	await page.locator('.ow-main[aria-busy=false]').waitFor();
+	if (existing) await page.getByRole('button', { name: '添加服务商' }).click();
+	const login = page.getByRole('region', { name: '登录服务商' });
+	await login.getByRole('heading', { name: existing ? '添加服务商' : '登录服务商', exact: true }).waitFor();
+	assert.equal(await page.locator('dialog[open]').count(), 0, 'the steps sit on the page, not in a dialog');
 	// The built-in providers come first, as cards: picked, 下一步 checks the provider and signs in.
 	await login.getByRole('radio', { name: /^示例服务商，/ }).click();
 	await login.getByRole('button', { name: '下一步', exact: true }).click();
 	await login.getByText('第 2 步，共 3 步 · 登录').waitFor();
-	await login.getByLabel('邮箱').fill('qa@example.invalid');
+	await login.getByLabel('邮箱', { exact: true }).fill('qa@example.invalid');
 	await login.getByLabel('密码', { exact: true }).fill('fixture');
 	await page.evaluate(({ count, retry }) => {
 		window.model.controls.loginPlans = count;
 		window.model.controls.failRefresh = retry;
 	}, { count, retry });
-	await login.getByRole('button', { name: '登录', exact: true }).click();
-	await login.getByText('第 3 步，共 3 步 · 选择套餐').waitFor();
 	const sourceWrites = () => page.evaluate(() => window.model.trace.filter((m) => m === 'source').length);
-	// The plans not on the router yet are ticked; one press imports them all.
-	assert.equal(await login.getByRole('checkbox', { checked: true }).count(), count);
-	const go = login.getByRole('button', { name: '导入 ' + count + ' 个套餐', exact: true });
-	await go.click();
-	if (retry) {
-		await login.getByText(/更新失败/).waitFor();
-		// A different browser chooses a source while this import awaits a retry.
-		await page.evaluate(() => { window.model.saved.source = 'newer-source'; });
-		await go.click();
+	await login.getByRole('button', { name: '登录', exact: true }).click();
+	await login.getByText('第 3 步，共 3 步 · 选择订阅').waitFor();
+	const radios = login.getByRole('radio');
+	if (!existing && count === 1) {
+		// The only subscription, with none in use: used at once. A failed import leaves 使用 to try again.
+		if (retry) {
+			await login.getByText(/更新失败/).waitFor();
+			await page.waitForFunction(() => !document.querySelector('.ow-signin button[aria-busy]'));
+			await login.getByRole('button', { name: '使用', exact: true }).click();
+		}
+	} else {
+		assert.equal(await radios.count(), count, 'one choice each usable subscription');
+		assert.equal(await radios.first().isChecked(), true, 'the first is chosen');
+		await login.getByRole('button', { name: existing ? '稍后' : '使用', exact: true }).click();
 	}
 	await login.waitFor({ state: 'detached' });
-	await page.locator('.ow-toast').filter({ hasText: '已导入 ' + count + ' 个套餐' }).waitFor();
-	// Imported plans are not made current: with none chosen, the router takes the first.
-	assert.equal(await page.evaluate(() => window.model.saved.source), retry ? 'newer-source' : existing ? 'p0' : 'account-plan-1');
-	assert.equal(await sourceWrites(), 0);
+	await page.getByRole('region', { name: '本地服务商' }).waitFor();
+	assert.equal(await page.evaluate(() => window.model.saved.source), existing ? 'p0' : 'account-plan-1', 'the subscription chosen is in use');
+	assert.equal(await sourceWrites(), existing ? 0 : 1, existing ? '稍后 keeps the subscription in use' : '使用 sets the subscription');
+	// The account's other subscriptions import after the page moved on.
+	if (count > 1 || existing) await page.waitForFunction((id) => window.model.refreshes.some((r) => r.source === id), existing ? 'account-plan-1' : 'account-plan-2');
 }
 async function checkKernelPreparation(browser, base, viewport) {
 	const page = await browser.newPage({ viewport });
@@ -221,20 +229,20 @@ async function checkNotices(browser, base, viewport) {
 	const errors = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	try {
-		await page.goto(base + '/?scenario=notice-dialog#subscriptions');
+		await page.goto(base + '/?empty&scenario=notice-dialog');
 		// A list that cannot be read leaves the address to type, with a way to read it again.
+		const login = page.getByRole('dialog', { name: '启用全屋代理' });
 		await page.evaluate(() => { window.model.controls.providersFail = true; });
-		await choose(page, page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }), '登录服务商…');
-		const login = page.getByRole('dialog', { name: '登录服务商' });
+		await login.getByRole('button', { name: '下一步' }).click();
 		const status = login.locator('.ow-modal-status');
-		await login.getByText('服务商列表暂时获取不到，可以重试，或直接填写服务商地址').waitFor();
+		await login.locator('.ow-banner').filter({ hasText: '服务商列表暂时获取不到' }).filter({ hasText: '可以直接填写服务商地址' }).waitFor();
 		await page.evaluate(() => { window.model.controls.providersFail = false; });
-		await login.getByRole('button', { name: '重试' }).click();
+		await login.locator('.ow-banner').getByRole('button', { name: '重试' }).click();
 		await login.getByRole('radio', { name: /^示例服务商，/ }).waitFor();
 		await login.getByRole('button', { name: '手动输入服务商地址' }).click();
 		await login.getByLabel('服务商地址').fill('https://platform.example');
 		await page.evaluate(() => { window.model.controls.fail = { subscription_write: 'context deadline exceeded' }; });
-		await login.getByRole('button', { name: '下一步', exact: true }).click();
+		await login.getByRole('button', { name: '验证服务商', exact: true }).click();
 		// The router's failure is a warning at the dialog's top, with 重试 running the same step.
 		await status.filter({ hasText: '操作超时' }).waitFor();
 		assert.equal(await status.evaluate((el) => getComputedStyle(el).color), await page.evaluate(() => {
@@ -247,20 +255,19 @@ async function checkNotices(browser, base, viewport) {
 		}), 'a network failure reads as a warning, not in red');
 		await page.evaluate(() => { delete window.model.controls.fail; });
 		await status.getByRole('button', { name: '重试' }).click();
-		await login.getByLabel('邮箱').waitFor();
+		await login.getByLabel('邮箱', { exact: true }).waitFor();
 		assert.ok(await status.isHidden(), 'the next attempt clears the dialog status');
-		await login.getByLabel('邮箱').fill('qa@example.invalid');
+		await login.getByLabel('邮箱', { exact: true }).fill('qa@example.invalid');
 		await login.getByLabel('密码', { exact: true }).fill('fixture');
-		await login.getByRole('button', { name: '登录', exact: true }).click();
-		await login.getByText('第 3 步，共 3 步 · 选择套餐').waitFor();
 		await page.evaluate(() => { window.model.controls.failRefresh = true; });
-		await login.getByRole('button', { name: '导入 1 个套餐', exact: true }).click();
+		await login.getByRole('button', { name: '登录', exact: true }).click();
+		await login.getByText('第 2 步，共 3 步 · 添加订阅 · 选择订阅').waitFor();
 		await login.getByText(/更新失败/).waitFor();
 		await page.waitForFunction(() => !document.querySelector('dialog[open] button[aria-busy]'));
-		assert.ok(await status.isHidden(), 'the import failure shows once, under the plans');
+		assert.ok(await status.isHidden(), 'the import failure shows once, under the subscriptions');
 		// 返回 goes back a step in the same dialog.
 		await login.getByRole('button', { name: '返回' }).click();
-		await login.getByText('第 2 步，共 3 步 · 登录').waitFor();
+		await login.getByText('第 2 步，共 3 步 · 添加订阅 · 登录').waitFor();
 		await page.keyboard.press('Escape');
 		await login.waitFor({ state: 'detached' });
 
@@ -294,17 +301,24 @@ async function checkNotices(browser, base, viewport) {
 	} finally { await page.close(); }
 }
 const overflows = (page) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
-// The narrowest phone, 320 px: all six pills in view, and subscription names whole beside their state.
+// Phones: at 390 px all seven pills in view; at 320 the pills scroll in their strip with the page's own
+// in view, and subscription names stay whole beside their state.
 async function checkNarrowPhone(browser, base) {
 	const width = 320,
 		page = await browser.newPage({ viewport: { width, height: 700 }, colorScheme: 'light' });
 	const errors = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	try {
+		await page.setViewportSize({ width: 390, height: 700 });
 		await page.goto(base + '/#subscriptions');
 		await page.locator('.ow-source-row').first().waitFor();
-		const pills = await rail(page).getByRole('link').evaluateAll((links) => links.map((a) => a.getBoundingClientRect().right));
-		assert.ok(pills.length === 6 && pills.every((right) => right <= 320), 'all six pills in view');
+		const at390 = await rail(page).getByRole('link').evaluateAll((links) => links.map((a) => a.getBoundingClientRect().toJSON()));
+		assert.ok(at390.length === 7 && at390.every((box) => box.left >= 0 && box.right <= 390), 'all seven pills in view at 390: ' + JSON.stringify(at390.map((b) => Math.round(b.right))));
+		await page.setViewportSize({ width, height: 700 });
+		await page.goto(base + '/#subscriptions');
+		await page.locator('.ow-source-row').first().waitFor();
+		const current = await rail(page).locator('a[aria-current="page"]').boundingBox();
+		assert.ok(current.x >= 0 && current.x + current.width <= 320, 'the page\'s own pill is in view');
 		assert.ok(await page.locator('.ow-source-title > strong').evaluateAll((names) => names.every((el) => el.scrollWidth <= el.clientWidth + 1)), 'subscription names are whole');
 		assert.equal(await overflows(page), false, 'horizontal overflow at 320 px');
 		await page.screenshot({ path: path.join(output, '订阅-' + width + '.png'), fullPage: true });
@@ -323,7 +337,6 @@ async function checkMiddleWidth(browser, base) {
 		await stateTitle(page, '全屋已保护').waitFor();
 		assert.ok(await rail(page).evaluate((el) => el.getBoundingClientRect().width === 76), 'the rail keeps its width');
 		assert.equal(await overflows(page), false, 'horizontal overflow on 首页');
-		assert.ok(await page.locator('.ow-check-item').evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1)), 'connectivity values fit their cells');
 		await page.screenshot({ path: path.join(output, '首页-' + width + '.png') });
 		await go(page, '订阅');
 		const groups = await page.locator('.ow-source-group').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
@@ -335,7 +348,7 @@ async function checkMiddleWidth(browser, base) {
 		assert.ok(sets.bottom <= custom.top && Math.abs(sets.width - custom.width) < 1, 'rule columns stack across the page');
 		assert.equal(await overflows(page), false, 'horizontal overflow in 规则');
 		await page.screenshot({ path: path.join(output, '规则-' + width + '.png'), fullPage: true });
-		for (const name of ['设备', '活动', '设置']) {
+		for (const name of ['账号', '设备', '活动', '设置']) {
 			await go(page, name);
 			assert.equal(await overflows(page), false, 'horizontal overflow in ' + name);
 			// Too narrow for the columns, each connection is a card.
@@ -372,15 +385,15 @@ async function checkBootstrapWidth(browser, base) {
 			const size = viewport.width + '×' + viewport.height;
 			assert.ok(home.width === 940 && home.beside && home.inside <= 0 && home.window <= 0 && home.scrollbar === 'auto', size + ' home in 940 px: ' + JSON.stringify(home));
 			await page.screenshot({ path: path.join(output, '首页-940-' + viewport.height + '.png') });
-			// The state and its line keep clear of the session's traffic, in either language.
+			// The state and its line keep clear of the period's usage, in either language.
 			for (const lang of ['zh-CN', 'en']) {
 				await page.goto(base + '/?narrow&lang=' + lang);
-				await page.locator('.ow-map-stats').waitFor();
+				await page.locator('.ow-map-usage').waitFor();
 				const clear = await page.evaluate(() => {
-					const line = document.querySelector('.ow-map-line'), stats = document.querySelector('.ow-map-stats').getBoundingClientRect();
-					return line.getBoundingClientRect().left + line.scrollWidth <= stats.left;
+					const line = document.querySelector('.ow-map-line'), usage = document.querySelector('.ow-map-usage').getBoundingClientRect();
+					return line.getBoundingClientRect().left + line.scrollWidth <= usage.left;
 				});
-				assert.ok(clear, size + ' ' + lang + ' the state line keeps clear of the session traffic');
+				assert.ok(clear, size + ' ' + lang + ' the state line keeps clear of the usage card');
 			}
 			await page.goto(base + '/?narrow');
 			await stateTitle(page, '全屋已保护').waitFor();
@@ -391,7 +404,7 @@ async function checkBootstrapWidth(browser, base) {
 			assert.deepEqual(await page.locator('.ow-home').boundingBox(), before, size + ' the home page holds still until the next page shows');
 			await page.locator('.ow-main[aria-busy=false]').waitFor();
 			await page.evaluate(() => { window.slow = 0; });
-			for (const name of ['规则', '设备', '活动', '设置', '首页']) {
+			for (const name of ['规则', '活动', '账号', '设备', '设置', '首页']) {
 				await go(page, name);
 				assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), size + ' the window does not scroll on ' + name);
 			}
@@ -450,7 +463,7 @@ async function checkEnglish(browser, base) {
 		const errors = [];
 		page.on('pageerror', (e) => errors.push(e.message));
 		try {
-			for (const route of ['overview', 'subscriptions', 'rules', 'devices', 'connections', 'logs', 'settings']) {
+			for (const route of ['overview', 'rules', 'rules/groups', 'connections', 'logs', 'accounts', 'subscriptions', 'devices', 'settings']) {
 				await page.goto(base + '/?lang=en#' + route);
 				await page.locator('.ow-main[aria-busy=false]').waitFor();
 				// A provider's mark without its logo is the first letter of its name.
@@ -463,9 +476,9 @@ async function checkEnglish(browser, base) {
 				});
 				const left = text.replace(data, '').match(/.*[\u3400-\u9fff\u3000-\u303f\uff00-\uffef].*/g);
 				assert.equal(left, null, viewport.width + ' ' + route + ' keeps Chinese of its own: ' + JSON.stringify(left));
-				await page.screenshot({ path: path.join(output, 'en-' + route + '-' + viewport.width + '.png'), fullPage: viewport.width < 650 });
+				await page.screenshot({ path: path.join(output, 'en-' + route.replace('/', '-') + '-' + viewport.width + '.png'), fullPage: viewport.width < 650 });
 			}
-			assert.deepEqual(await rail(page).getByRole('link').allInnerTexts().then((all) => all.map((x) => x.replace(/\d+$/, '').trim())), ['Home', 'Subscriptions', 'Rules', 'Devices', 'Activity', 'Settings']);
+			assert.deepEqual(await rail(page).getByRole('link').allInnerTexts().then((all) => all.map((x) => x.replace(/\d+$/, '').trim())), ['Home', 'Rules', 'Activity', 'Accounts', 'Subscriptions', 'Devices', 'Settings']);
 			const crowded = await rail(page).getByRole('link').evaluateAll((links, pills) => links.filter((a, i) => {
 				const box = a.getBoundingClientRect(), next = links[i + 1]?.getBoundingClientRect();
 				const count = a.querySelector('.ow-count')?.getBoundingClientRect();
@@ -478,9 +491,10 @@ async function checkEnglish(browser, base) {
 		} finally { await page.close(); }
 	}
 }
-// A wide screen adds columns rather than stretching a row: the home page's summaries take a row with
-// updates among them, subscriptions sit side by side, rule sets are tiles beside a 560 column of custom
-// rules, devices are cards, and a connection's details sit beside the table instead of over it.
+// A wide screen adds columns rather than stretching a row: the home page's map fills the screen,
+// subscriptions sit side by side, rule sets are tiles beside a 560 column of custom rules, devices are
+// cards, connections show their rate, traffic and duration, which sort, and a connection's details sit
+// beside the table instead of over it.
 async function checkWide(browser, base) {
 	const viewport = { width: 2560, height: 1440 };
 	const page = await browser.newPage({ viewport, colorScheme: 'dark' });
@@ -492,12 +506,10 @@ async function checkWide(browser, base) {
 		await stateTitle(page, '全屋已保护').waitFor();
 		const [panel] = await boxes('.ow-panel');
 		assert.equal(Math.round(panel.width), 400, 'the policy panel widens on a wide screen');
-		const summaries = await boxes('.ow-summary > *');
-		assert.equal(summaries.length, 4);
-		assert.ok(summaries.every((box) => Math.abs(box.top - summaries[0].top) < 1 && box.width >= 280), 'the summaries share one row');
-		await page.locator('.ow-summary-card').filter({ hasText: '更新' }).getByText('内核 v0.1.3').waitFor();
 		const [map] = await boxes('.ow-map-card');
-		assert.ok(summaries[0].bottom <= viewport.height && map.height > 900, 'the home page fills one screen');
+		const [usage] = await boxes('.ow-map-usage');
+		assert.ok(map.bottom <= viewport.height && map.height > 1200, 'the map fills the screen');
+		assert.ok(usage.right <= map.right && usage.right > map.right - 40 && usage.top < map.top + 40, 'the usage card sits at the map\'s top right');
 		await page.screenshot({ path: path.join(output, '首页-2560.png') });
 		await go(page, '订阅');
 		const kinds = await boxes('.ow-source-group');
@@ -519,7 +531,19 @@ async function checkWide(browser, base) {
 		await page.screenshot({ path: path.join(output, '设备-2560.png') });
 		await go(page, '活动');
 		const head = await page.locator('.ow-connections thead th').allTextContents();
-		assert.deepEqual(head, ['时间', '设备', '目标', '策略组', '出口', '命中规则', '流量', '时长', '结果']);
+		assert.deepEqual(head, ['时间', '设备', '目标', '策略组', '出口', '命中规则', '速率', '流量', '时长', '结果', '关闭']);
+		assert.equal(await page.locator('.ow-connections tbody tr').filter({ hasText: 'media.example:443' }).locator('td[data-column="rate"]').textContent(), '↓ 2.1 MB/s');
+		// The rate, traffic and duration heads sort, the largest first; the list beside them waits.
+		assert.ok(await page.getByRole('combobox', { name: '排序' }).isHidden(), 'the heads sort where they show');
+		const order = () => page.locator('.ow-connections tbody tr td:nth-child(3)').allInnerTexts().then((all) => all.map((x) => x.split(/\s/)[0]));
+		await page.locator('.ow-connections thead').getByRole('button', { name: '流量' }).click();
+		await page.locator('.ow-connections thead th[aria-sort="descending"]').filter({ hasText: '流量' }).waitFor();
+		assert.deepEqual((await order()).slice(0, 3), ['media.example:443', 'www.baidu.com:443', 'play.googleapis.cn:443'], 'the most traffic first');
+		await page.evaluate(() => window.model.controls.rate('c-cn', 9 * 2 ** 20));
+		await page.locator('.ow-connections thead').getByRole('button', { name: '速率' }).click();
+		await page.waitForFunction(() => document.querySelector('.ow-connections tbody tr td:nth-child(3)')?.textContent.startsWith('www.baidu.com'), null, { timeout: 12000 });
+		await page.locator('.ow-connections thead').getByRole('button', { name: '速率' }).click();
+		await page.waitForFunction(() => !document.querySelector('.ow-connections thead th[aria-sort]'));
 		const cell = page.locator('.ow-connections tbody tr').filter({ hasText: 'media.example:443' });
 		assert.equal(await cell.locator('td[data-column="traffic"]').textContent(), '↓ 412 MB');
 		const trafficOf = (target) => page.locator('.ow-connections tbody tr').filter({ hasText: target }).locator('td[data-column="traffic"]').textContent();
@@ -568,7 +592,8 @@ async function checkTheme(browser, base) {
 		await page.emulateMedia({ colorScheme: 'dark' });
 		await page.waitForFunction(() => document.querySelector('.ow').dataset.scheme === 'dark');
 		// Cards are a translucent neutral over the theme in the dark.
-		assert.equal(await page.locator('.ow-summary-card').first().evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(255, 255, 255, 0.04)');
+		await go(page, '账号');
+		assert.equal(await page.locator('.ow-kv-card').first().evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(255, 255, 255, 0.04)');
 		// The accents are the web apps' blues, as Kumo draws them: the current page a neutral highlight
 		// with its icon in the link blue.
 		const current = page.locator('.ow-rail a[aria-current="page"]');
@@ -592,9 +617,9 @@ async function checkProviderLogo(browser, base) {
 		const mark = await head.locator('.ow-provider-logo').boundingBox(), lines = await head.locator('.ow-panel-title').boundingBox();
 		assert.ok(Math.abs(mark.height - lines.height) <= 2 && Math.abs(mark.y - lines.y) <= 2, 'the logo is as tall as the lines beside it: ' + JSON.stringify([mark, lines]));
 		assert.equal(await head.locator('.ow-provider-logo').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', 'a logo has no square behind it');
-		await go(page, '订阅');
-		await page.locator('.ow-source-group-head .ow-provider-logo img').waitFor();
-		assert.equal(await page.locator('.ow-source-group-head .ow-provider-logo img').getAttribute('src'), logo);
+		await go(page, '账号');
+		await page.locator('.ow-account-head .ow-provider-logo img').waitFor();
+		assert.equal(await page.locator('.ow-account-head .ow-provider-logo img').getAttribute('src'), logo);
 	} finally { await page.close(); }
 	const bare = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	try {
@@ -654,7 +679,7 @@ async function checkDarkOverview(browser, base) {
 		});
 		assert.deepEqual(clashes, [], 'map card text drawn in the colour behind it');
 		await page.screenshot({ path: path.join(output, 'overview-dark-1280.png') });
-		for (const [name, file] of [['订阅', 'subscriptions'], ['规则', 'rules'], ['设备', 'devices'], ['活动', 'activity'], ['设置', 'settings']]) {
+		for (const [name, file] of [['规则', 'rules'], ['活动', 'activity'], ['账号', 'accounts'], ['订阅', 'subscriptions'], ['设备', 'devices'], ['设置', 'settings']]) {
 			await go(page, name);
 			await page.screenshot({ path: path.join(output, file + '-dark-1280.png'), fullPage: true });
 		}
@@ -753,9 +778,9 @@ async function checkOverviewPolling(page, base, width) {
 	assert.equal(await problem.textContent(), '');
 }
 // The pending count on 订阅, a device's way and its records, a rule added from a connection, the hit
-// test, the speed test's progress, a paused follow, the takeover's repair, local groups with their
+// test, the speed test's progress, paused logs, the takeover's repair, custom groups with their
 // in-place deletion, the providers already added, and the setup's connect.
-// What holds still and what follows: the map drawn once, the node cap by region, menus that go with
+// What holds still and what follows: the map drawn once, whole regions, menus that go with
 // their rows, two quick changes both kept, a failed choice put back, filters kept through polls, the
 // DNS list in order, and no false or null on any page.
 async function checkSteadiness(browser, base) {
@@ -776,7 +801,7 @@ async function checkSteadiness(browser, base) {
 		assert.ok(await land.evaluate((el) => el.isConnected), 'the map keeps its land through a resize');
 		// No page prints a value that is not there. Each fills the screen between LuCI's header and
 		// footer and scrolls inside it, without a scrollbar of the page's own.
-		for (const name of ['首页', '订阅', '规则', '设备', '活动', '设置']) {
+		for (const name of ['首页', '规则', '活动', '账号', '订阅', '设备', '设置']) {
 			await go(page, name);
 			assert.doesNotMatch(await page.locator('.ow-main').innerText(), /\b(false|null|undefined|NaN)\b/, 'literal value on ' + name);
 			const fit = await page.evaluate(() => ({
@@ -786,38 +811,26 @@ async function checkSteadiness(browser, base) {
 			}));
 			assert.ok(fit.page <= viewport.height && Math.abs(fit.frame - fit.footer) <= 1, name + ' fills the space between header and footer: ' + JSON.stringify(fit));
 		}
-		// Past the cap a region shows its first nodes and the chosen one, with 显示更多 under it; no open
-		// region is left empty.
+		// An open region lists all its nodes, the chosen one among them, with no 显示更多; no open region is
+		// left empty.
 		await page.evaluate(() => {
 			const m = window.model;
 			m.controls.addNodes(14);
 			m.choices['group:watch'] = { state: 'applied', saved: 'node:' + '113'.padStart(32, '0'), applied: 'node:' + '113'.padStart(32, '0') };
 		});
 		await go(page, '首页');
-		await panel.getByRole('button', { name: /^香港 15/ }).waitFor();
-		assert.equal(await panel.getByRole('button', { name: /^香港 15/ }).getAttribute('aria-pressed'), 'true', 'the chosen node shows past the cap');
-		const more = panel.getByRole('button', { name: /^显示更多节点（\d+）$/ });
-		assert.equal(await more.count(), 1);
+		await panel.getByRole('button', { name: /^香港 15 [^个]/ }).waitFor();
+		assert.equal(await panel.getByRole('button', { name: /^香港 15 [^个]/ }).getAttribute('aria-pressed'), 'true', 'the chosen node shows');
+		assert.equal(await panel.getByRole('button', { name: /^显示更多/ }).count(), 0, 'no 显示更多 under a region');
+		await panel.getByRole('button', { name: /^香港 10 [^个]/ }).waitFor();
 		const layout = await panel.locator('.ow-group.is-open').first().evaluate((g) => [...g.children].map((el) =>
-			el.classList.contains('ow-region-row') ? 'region:' + el.getAttribute('aria-expanded') : el.classList.contains('ow-node-more') ? 'more' : el.classList.contains('ow-node-row') ? 'node' : 'other'));
+			el.classList.contains('ow-region-row') ? 'region:' + el.getAttribute('aria-expanded') : el.classList.contains('ow-node-row') ? 'node' : 'other'));
 		layout.forEach((item, i) => {
 			if (item === 'region:true') assert.equal(layout[i + 1], 'node', 'an open region shows nodes');
 		});
-		const at = layout.indexOf('more');
-		assert.ok(at > 0 && layout[at - 1] === 'node' && layout.slice(0, at).filter((x) => x.startsWith('region')).length === 1, '显示更多 sits under the region it shortens');
-		await more.click();
-		await panel.getByRole('button', { name: /^香港 10/ }).waitFor();
-		// A local group's menu goes when the panel redraws under it.
-		await page.evaluate(() => {
-			const m = window.model;
-			m.saved.policy = { ...m.saved.policy, groups: [{ id: 'local:t', name: '测试组', members: [{ source: m.saved.source, node: 'node:' + '1'.padStart(32, '0') }] }] };
-			m.saved.revision++;
-		});
-		await panel.getByRole('button', { name: '测试组 的操作' }).click();
-		await page.getByRole('menu').waitFor();
-		await panel.getByRole('searchbox', { name: '搜索节点或策略组' }).fill('测试');
-		await page.getByRole('menu').waitFor({ state: 'detached' });
-		await panel.getByRole('searchbox', { name: '搜索节点或策略组' }).fill('');
+		// The panel has no sort, no + and no group menus: groups are made and edited on 规则.
+		for (const name of ['节点排序', '新建本地策略组', /的操作$/, /^测速 /])
+			assert.equal(await panel.getByRole('button', { name }).count(), 0, 'no ' + name + ' on the panel');
 		// Two changes made one after another are both kept, the second on the revision the first made.
 		await go(page, '设备');
 		const tv = page.locator('.ow-device').filter({ hasText: '客厅电视' });
@@ -864,13 +877,13 @@ async function checkSteadiness(browser, base) {
 			Object.assign(s, { last_failure: 'update_failed', plan: { ...s.plan, status: 'expired', expireAt: '2026-11-01T00:00:00Z' } });
 			s.generation++;
 		});
-		await go(page, '订阅');
+		await go(page, '账号');
 		const plan = sourceRow(page, '标准套餐');
 		await plan.getByText('已到期', { exact: true }).waitFor();
 		await plan.getByText(/套餐已于 .+ 到期，续费后点「更新」恢复/).waitFor();
 		assert.notEqual(await rowAction(plan).textContent(), '重试');
+		await page.locator('.ow-kv-card').first().getByText('已到期', { exact: true }).waitFor();
 		await go(page, '首页');
-		await page.locator('.ow-summary-card').getByText('套餐已到期', { exact: true }).waitFor();
 		// The node search redraws once the typing pauses, not at every key.
 		await page.evaluate(() => {
 			window.__redraws = 0;
@@ -944,13 +957,15 @@ async function checkInPlace(browser, base) {
 		await panel.locator('.ow-panel-title small').filter({ hasText: /刚刚测速$/ }).waitFor();
 		await page.clock.runFor(5 * 60000);
 		await panel.locator('.ow-panel-title small').filter({ hasText: /5 分钟前测速$/ }).waitFor();
-		// The connectivity check says how long ago it ran.
-		const checks = page.locator('.ow-checks-card');
-		await checks.getByRole('button', { name: '检测' }).click();
-		await checks.getByText('连通性 · 刚刚', { exact: true }).waitFor();
-		await page.clock.runFor(3 * 60000);
-		await checks.getByText(/^连通性 · [3-9] 分钟前$/).waitFor();
-		// Keyboard: 测速 hands the focus to 取消; Tab out of a menu goes on from its button.
+		// 设置's 检查 says how long ago it ran.
+		await go(page, '设置');
+		const checking = page.getByRole('region', { name: '检查' });
+		await checking.getByText('刚刚', { exact: true }).waitFor();
+		// The age is written every 30 seconds: one more of them past the third minute.
+		await page.clock.runFor(3 * 60000 + 30000);
+		await checking.getByText(/^[3-9] 分钟前$/).waitFor();
+		await go(page, '首页');
+		// Keyboard: 测速 hands the focus to 取消.
 		await page.evaluate(() => { window.model.controls.holdProbe = true; });
 		await panel.getByRole('button', { name: '测速', exact: true }).focus();
 		await page.keyboard.press('Enter');
@@ -958,20 +973,15 @@ async function checkInPlace(browser, base) {
 		assert.equal(await page.evaluate(() => document.activeElement.textContent), '取消', '测速 hands the focus to 取消');
 		await page.keyboard.press('Enter');
 		await panel.getByRole('button', { name: '测速', exact: true }).waitFor();
-		await panel.getByRole('button', { name: '节点排序' }).focus();
-		await page.keyboard.press('Enter');
-		await page.getByRole('menu').waitFor();
-		await page.keyboard.press('Tab');
-		await page.getByRole('menu').waitFor({ state: 'detached' });
-		assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), '新建本地策略组', 'Tab leaves a menu for what follows its button');
-		// An error in the background stays off an open dialog.
-		await page.keyboard.press('Enter');
-		const fresh = page.getByRole('dialog', { name: '新建本地策略组' });
-		await fresh.waitFor();
-		await page.evaluate(() => { window.model.controls.fail = { traffic: 'core credential unavailable' }; });
+		// An error in the background stays off an open dialog: a connections poll failing while 全部关闭 asks.
+		await go(page, '活动');
+		await page.getByRole('button', { name: '全部关闭', exact: true }).click();
+		const asking = page.getByRole('dialog', { name: '关闭全部连接？' });
+		await asking.waitFor();
+		await page.evaluate(() => { window.model.controls.fail = { connections: 'core credential unavailable' }; });
 		await page.clock.runFor(6000);
 		await page.locator('.ow-alert').filter({ hasText: '内核控制凭据不可用' }).waitFor({ state: 'attached' });
-		assert.ok(await fresh.locator('.ow-modal-status').isHidden(), 'a poll\'s error does not reach an unrelated dialog');
+		assert.ok(await asking.locator('.ow-modal-status').isHidden(), 'a poll\'s error does not reach an unrelated dialog');
 		await page.evaluate(() => { delete window.model.controls.fail; });
 		await page.keyboard.press('Escape');
 		// Today's traffic follows in place, from a read that runs no command on the router; with
@@ -993,6 +1003,13 @@ async function checkInPlace(browser, base) {
 		// A rule saved after a node was picked elsewhere names the revision now current.
 		await page.evaluate(() => { window.model.saved.revision += 3; });
 		await go(page, '规则');
+		// Tab out of a menu goes on from its button: the plan's ⋯ to the tabs after it.
+		await page.getByRole('button', { name: '方案的操作' }).focus();
+		await page.keyboard.press('Enter');
+		await page.getByRole('menu').waitFor();
+		await page.keyboard.press('Tab');
+		await page.getByRole('menu').waitFor({ state: 'detached' });
+		assert.equal(await page.evaluate(() => document.activeElement.textContent), '规则', 'Tab leaves a menu for what follows its button');
 		await page.evaluate(() => { window.model.saved.revision += 1; });
 		await page.getByRole('button', { name: '添加规则' }).click();
 		const adding = page.getByRole('dialog', { name: '添加规则' });
@@ -1037,13 +1054,30 @@ async function checkRedesign(browser, base) {
 	try {
 		await page.goto(base);
 		await stateTitle(page, '全屋已保护').waitFor();
-		// The rail: six pages, each an icon over its name, 设置 at the foot.
-		assert.deepEqual(await rail(page).getByRole('link').allTextContents(), ['首页', '订阅1', '规则', '设备', '活动', '设置']);
+		// The rail: seven pages in the desktop app's order with 设备 before 设置, each an icon over its
+		// name, 设置 at the foot.
+		assert.deepEqual(await rail(page).getByRole('link').allTextContents(), ['首页', '规则', '活动', '账号', '订阅1', '设备', '设置']);
 		const [top, foot] = await Promise.all(['首页', '设置'].map((name) => rail(page).getByRole('link', { name, exact: true }).boundingBox()));
 		assert.ok(foot.y > viewport.height - 120 && Math.abs(top.x - foot.x) < 1, '设置 sits at the foot of the rail');
 		// 订阅 counts the subscriptions whose update waits for a confirmation.
 		assert.equal(await rail(page).locator('a[href="#subscriptions"] .ow-count').textContent(), '1');
 		assert.equal(await rail(page).getByRole('link', { name: '订阅', exact: true }).count(), 1, 'the count leaves the link\'s name');
+		// A provider's subscription waiting for a confirmation counts on 账号 instead.
+		await page.evaluate(() => {
+			const s = window.model.sources[0];
+			s.pending_update = { code: 'confirmation_required', notices: [] };
+			s.generation++;
+			window.model.controls.saveElsewhere();
+		});
+		await rail(page).locator('a[href="#accounts"] .ow-count').filter({ hasText: /^1$/ }).waitFor({ timeout: 8000 });
+		assert.equal(await rail(page).locator('a[href="#subscriptions"] .ow-count').textContent(), '1', '订阅 counts its own');
+		await page.evaluate(() => {
+			const s = window.model.sources[0];
+			delete s.pending_update;
+			s.generation++;
+			window.model.controls.saveElsewhere();
+		});
+		await rail(page).locator('a[href="#accounts"] .ow-count').waitFor({ state: 'hidden', timeout: 8000 });
 		// A device without a way of its own follows 新设备默认; its menu sets one, and picking the
 		// default again drops it.
 		await go(page, '设备');
@@ -1144,33 +1178,45 @@ async function checkRedesign(browser, base) {
 		await panel.getByRole('button', { name: '测速', exact: true }).click();
 		await panel.locator('.ow-panel-notice').filter({ hasText: '测速完成' }).filter({ hasText: /最快 .+ \d+ ms/ }).waitFor();
 		assert.equal(await page.locator('.ow-toast').count(), 0, 'the result stays in the panel, off the summaries');
-		// Looking back down the log pauses 实时跟随; what arrives is counted until 回到最新.
+		// Looking back down the log pauses it; what arrives is counted at the head until 继续.
 		await page.evaluate(() => { for (let i = 0; i < 40; i++) window.model.controls.log({ time: Date.now() - 60000 - i, source: 'service', level: 'info', message: 'running' }); });
 		await go(page, '活动');
 		await tab(page, '日志');
-		const followSwitch = page.getByRole('switch', { name: '实时跟随' });
+		const records = page.locator('.ow-records-page');
+		assert.equal(await page.getByRole('switch', { name: '实时跟随' }).count(), 0, 'the log pauses with a button');
 		await page.waitForFunction(() => document.querySelectorAll('.ow-log').length > 30);
 		await page.locator('.ow-records-scroll').evaluate((el) => { el.scrollTop = 300; el.dispatchEvent(new Event('scroll')); });
-		await page.getByRole('switch', { name: '实时跟随', checked: false }).waitFor();
-		await page.getByText('已暂停', { exact: true }).waitFor();
+		await records.getByRole('button', { name: '继续' }).waitFor();
+		await records.getByText('已暂停', { exact: true }).waitFor();
 		await page.evaluate(() => { for (const t of [1, 2]) window.model.controls.log({ time: Date.now() + t, source: 'service', level: 'warn', message: 'running' }); });
-		const back = page.getByRole('button', { name: '回到最新 · 2 条新记录' });
-		await back.waitFor({ timeout: 10000 });
+		await records.getByText('已暂停 · 2 条新日志', { exact: true }).waitFor({ timeout: 10000 });
 		await page.screenshot({ path: path.join(output, 'logs-paused-1280.png') });
-		await back.click();
-		await page.getByRole('switch', { name: '实时跟随', checked: true }).waitFor();
-		assert.equal(await page.locator('.ow-records-scroll').evaluate((el) => el.scrollTop), 0);
-		assert.ok(await followSwitch.isVisible());
+		await records.getByRole('button', { name: '继续' }).click();
+		await records.getByRole('button', { name: '暂停' }).waitFor();
+		assert.equal(await page.locator('.ow-records-scroll').evaluate((el) => el.scrollTop), 0, '继续 goes back to the newest');
+		// 暂停 holds the list as it is; 继续 shows what came meanwhile.
+		await records.getByRole('button', { name: '暂停' }).click();
+		await page.evaluate(() => window.model.controls.log({ time: Date.now() + 10, source: 'service', level: 'error', message: 'running' }));
+		await records.getByText('已暂停 · 1 条新日志', { exact: true }).waitFor({ timeout: 10000 });
+		const errorsShown = () => page.locator('.ow-log[data-level="error"]').count();
+		const heldErrors = await errorsShown();
+		await records.getByRole('button', { name: '继续' }).click();
+		await page.waitForFunction((n) => document.querySelectorAll('.ow-log[data-level="error"]').length > n, heldErrors, { timeout: 8000 });
+		// 连接 keeps 实时跟随.
+		await tab(page, '连接');
+		await page.getByRole('switch', { name: '实时跟随' }).waitFor();
+		await tab(page, '日志');
 		// 活动 reopens the tab last shown.
 		await go(page, '规则');
 		await go(page, '活动');
 		await page.getByRole('navigation', { name: '活动' }).locator('a[aria-current="page"]').filter({ hasText: /^日志$/ }).waitFor();
 		// A menu open when the page redraws goes with it.
-		await go(page, '首页');
-		await panel.getByRole('button', { name: '节点排序' }).click();
+		await go(page, '订阅');
+		await rowMore(sourceRow(page, '外部订阅')).click();
 		await page.getByRole('menu').waitFor();
-		await page.evaluate(() => window.model.controls.saveElsewhere());
+		await page.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
 		await page.getByRole('menu').waitFor({ state: 'detached', timeout: 6000 });
+		await go(page, '首页');
 		// A broken takeover offers to write the rules again or restart the proxy.
 		await page.evaluate(() => Object.assign(window.model.controls, { phase: 'fail_open', problem: 'network ownership lost', repair: ['rules', 'restart'] }));
 		const rewrite = page.getByRole('button', { name: '重新写入' });
@@ -1180,14 +1226,20 @@ async function checkRedesign(browser, base) {
 		await rewrite.click();
 		await stateTitle(page, '全屋已保护').waitFor();
 		assert.deepEqual(await page.evaluate(() => window.model.controls.repairs), ['rules']);
-		// A local group: the panel's + makes one in a 600px form: a name, its type, and nodes by region.
-		await panel.getByRole('button', { name: '新建本地策略组' }).click();
-		const fresh = page.getByRole('dialog', { name: '新建本地策略组' });
+		// A custom group: 规则 › 策略组 › 新建策略组 makes one in a 600px form: a name, its type, a name filter
+		// and nodes by region.
+		await go(page, '规则');
+		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: '策略组' }).click();
+		await page.locator('.ow-groups-tab').waitFor();
+		await page.locator('.ow-page-head').getByRole('button', { name: '新建策略组' }).click();
+		const fresh = page.getByRole('dialog', { name: '新建策略组' });
 		await placed(fresh, viewport, 600);
-		await fresh.getByLabel('名称').fill('LAN QA');
+		await fresh.getByText('加进方案「日常」，订阅更新时保留').waitFor();
+		await fresh.getByLabel('名称', { exact: true }).fill('LAN QA');
 		await fresh.getByRole('combobox', { name: '类型' }).selectOption('fallback');
 		await fresh.getByText('按列表顺序使用第一个可用的节点').waitFor();
 		await fresh.locator('.ow-region-head').filter({ hasText: '香港' }).getByText(/^已选 0 \/ \d+$/).waitFor();
+		assert.equal(await fresh.locator('.ow-region-head .ow-flag').count() > 0, true, 'regions show their flags');
 		await fresh.getByRole('searchbox', { name: '搜索节点或地区' }).fill('JP');
 		// The search filters once the typing pauses; a region code keeps its nodes.
 		await page.waitForFunction(() => {
@@ -1202,15 +1254,14 @@ async function checkRedesign(browser, base) {
 		await fresh.getByRole('button', { name: '创建' }).click();
 		await fresh.waitFor({ state: 'detached' });
 		assert.equal(await page.evaluate(() => window.model.saved.policy.groups[0].kind), 'fallback');
-		// Its row in the panel carries ⋯: 编辑… opens the same form, whose 删除 asks in its place; 取消
+		// Its row under 自建 carries ⋯: 编辑… opens the same form, whose 删除 asks in its place; 取消
 		// goes back to the form.
-		const local = panel.locator('.ow-group').filter({ hasText: 'LAN QA' });
-		await choose(page, local.getByRole('button', { name: 'LAN QA 的操作' }), '编辑…');
-		const editing = page.getByRole('dialog', { name: '编辑本地策略组' });
+		await choose(page, page.getByRole('button', { name: 'LAN QA 的操作' }), '编辑…');
+		const editing = page.getByRole('dialog', { name: '编辑策略组' });
 		await editing.getByText('LAN QA · 故障转移').waitFor();
 		const before = await editing.boundingBox();
 		await editing.getByRole('button', { name: '删除', exact: true }).click();
-		const asked = page.getByRole('dialog', { name: '删除本地策略组「LAN QA」？' });
+		const asked = page.getByRole('dialog', { name: '删除策略组「LAN QA」？' });
 		await asked.getByText('删除后无法找回。').waitFor();
 		assert.equal(await page.locator('dialog[open]').count(), 1, 'the question takes the dialog\'s place');
 		assert.equal(Math.round((await asked.boundingBox()).width), Math.round(before.width), 'the question keeps the dialog\'s width');
@@ -1222,14 +1273,16 @@ async function checkRedesign(browser, base) {
 		await asked.waitFor({ state: 'detached' });
 		// A provider already signed in shows 已添加 and cannot be picked again.
 		await page.evaluate(() => { window.model.sources[0].origin = 'https://platform.example'; });
-		await go(page, '订阅');
-		await choose(page, page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }), '登录服务商…');
-		const signing = page.getByRole('dialog', { name: '登录服务商' });
-		await placed(signing, viewport, 600);
+		await go(page, '账号');
+		await page.getByRole('button', { name: '添加服务商' }).click();
+		const signing = page.getByRole('region', { name: '登录服务商' });
+		await signing.getByRole('radio', { name: '示例服务商（已添加）' }).waitFor();
 		assert.ok(await signing.getByRole('radio', { name: '示例服务商（已添加）' }).isDisabled());
 		assert.ok(await signing.getByRole('radio', { name: /^OpenWeir 演示，/ }).isEnabled());
 		assert.ok(await signing.getByRole('button', { name: '下一步' }).isDisabled(), '下一步 waits for a provider');
-		await signing.getByRole('button', { name: '关闭' }).click();
+		await signing.getByRole('button', { name: '取消' }).click();
+		await signing.waitFor({ state: 'detached' });
+		await page.getByRole('button', { name: '添加服务商' }).waitFor();
 		await page.evaluate(() => { delete window.model.sources[0].origin; });
 		// The setup: the environment, a subscription, then connecting in place and checking what the
 		// house reaches.
@@ -1287,6 +1340,391 @@ async function checkRedesign(browser, base) {
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
+// The home panel's regions: a chip each, one chosen, that keeps every group to its nodes there; round
+// flags from the bundle, with the two letters while one cannot load.
+async function checkRegions(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await page.goto(base);
+		await stateTitle(page, '全屋已保护').waitFor();
+		const panel = page.getByRole('complementary', { name: '策略组与节点' });
+		const chips = panel.getByRole('radiogroup', { name: '地区' });
+		assert.deepEqual(await chips.getByRole('radio').allTextContents(), ['全部', '香港', '日本', '美国', '新加坡']);
+		assert.equal(await chips.getByRole('radio', { name: '全部' }).getAttribute('aria-checked'), 'true');
+		assert.equal(await panel.locator('.ow-group').count(), 2);
+		await chips.getByRole('radio', { name: '日本' }).click();
+		await chips.getByRole('radio', { name: '日本', checked: true }).waitFor();
+		await page.waitForFunction(() => document.querySelectorAll('.ow-panel .ow-group').length === 1);
+		assert.deepEqual(await panel.locator('.ow-node-row strong').allTextContents(), ['日本 02'], 'only the region\'s nodes');
+		await chips.getByRole('radio', { name: '全部' }).click();
+		await page.waitForFunction(() => document.querySelectorAll('.ow-panel .ow-group').length === 2);
+		await page.waitForFunction(() => [...document.querySelectorAll('.ow-panel .ow-region-row .ow-flag')].some((f) => f.classList.contains('is-loaded') && f.querySelector('img').naturalWidth > 0));
+	} finally { await page.close(); }
+	const bare = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	try {
+		await bare.route('**/flags/hk.svg', (route) => route.fulfill({ status: 404, body: '' }));
+		await bare.goto(base);
+		await stateTitle(bare, '全屋已保护').waitFor();
+		const hk = bare.locator('.ow-panel .ow-region-row').filter({ hasText: '香港' }).locator('.ow-flag');
+		await bare.waitForFunction(() => {
+			const flag = [...document.querySelectorAll('.ow-panel .ow-region-row')].find((r) => r.textContent.includes('香港'))?.querySelector('.ow-flag');
+			return flag && !flag.querySelector('img');
+		});
+		assert.equal(await hk.textContent(), 'HK', 'a flag that cannot load leaves its letters');
+		assert.equal(await hk.evaluate((el) => el.classList.contains('is-loaded')), false);
+	} finally { await bare.close(); }
+	assert.deepEqual(errors, []);
+}
+// 账号: the subscription in use with its usage, reset, expiry, devices and auto-renewal; refresh and
+// sign-out in the account's ⋯; the provider's site for the rest; signing in by email code and a
+// two-factor code.
+async function checkAccounts(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await page.goto(base + '/#accounts');
+		const account = page.getByRole('region', { name: '示例服务商' });
+		await account.locator('.ow-account-head').getByText(/^lin@example\.com · \d+ 分钟前同步$/).waitFor();
+		const card = account.locator('.ow-kv-card').first();
+		const value = (label) => card.locator('.ow-kv').filter({ has: page.locator('.ow-label > span', { hasText: new RegExp('^' + label + '$') }) }).locator('.ow-kv-value');
+		await card.locator('.ow-plan-name').getByText('标准套餐', { exact: true }).waitFor();
+		await card.locator('.ow-plan-name').getByText('有效', { exact: true }).waitFor();
+		assert.equal(await value('本期流量').locator('strong').textContent(), '42 GB / 200 GB');
+		assert.equal(await value('下次重置').textContent(), '2026-12-28');
+		assert.equal(await value('到期').textContent(), '2026-12-19');
+		assert.equal(await value('设备').textContent(), '2 / 3 台在线');
+		assert.equal(await account.getByRole('link', { name: '续费' }).getAttribute('href'), 'https://platform.invalid/subscription?id=1');
+		assert.equal(await account.getByRole('link', { name: '更换套餐' }).getAttribute('href'), 'https://platform.invalid/plans');
+		assert.equal(await account.getByRole('link', { name: '密码与两步验证' }).getAttribute('href'), 'https://platform.invalid/settings/security');
+		assert.equal(await account.getByRole('link', { name: '登录设备' }).getAttribute('href'), 'https://platform.invalid/settings/devices');
+		await account.getByRole('heading', { name: '此账户的订阅（1）' }).waitFor();
+		await sourceRow(page, '标准套餐').waitFor();
+		// 自动续费 is the one thing the page changes on the provider.
+		const renew = account.getByRole('switch', { name: '自动续费' });
+		assert.equal(await renew.getAttribute('aria-checked'), 'false');
+		await renew.click();
+		await account.getByRole('switch', { name: '自动续费', checked: true }).waitFor();
+		assert.equal(await page.evaluate(() => window.model.sources[0].plan.autoRenew), true, 'auto-renewal is switched on the provider');
+		await choose(page, account.getByRole('button', { name: '示例服务商 账户的操作' }), '刷新');
+		await page.waitForFunction(() => window.model.controls.accountRefreshes === 1);
+		await account.getByRole('button', { name: '退出登录…' }).click();
+		await page.getByRole('dialog', { name: '退出「示例服务商」？' }).getByRole('button', { name: '取消' }).click();
+		await page.screenshot({ path: path.join(output, 'accounts-1280.png'), fullPage: true });
+		// Signing in by email code: the code goes out once a minute; the account asks for two-factor.
+		await page.getByRole('button', { name: '添加服务商' }).click();
+		const login = page.getByRole('region', { name: '登录服务商' });
+		await login.getByRole('radio', { name: /^示例服务商，/ }).click();
+		await login.getByRole('button', { name: '下一步', exact: true }).click();
+		await login.getByText('第 2 步，共 3 步 · 登录').waitFor();
+		assert.equal(await login.getByRole('link', { name: /^忘记密码？/ }).getAttribute('href'), 'https://platform.example/forgot-password');
+		await login.getByRole('group', { name: '登录方式' }).getByRole('button', { name: '邮箱验证码' }).click();
+		await login.getByLabel('邮箱', { exact: true }).fill('qa@example.invalid');
+		await login.getByRole('button', { name: '发送验证码' }).click();
+		await login.getByText('验证码已发送，60 秒后可以重新发送').waitFor();
+		const resend = login.getByRole('button', { name: /^重新发送（\d+）$/ });
+		await resend.waitFor();
+		assert.ok(await resend.isDisabled(), 'the code waits a minute before it goes out again');
+		assert.deepEqual(await page.evaluate(() => window.model.controls.codes), ['qa@example.invalid']);
+		await login.getByLabel('验证码', { exact: true }).fill('482913');
+		await page.evaluate(() => { window.model.controls.twoFactor = true; });
+		await login.getByRole('button', { name: '登录', exact: true }).click();
+		await login.getByText('第 2 步，共 3 步 · 两步验证').waitFor();
+		assert.equal(await page.evaluate(() => window.model.controls.signIn.code), '482913', 'the email code signs in');
+		const totp = login.locator('input[autocomplete="one-time-code"]');
+		await totp.fill('000000');
+		await login.getByRole('button', { name: '验证', exact: true }).click();
+		await login.locator('.ow-field-error').filter({ hasText: '两步验证码错误' }).waitFor();
+		assert.equal(await totp.getAttribute('aria-invalid'), 'true');
+		await totp.fill('123456');
+		await login.getByRole('button', { name: '验证', exact: true }).click();
+		await login.getByText('第 3 步，共 3 步 · 选择订阅').waitFor();
+		await login.getByRole('radio', { name: /测试套餐 1/ }).check();
+		await login.getByRole('button', { name: '使用', exact: true }).click();
+		await login.waitFor({ state: 'detached' });
+		await page.waitForFunction(() => window.model.saved.source === 'account-plan-1');
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
+// 订阅: pasted nodes, automatic updates and the link in a row's ⋯, and the overrides, which the router
+// checks before it keeps them.
+async function checkSubscriptions(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light', permissions: ['clipboard-read', 'clipboard-write'] });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await page.goto(base + '/#subscriptions');
+		await page.locator('.ow-source-row').first().waitFor();
+		const add = page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true });
+		// 导入节点: share links, one a line, recognised as they are typed.
+		await choose(page, add, '导入节点…');
+		const nodes = page.getByRole('dialog', { name: '导入节点' });
+		await placed(nodes, { width: 1280, height: 900 }, 600);
+		assert.equal(await nodes.getByLabel('名称').inputValue(), '我的节点');
+		const links = nodes.getByLabel('分享链接');
+		await links.fill('vless://a@hk4.example.com:443#香港 04\nnot a link');
+		await nodes.getByText('第 2 行无效：不是支持的分享链接').waitFor();
+		assert.ok(await nodes.getByRole('button', { name: '导入', exact: true }).isDisabled(), 'an invalid line holds the import');
+		await links.fill('vless://a@hk4.example.com:443#香港 04\ntrojan://b@sg3.example.com:443#新加坡 03');
+		await nodes.getByText('识别出 2 个节点').waitFor();
+		await nodes.getByRole('button', { name: '导入 2 个节点' }).click();
+		await nodes.waitFor({ state: 'detached' });
+		const pasted = page.locator('.ow-source-group').filter({ hasText: '导入的节点' });
+		await pasted.locator('.ow-source-row').filter({ hasText: '我的节点' }).waitFor();
+		const made = await page.evaluate(() => window.model.sources.find((s) => s.pasted));
+		assert.deepEqual([made.kind, made.links], ['file', 'vless://a@hk4.example.com:443#香港 04\ntrojan://b@sg3.example.com:443#新加坡 03']);
+		await page.waitForFunction(() => window.model.sources.find((s) => s.pasted)?.ready);
+		const mine = sourceRow(page, '我的节点');
+		await mine.locator('.ow-actions > button').filter({ hasText: /^导入更多…$/ }).and(mine.locator('.ow-actions > button:not([disabled])')).waitFor();
+		await rowAction(mine).click();
+		const more = page.getByRole('dialog', { name: '导入更多节点' });
+		await more.getByLabel('分享链接').fill('ss://c@jp5.example.com:8388#日本 05');
+		await more.getByRole('button', { name: '导入 1 个节点' }).click();
+		await more.waitFor({ state: 'detached' });
+		await page.waitForFunction(() => window.model.sources.find((s) => s.pasted).links.split('\n').length === 3);
+		// 自动更新 is a switch in the row's ⋯; off, the row says so.
+		const external = sourceRow(page, '外部订阅');
+		await rowMore(external).click();
+		const auto = page.getByRole('menuitemcheckbox', { name: '自动更新' });
+		assert.equal(await auto.getAttribute('aria-checked'), 'true');
+		await auto.click();
+		await page.waitForFunction(() => window.model.sources[1].manual === true);
+		await external.getByText(/自动更新已关闭/).waitFor();
+		// 复制订阅链接 copies the link, read only when asked for.
+		await choose(page, rowMore(external), '复制订阅链接');
+		await page.waitForFunction(async () => (await navigator.clipboard.readText()) === 'https://fixture.invalid/current');
+		// 编辑覆写…: an override the router refuses keeps the editor open and marks the line.
+		await choose(page, rowMore(external), '编辑覆写…');
+		const override = page.getByRole('dialog', { name: '编辑「外部订阅」的覆写' });
+		const yaml = override.getByLabel('覆写');
+		await yaml.fill('prepend-rules:\n  - DOMAIN,a.example,DIRECT\n');
+		await page.evaluate(() => { window.model.controls.fail = { policy: 'override_yaml line 2' }; });
+		await override.getByRole('button', { name: '保存', exact: true }).click();
+		await override.getByText('第 2 行：YAML 写法不对', { exact: true }).waitFor();
+		assert.equal(await yaml.getAttribute('aria-invalid'), 'true');
+		await page.evaluate(() => { delete window.model.controls.fail; });
+		await override.getByRole('button', { name: '保存', exact: true }).click();
+		await override.waitFor({ state: 'detached' });
+		assert.equal(await page.evaluate(() => window.model.saved.policy.overrides?.p1), 'prepend-rules:\n  - DOMAIN,a.example,DIRECT\n');
+		await external.getByText(/已覆写/).waitFor();
+		// 全局覆写 has a row of its own under 覆写.
+		const global = page.locator('.ow-source-row').filter({ hasText: '全局覆写' });
+		await global.getByText('对所有订阅生效，在各订阅自己的覆写之前合并 · 未设置').waitFor();
+		await global.getByRole('button', { name: '编辑…' }).click();
+		const globalEditor = page.getByRole('dialog', { name: '编辑全局覆写' });
+		await globalEditor.getByLabel('覆写').fill('dns:\n  nameserver:\n    - https://dns.example/dns-query\n');
+		await globalEditor.getByRole('button', { name: '保存', exact: true }).click();
+		await globalEditor.waitFor({ state: 'detached' });
+		await global.getByText('对所有订阅生效，在各订阅自己的覆写之前合并 · 已设置 3 行').waitFor();
+		assert.match(await page.evaluate(() => window.model.saved.policy.override), /^dns:/);
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
+// 活动: a row's × closes its connection at once; 全部关闭 asks; the list sorts by rate.
+async function checkActivity(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await page.goto(base + '/#connections');
+		const rows = page.locator('.ow-connections tbody tr');
+		await rows.first().waitFor();
+		await page.getByRole('button', { name: '关闭连接 media.example:443' }).click();
+		assert.equal(await page.locator('dialog[open]').count(), 0, 'one connection closes without a question');
+		await page.waitForFunction(() => JSON.stringify(window.model.controls.closed) === '["c"]');
+		await page.getByRole('button', { name: '关闭连接 media.example:443' }).waitFor({ state: 'detached' });
+		await page.getByRole('button', { name: '全部关闭', exact: true }).click();
+		const all = page.getByRole('dialog', { name: '关闭全部连接？' });
+		await all.getByText('正在进行的 2 条连接会断开，下载和通话会中断；应用通常会自己重连。').waitFor();
+		await all.getByRole('button', { name: '全部关闭', exact: true }).click();
+		await page.waitForFunction(() => window.model.controls.closed.at(-1) === '*');
+		await page.getByRole('button', { name: /^关闭连接 / }).first().waitFor({ state: 'detached' });
+		// The list beside the filters sorts where the rate, traffic and duration columns do not show.
+		await page.goto(base + '/?scenario=sort#connections');
+		await rows.first().waitFor();
+		await page.evaluate(() => window.model.controls.rate('c-cn', 9 * 2 ** 20));
+		const sort = page.getByRole('combobox', { name: '排序' });
+		await sort.selectOption({ label: '按速率排序' });
+		await page.waitForFunction(() => document.querySelector('.ow-connections tbody tr')?.textContent.includes('www.baidu.com'), null, { timeout: 12000 });
+		await sort.selectOption({ label: '按时间排序' });
+		await page.waitForFunction(() => document.querySelector('.ow-connections tbody tr')?.textContent.includes('media.example'));
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
+// 规则: 订阅自带 or 我的方案, several plans, the groups tab with the regions, custom groups, chained exits
+// and networks, and the one-time note about the upgrade.
+async function checkPlans(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	const policy = () => page.evaluate(() => window.model.saved.policy);
+	try {
+		await page.goto(base + '/#rules');
+		await page.getByText('使用我的方案「日常」', { exact: true }).waitFor();
+		// Once after the upgrade: the router's own rules became the plan in use.
+		const note = page.locator('.ow-banner').filter({ hasText: '原来的规则已经放进我的方案「日常」' });
+		await note.getByText(/原来的 3 条自定义规则和 4 个规则集变成了这套方案/).waitFor();
+		await note.getByRole('button', { name: '知道了' }).click();
+		await note.waitFor({ state: 'detached' });
+		assert.equal((await policy()).upgraded, undefined, 'the note shows once');
+		// The rule editor's ways out sit under their heads.
+		await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).click();
+		const adding = page.getByRole('dialog', { name: '添加规则' });
+		const heads = await adding.getByRole('combobox', { name: '去向' }).locator('optgroup').evaluateAll((els) => els.map((el) => el.label));
+		assert.deepEqual(heads, ['策略组', '地区', '链式出口'], 'targets under their heads');
+		await page.keyboard.press('Escape');
+		// The plan's ⋯: the last plan cannot be deleted; a new one can be used at once.
+		const plans = page.getByRole('button', { name: '方案的操作' });
+		await plans.click();
+		const remove = page.getByRole('menuitem', { name: /^删除方案…/ });
+		assert.equal(await remove.getAttribute('aria-disabled'), 'true');
+		await remove.getByText('至少要有一套方案').waitFor();
+		await page.keyboard.press('Escape');
+		await choose(page, plans, '新建方案…');
+		const naming = page.getByRole('dialog', { name: '新建方案' });
+		assert.equal(await naming.getByLabel('名称').inputValue(), '新方案');
+		assert.ok(await naming.getByRole('checkbox', { name: '创建后改用这套方案' }).isChecked());
+		await naming.getByRole('button', { name: '保存' }).click();
+		await naming.waitFor({ state: 'detached' });
+		let saved = await policy();
+		assert.ok(saved.plan_id.startsWith('plan-') && saved.plan_name === '新方案' && !saved.rules?.length, 'the new plan is in use');
+		assert.deepEqual([saved.plans[0].id, saved.plans[0].rules.length], ['daily', 3], 'the old plan waits whole');
+		await page.getByText('使用我的方案「新方案」', { exact: true }).waitFor();
+		await choose(page, plans, '重命名…');
+		const renaming = page.getByRole('dialog', { name: '重命名方案' });
+		await renaming.getByLabel('名称').fill('游戏');
+		await renaming.getByRole('button', { name: '保存' }).click();
+		await page.getByText('使用我的方案「游戏」', { exact: true }).waitFor();
+		await page.getByRole('combobox', { name: '方案' }).selectOption({ label: '日常' });
+		await page.getByText('使用我的方案「日常」', { exact: true }).waitFor();
+		saved = await policy();
+		assert.deepEqual([saved.plan_id, saved.rules.length, saved.plans[0].name], ['daily', 3, '游戏'], 'plans swap whole');
+		// 订阅自带: read only, the subscription's groups and rules.
+		await page.getByRole('group', { name: '规则来源' }).getByRole('button', { name: '订阅自带' }).click();
+		await page.getByText('使用「示例服务商 · 标准套餐」自带的规则', { exact: true }).waitFor();
+		assert.equal((await policy()).routing, 'subscription');
+		await page.locator('.ow-own').getByText('流媒体', { exact: true }).waitFor();
+		await page.locator('.ow-own-rules').getByText('RULE-SET,Streaming', { exact: true }).waitFor();
+		await page.locator('.ow-page-head').getByRole('button', { name: '以此创建我的方案' }).waitFor();
+		assert.equal(await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).count(), 0, 'no rule is added to the subscription\'s own');
+		await page.getByRole('group', { name: '规则来源' }).getByRole('button', { name: '我的方案' }).click();
+		await page.getByText('使用我的方案「日常」', { exact: true }).waitFor();
+		assert.equal((await policy()).routing, undefined);
+		// 策略组: built-in, regions, custom, chained exits and networks.
+		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: '策略组' }).click();
+		const tab = page.locator('.ow-groups-tab');
+		await tab.waitFor();
+		assert.deepEqual(await tab.locator('.ow-group-section-head > strong').allTextContents(), ['内置', '地区', '自建', '链式出口', '组网']);
+		await page.screenshot({ path: path.join(output, 'plan-groups-1280.png'), fullPage: true });
+		await choose(page, page.getByRole('button', { name: '香港 的操作' }), '隐藏');
+		await page.waitForFunction(() => JSON.stringify(window.model.saved.policy.hidden_regions) === '["HK"]');
+		await tab.getByText('已隐藏 · 自动选择 · 0 个节点').waitFor();
+		// A custom group by its nodes' names.
+		await page.locator('.ow-page-head').getByRole('button', { name: '新建策略组' }).click();
+		const group = page.getByRole('dialog', { name: '新建策略组' });
+		await group.getByLabel('名称', { exact: true }).fill('香港');
+		await group.getByLabel('按名称匹配（可选）').fill('(?i)香港');
+		await group.getByText(/现在匹配 1 个$/).waitFor();
+		await group.getByRole('button', { name: '创建' }).click();
+		await group.waitFor({ state: 'detached' });
+		assert.deepEqual(await page.evaluate(() => window.model.saved.policy.groups.map((g) => [g.name, g.filter, g.members.length])), [['香港', '(?i)香港', 0]]);
+		// WARP: switched on, the router registers a device; each change acts at once.
+		await tab.getByRole('button', { name: /^WARP 出口/ }).click();
+		const warp = page.getByRole('dialog', { name: 'WARP 出口' });
+		await warp.getByText('还没有注册').waitFor();
+		await warp.getByRole('switch', { name: '启用' }).click();
+		await warp.getByText('已注册', { exact: true }).waitFor();
+		await page.waitForFunction(() => window.model.saved.policy.exits?.warp?.enabled === true);
+		assert.ok((await page.evaluate(() => window.model.controls.exitWrites)).includes('warp_register'));
+		await warp.getByRole('button', { name: '完成' }).click();
+		await warp.waitFor({ state: 'detached' });
+		await tab.getByRole('button', { name: /^WARP 出口/ }).getByText('已就绪').waitFor();
+		// VPN Gate: its public list, the servers in use.
+		await tab.getByRole('button', { name: /^VPN Gate 出口/ }).click();
+		const gate = page.getByRole('dialog', { name: 'VPN Gate 出口' });
+		await gate.getByText(/不保护隐私/).waitFor();
+		await gate.getByRole('button', { name: '立即刷新' }).click();
+		await gate.getByText('vpn-jp-118', { exact: true }).waitFor();
+		await gate.getByText('在用 3 台', { exact: true }).waitFor();
+		await gate.getByRole('button', { name: '完成' }).click();
+		await gate.waitFor({ state: 'detached' });
+		// A network: its key is kept apart from the plan.
+		await tab.getByRole('button', { name: '添加网络…' }).click();
+		const mesh = page.getByRole('dialog', { name: '添加网络' });
+		await mesh.getByLabel('名称', { exact: true }).fill('家里');
+		await mesh.getByLabel('授权密钥').fill('tskey-auth-abc');
+		await mesh.getByRole('button', { name: '添加', exact: true }).click();
+		await mesh.waitFor({ state: 'detached' });
+		const net = (await policy()).mesh[0];
+		assert.deepEqual([net.name, net.kind, net.hostname], ['家里', 'tailscale', 'openwrt']);
+		assert.equal(JSON.stringify(net).includes('tskey'), false, 'the key stays out of the plan');
+		assert.ok((await page.evaluate(() => window.model.controls.exitWrites)).includes('mesh_secret'));
+		await tab.getByRole('button', { name: /^家里/ }).waitFor();
+		// The plan's networks and exits are ways out for its rules.
+		await go(page, '首页');
+		await go(page, '规则');
+		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: '规则' }).click();
+		await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).click();
+		const heads2 = await page.getByRole('dialog', { name: '添加规则' }).getByRole('combobox', { name: '去向' }).locator('optgroup').evaluateAll((els) => els.map((el) => el.label));
+		assert.deepEqual(heads2, ['策略组', '地区', '组网', '链式出口']);
+		await page.keyboard.press('Escape');
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
+// 设置 › 故障与恢复 exports the diagnostics; 备份与恢复 exports a file and restores one, merging or
+// replacing.
+async function checkBackup(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await page.goto(base + '/#settings');
+		await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+		const diagnostics = page.locator('.ow-kv').filter({ hasText: '诊断信息' });
+		const [report] = await Promise.all([page.waitForEvent('download'), diagnostics.getByRole('button', { name: '导出…' }).click()]);
+		assert.equal(report.suggestedFilename(), 'openweir-diagnostics.json');
+		assert.equal(await page.getByRole('button', { name: '导出诊断' }).count(), 0);
+		const backupRow = page.locator('.ow-kv').filter({ hasText: '导出到文件' });
+		await backupRow.getByRole('button', { name: '导出…' }).click();
+		const exporting = page.getByRole('dialog', { name: '导出到文件' });
+		await exporting.getByText('不含服务商的登录凭据、组网密钥和 WARP 账户', { exact: false }).waitFor();
+		const [file] = await Promise.all([page.waitForEvent('download'), exporting.getByRole('button', { name: '导出', exact: true }).click()]);
+		assert.match(file.suggestedFilename(), /^openweir-backup-\d{4}-\d{2}-\d{2}\.json$/);
+		const backup = JSON.parse(await fs.readFile(await file.path(), 'utf8'));
+		assert.equal(backup.format, 'openweir-backup');
+		assert.equal(backup.policy.rules.length, 3);
+		assert.ok(backup.subscriptions.every((x) => x.kind === 'external' && !('token' in x)), 'no sign-in in the backup');
+		// A file that is not a backup is named so, and 恢复 waits.
+		const restoreRow = page.locator('.ow-kv').filter({ hasText: '从文件恢复' });
+		const [chooser] = await Promise.all([page.waitForEvent('filechooser'), restoreRow.getByRole('button', { name: '恢复…' }).click()]);
+		await chooser.setFiles({ name: 'notes.json', mimeType: 'application/json', buffer: Buffer.from('{"notes":1}') });
+		const restoring = page.getByRole('dialog', { name: '从文件恢复' });
+		await restoring.getByText('这不是 OpenWeir 的备份文件', { exact: true }).waitFor();
+		assert.ok(await restoring.getByRole('button', { name: '恢复', exact: true }).isDisabled());
+		// A backup merges: what the router lacks is added, the newer change wins.
+		backup.subscriptions.push({ id: 'src-old', kind: 'external', name: '新订阅', url: 'https://sub.example.org/new' });
+		backup.policy.plans = [{ id: 'plan-b', name: '备份方案' }];
+		const [again] = await Promise.all([page.waitForEvent('filechooser'), restoring.getByRole('button', { name: '更换' }).click()]);
+		await again.setFiles({ name: 'openweir-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+		await restoring.getByText(/4 份订阅、2 套方案/).waitFor();
+		assert.ok(await restoring.getByRole('radio', { name: /^合并/ }).isChecked());
+		await restoring.getByRole('radio', { name: /^替换/ }).check();
+		await restoring.getByRole('button', { name: '恢复', exact: true }).click();
+		const replacing = page.getByRole('dialog', { name: '替换现在的内容？' });
+		await replacing.getByText(/无法找回；服务商账户要重新登录/).waitFor();
+		assert.ok(await replacing.getByRole('button', { name: '替换', exact: true }).evaluate((el) => el.classList.contains('ow-danger')), 'replacing is red');
+		await replacing.getByRole('button', { name: '取消' }).click();
+		await restoring.getByRole('radio', { name: /^合并/ }).check();
+		await restoring.getByRole('button', { name: '恢复', exact: true }).click();
+		await restoring.waitFor({ state: 'detached' });
+		await page.locator('.ow-toast').filter({ hasText: '已从文件恢复' }).waitFor();
+		assert.equal(await page.evaluate(() => window.model.sources.find((s) => s.name === '新订阅')?.kind), 'external', 'a subscription the router lacked is added');
+		assert.ok((await page.evaluate(() => window.model.saved.policy.plans || [])).some((x) => x.id === 'plan-b'), 'a plan the router lacked is added');
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
 const base = 'http://127.0.0.1:' + server.address().port;
 try {
 	for (const [width, height] of [
@@ -1337,8 +1775,8 @@ try {
 		await page.screenshot({ path: path.join(output, 'onboarding-imported-' + width + '.png') });
 		await setup.getByRole('button', { name: '稍后' }).click();
 		await setup.waitFor({ state: 'hidden' });
-		// Back on the home page the subscription is named in its summary, and the card offers 快速连接.
-		await page.locator('.ow-summary-card').getByText('订阅 · router-fixture').waitFor();
+		// Back on the home page the subscription heads the panel, and the card offers 快速连接.
+		await page.locator('.ow-panel-title').getByText('router-fixture', { exact: true }).waitFor();
 		await actionShows(page, '快速连接');
 		assert.equal(await page.evaluate(() => window.model.trace.includes('source')), false, 'first file uses backend default');
 		await checkAccountSelection(page, base);
@@ -1347,16 +1785,19 @@ try {
 		await checkAccountSelection(page, base, { existing: true });
 		await page.goto(base + '/#settings');
 		await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
-		// The environment is checked as its dialog opens, row by row; 完成 closes it.
-		const inspect = page.getByRole('button', { name: '检查运行环境' });
-		const firewall = page.getByRole('dialog', { name: '运行环境' });
-		await inspect.click();
-		await firewall.getByText('上次检查 刚刚').waitFor();
-		// TProxy, TUN and DNS takeover each read 可用 as a badge.
-		assert.equal(await firewall.getByText('可用', { exact: true }).count(), 3);
-		assert.doesNotMatch(await firewall.innerText(), /需要处理|软件包/);
-		await firewall.getByRole('button', { name: '完成' }).click();
-		await firewall.waitFor({ state: 'detached' });
+		// 检查 runs as the page opens: the environment, the core, DNS and the sites, each with its result.
+		const checking = page.getByRole('region', { name: '检查' });
+		const checkRow = (title) => checking.locator('.ow-kv').filter({ has: page.locator('.ow-label > span', { hasText: new RegExp('^' + title + '$') }) });
+		await checkRow('访问网站').getByText('百度 32 ms · Google 138 ms · YouTube 152 ms · GitHub 超时', { exact: true }).waitFor();
+		await checkRow('访问网站').getByText('1 个超时', { exact: true }).waitFor();
+		await checkRow('运行环境').getByText('正常', { exact: true }).waitFor();
+		await checkRow('内核').getByText('运行中', { exact: true }).waitFor();
+		await checkRow('DNS').getByText('解析 4 ms', { exact: true }).waitFor();
+		await checking.getByText('刚刚', { exact: true }).waitFor();
+		const healthChecks = () => page.evaluate(() => window.model.trace.filter((m) => m === 'health_check').length);
+		const ran = await healthChecks();
+		assert.ok(ran >= 1, 'the check runs as the page opens');
+		// An environment that needs work says so; 查看 opens its details, checked as the dialog opens.
 		await page.evaluate(() => {
 			window.model.controls.environment = {
 				firewall_tproxy: false,
@@ -1365,6 +1806,11 @@ try {
 				firewall_packages: ['kmod-nft-tproxy', 'nslookup', 'ip-tiny / ip-full'],
 			};
 		});
+		await checking.getByRole('button', { name: '重新检查' }).click();
+		await page.waitForFunction((n) => window.model.trace.filter((m) => m === 'health_check').length > n, ran);
+		await checkRow('运行环境').getByText('需要处理', { exact: true }).waitFor();
+		const inspect = checkRow('运行环境').getByRole('button', { name: '查看' });
+		const firewall = page.getByRole('dialog', { name: '运行环境' });
 		await inspect.click();
 		await firewall.getByText('需要处理', { exact: true }).waitFor();
 		assert.match(await firewall.innerText(), /dnsmasq 实例 lan · 存在 OpenWeir 无法自动接管的默认上游/);
@@ -1379,14 +1825,12 @@ try {
 		await page.evaluate(() => { delete window.model.controls.fail; delete window.model.controls.environment; });
 		await envStatus.getByRole('button', { name: '重试' }).click();
 		await firewall.getByText('上次检查 刚刚').waitFor();
-		await page.keyboard.press('Escape');
+		// TProxy, TUN and DNS takeover each read 可用 as a badge.
+		assert.equal(await firewall.getByText('可用', { exact: true }).count(), 3);
+		assert.doesNotMatch(await firewall.innerText(), /需要处理|软件包/);
+		await firewall.getByRole('button', { name: '完成' }).click();
+		await firewall.waitFor({ state: 'detached' });
 		assert.equal(await page.locator('dialog[open]').count(), 0);
-		// Without TProxy or TUN the environment is not ready, the same test the setup uses.
-		await page.evaluate(() => { window.model.controls.environment = { firewall_tproxy: false, firewall_tun: false }; });
-		await go(page, '首页');
-		await go(page, '设置');
-		await page.locator('.ow-kv').filter({ hasText: '防火墙' }).getByText(/需要处理$/).waitFor();
-		await page.evaluate(() => delete window.model.controls.environment);
 		await go(page, '首页');
 		await go(page, '设置');
 		const fallbackLabel = '代理无响应时回退直连';
@@ -1479,14 +1923,8 @@ try {
 		await hours.fill('6');
 		await hours.blur();
 		await page.waitForFunction(async () => (await window.model.rpc('network_preferences')).update_hours === 6);
-		// The connectivity summary checks once a press, each probe in its place.
 		await go(page, '首页');
 		await stateTitle(page, '全屋已保护').waitFor();
-		const checks = page.locator('.ow-checks-card');
-		await checks.getByRole('button', { name: '检测', exact: true }).click();
-		for (const [probe, value] of [['baidu', '32 ms'], ['google', '138 ms'], ['youtube', '152 ms'], ['github', '超时']])
-			await checks.locator('[data-probe="' + probe + '"] em').filter({ hasText: new RegExp('^' + value + '$') }).waitFor();
-		await checks.getByText('连通性 · 刚刚').waitFor();
 		// The running core supports URL probes. Exercise cancellation before completing another batch.
 		const panel = page.getByRole('complementary', { name: '策略组与节点' });
 		const runningBatch = panel.getByRole('button', { name: '测速', exact: true });
@@ -1504,13 +1942,22 @@ try {
 			fixed = (await hero.boundingBox()).height;
 		await page.screenshot({ path: path.join(output, 'home-' + width + '.png'), fullPage: true });
 		await actionShows(page, '断开', { danger: true });
+		// Over the switch, this session's traffic and how fast it moves now; at the top right, the
+		// period's use of the plan, except on a phone. One status line, without the mode and devices.
+		const session = page.locator('.ow-map-today');
+		assert.equal(await session.locator('strong').textContent(), '本次 17.3 GB');
+		assert.equal(await session.locator('small').textContent(), '↓ 36.4 MB/s · ↑ 2 MB/s');
+		const usage = page.locator('.ow-map-usage');
+		if (width > 650) {
+			assert.equal(await usage.locator('strong').textContent(), '42 / 200 GB');
+			await usage.getByText('本期流量', { exact: true }).waitFor();
+		} else assert.ok(await usage.isHidden(), 'no usage card on a phone');
+		assert.equal(await page.locator('.ow-summary, .ow-map-stats').count(), 0, 'no summary cards or traffic figures');
+		assert.doesNotMatch(await page.locator('.ow-map-status').innerText(), /智能模式|台设备经过代理/, 'no second status line');
 		const modes = page.getByRole('group', { name: '代理模式' });
 		await modes.getByRole('button', { name: '直连', exact: true }).click();
 		await stateTitle(page, '直连模式').waitFor();
-		// Over the switch, the whole house's traffic today, whatever the mode.
-		const day = page.locator('.ow-map-today');
-		assert.equal(await day.locator('strong').textContent(), '今日 6.8 GB');
-		assert.equal(await day.locator('small').textContent(), '↓ 6.5 GB · ↑ 307.2 MB · 在线 2 台');
+		assert.ok(await session.isHidden(), 'the session row waits while the proxy carries nothing');
 		await actionShows(page, '断开', { danger: true });
 		await modes.getByRole('button', { name: '智能', exact: true }).click();
 		await stateTitle(page, '全屋已保护').waitFor();
@@ -1650,37 +2097,41 @@ try {
 		await use.getByRole('button', { name: '设为当前' }).click();
 		await page.waitForFunction(() => window.model.saved.source === 'p1');
 		await page.locator('.ow-toast').filter({ hasText: '已设为当前订阅' }).waitFor();
+		// The subscription in use cannot be removed: its menu says so.
+		await rowMore(sourceRow(page, '外部订阅')).click();
+		const inUse = page.getByRole('menu').getByRole('menuitem', { name: /^移除…/ });
+		assert.equal(await inUse.getAttribute('aria-disabled'), 'true');
+		await inUse.getByText('使用中').waitFor();
+		await page.keyboard.press('Escape');
+		// A provider's subscriptions are on 账号.
+		assert.equal(await sourceRow(page, '标准套餐').count(), 0, 'no provider subscription on 订阅');
+		await go(page, '账号');
 		await choose(page, rowMore(sourceRow(page, '标准套餐')), '设为当前订阅…');
 		await page.getByRole('dialog', { name: '改用「示例服务商 · 标准套餐」？' }).getByRole('button', { name: '设为当前' }).click();
 		await page.waitForFunction(() => window.model.saved.source === 'p0');
-		for (const name of ['订阅', '规则', '活动', '日志']) {
+		for (const name of ['订阅', '账号', '规则', '活动', '日志']) {
 			if (name === '日志') await tab(page, '日志');
 			else await go(page, name);
 			if (name === '订阅') {
-				// Subscriptions sit under their kinds: the provider's account, links, then files.
+				// Subscriptions without an account sit under their kinds: links, files, then the overrides.
 				const kinds = await page.locator('.ow-source-group').evaluateAll((groups) => groups.map((group) =>
-					[group.querySelector('.ow-source-group-head > strong').textContent, [...group.querySelectorAll('.ow-source-row')].map((row) => row.dataset.kind)]));
+					[group.querySelector('.ow-source-group-head > strong').textContent, [...group.querySelectorAll('.ow-source-row')].map((row) => row.dataset.kind || '')]));
 				assert.deepEqual(kinds, [
-					['示例服务商', ['platform']],
 					['链接订阅', ['external', 'external', 'external']],
 					['本地文件', ['file']],
+					['覆写', ['']],
 				], 'subscription kinds');
+				await page.locator('.ow-page-foot').getByText(/^服务商的订阅在账号页/).waitFor();
 				// A row has one button for the next step and ⋯ for the rest; a file imports again.
 				const fileRow = sourceRow(page, '离线配置');
 				assert.equal(await rowAction(fileRow).textContent(), '重新导入…');
-				assert.deepEqual(await page.locator('.ow-source-row').evaluateAll((rows) => rows.map((row) => row.querySelectorAll('.ow-actions > button').length)), [2, 2, 2, 2, 2]);
-				// The row in use cannot be removed: its menu says so.
-				await rowMore(sourceRow(page, '标准套餐')).click();
-				const inUse = page.getByRole('menu').getByRole('menuitem', { name: /^移除此套餐…/ });
-				assert.equal(await inUse.getAttribute('aria-disabled'), 'true');
-				await inUse.getByText('使用中').waitFor();
-				await page.keyboard.press('Escape');
+				assert.deepEqual(await page.locator('.ow-source-row').evaluateAll((rows) => rows.map((row) => row.querySelectorAll('.ow-actions > button').length)), [2, 2, 2, 2, 1]);
 				// Every row's buttons are described by its subscription's name.
 				const described = await page.locator('.ow-source-row').evaluateAll((rows) => rows.slice(0, 2).map((row) => {
 					const button = row.querySelector('.ow-actions > button');
 					return (button.getAttribute('aria-describedby') || '').split(/\s+/).map((id) => document.getElementById(id)?.textContent).join(' ');
 				}));
-				assert.deepEqual(described, ['标准套餐', '外部订阅'], 'row buttons are described by their subscription');
+				assert.deepEqual(described, ['外部订阅', '家庭套餐'], 'row buttons are described by their subscription');
 				const clockProblem = sourceRow(page, '备用订阅');
 				await clockProblem.getByText(/证书尚未生效.*1970-01-02.*2026-01-01.*2027-01-01.*UTC/).waitFor();
 				await clockProblem.getByText('更新失败', { exact: true }).waitFor();
@@ -1736,6 +2187,8 @@ try {
 				assert.equal(await page.locator('dialog[open]').count(), 0, 'the reason stays on the row');
 				await whySummary.click();
 				await blocked.locator('.ow-source-status details p').filter({ hasText: '新版本没有分流规则和策略组' }).waitFor();
+				// The provider's subscription, on 账号.
+				await go(page, '账号');
 				const account = sourceRow(page, '标准套餐');
 				await account.getByText('1 条导入提醒', { exact: true }).click();
 				const aggregate = account.locator('details[open] p');
@@ -1755,8 +2208,8 @@ try {
 				await page.waitForFunction(() => !document.querySelector('.ow-source-row button[aria-busy]'));
 				assert.ok(await page.locator('.ow-alert').isHidden(), 'the row failure is not repeated above the page');
 				await go(page, '首页');
-				await go(page, '订阅');
-				await account.getByText(/规则提供方 · geosite-cn\.mrs · 返回 HTTP 404，已保留上次配置/).waitFor();
+				await go(page, '账号');
+				await account.getByText(/规则提供方 · geosite-cn\.mrs · 返回 HTTP 404，(已保留上次配置|正在用 .+ 的版本)/).waitFor();
 				assert.equal(await rowAction(account).textContent(), '重试');
 				await page.evaluate(() => { window.model.controls.providerFailure = 'invalid_rule_provider'; });
 				await rowAction(account).click();
@@ -1779,19 +2232,39 @@ try {
 				await partial.getByRole('button', { name: '保留其余分流并应用' }).click();
 				await partial.waitFor({ state: 'detached' });
 				await page.waitForFunction(() => window.model.controls.partialReview === false);
+				await account.getByText(/4 个节点 · 已用 42 GB \/ 200 GB/).waitFor();
+				assert.equal(await account.getAttribute('data-kind'), 'platform');
+				// A provider's subscription keeps its own name and link: its menu has no 编辑… and no 移除.
+				await rowMore(account).click();
+				assert.equal(await page.getByRole('menu').getByRole('menuitem', { name: /^(编辑…|移除)/ }).count(), 0);
+				await page.keyboard.press('Escape');
+				// Signing out sits on the account's head, and says what goes and what is used instead.
+				const leave = page.getByRole('region', { name: '示例服务商' }).locator('.ow-account-head').getByRole('button', { name: '示例服务商 账户的操作' });
+				await leave.focus();
+				await page.keyboard.press('Enter');
+				await page.getByRole('menuitem', { name: '退出登录…' }).click();
+				const confirm = page.getByRole('dialog', { name: '退出「示例服务商」？' });
+				await placed(confirm, viewport, 400);
+				const said = await confirm.locator('#' + await confirm.getAttribute('aria-describedby')).textContent();
+				assert.match(said, /^这个账户的 1 份订阅和登录凭据会从路由器上移除，无法找回；现在用的「标准套餐」(会换成「.+」|移除后没有可用的订阅)。重新登录可以再取回。$/, said);
+				assert.ok(await confirm.getByRole('button', { name: '退出登录' }).evaluate((el) => el.classList.contains('ow-danger')), 'what cannot be had back is red');
+				await page.keyboard.press('Escape');
+				await confirm.waitFor({ state: 'detached' });
+				assert.ok(await leave.evaluate((el) => el === document.activeElement), 'escape returns to the account\'s ⋯');
+				await go(page, '订阅');
 
 				// 全部更新 counts what it has updated, two at a time.
 				const everything = page.locator('.ow-page-head').getByRole('button', { name: /^(全部更新|更新中 \d+ \/ \d+)$/ });
 				const before = await page.evaluate(() => window.model.trace.filter((m) => m === 'subscription_write').length);
 				await everything.click();
-				await page.waitForFunction((n) => window.model.trace.filter((m) => m === 'subscription_write').length === n + 4, before);
+				await page.waitForFunction((n) => window.model.trace.filter((m) => m === 'subscription_write').length === n + 3, before);
 				await page.waitForFunction(() => document.querySelector('.ow-main[aria-busy=false]') && ![...document.querySelectorAll('.ow-page-head button')].some((el) => el.hasAttribute('aria-busy')));
 				assert.equal(await page.evaluate(() => window.model.maxRefreshTasks), 2);
 				// What failed ends in a warning under the head, with the reasons and 重试 for those alone.
 				await page.evaluate(() => { window.model.controls.failRefresh = true; });
 				await everything.click();
 				const summary = page.locator('.ow-sources-page > .ow-banner[data-tone="warning"]');
-				await summary.filter({ hasText: /^已更新 3 个订阅，1 个没有更新：标准套餐（.+）/ }).waitFor();
+				await summary.filter({ hasText: /^已更新 2 个订阅，1 个没有更新：.+（.+）/ }).waitFor();
 				assert.ok(await page.locator('.ow-alert').isHidden(), 'no alert above the page');
 				const writes = () => page.evaluate(() => window.model.trace.filter((m) => m === 'subscription_write').length);
 				const retried = await writes();
@@ -1799,24 +2272,7 @@ try {
 				await summary.waitFor({ state: 'detached' });
 				assert.equal(await writes(), retried + 1, '重试 updates only what failed');
 
-				await account.getByText(/4 个节点 · 已用 42 GB \/ 200 GB/).waitFor();
-				assert.equal(await account.getAttribute('data-kind'), 'platform');
-				await choose(page, rowMore(account), '编辑…');
 				const edit = page.getByRole('dialog', { name: '编辑订阅' });
-				assert.equal(await edit.getByRole('combobox', { name: '订阅请求 UA' }).count(), 0);
-				await edit.getByRole('button', { name: '保存', exact: true }).click();
-				await edit.waitFor({ state: 'hidden' });
-				// Signing out sits on the account, outside its plans.
-				const leave = page.locator('.ow-source-group').filter({ hasText: '服务商账户' }).locator('.ow-source-group-head').getByRole('button', { name: '示例服务商 账户的操作' });
-				await leave.focus();
-				await page.keyboard.press('Enter');
-				await page.getByRole('menuitem', { name: '退出账户…' }).click();
-				const confirm = page.getByRole('dialog', { name: '退出「示例服务商」账户？' });
-				await placed(confirm, viewport, 400);
-				assert.ok(await confirm.getByRole('button', { name: '退出账户' }).evaluate((el) => el.classList.contains('ow-danger')), 'what cannot be had back is red');
-				await page.keyboard.press('Escape');
-				await confirm.waitFor({ state: 'detached' });
-				assert.ok(await leave.evaluate((el) => el === document.activeElement), 'escape returns to the account\'s ⋯');
 				await page.evaluate(() => { window.model.controls.longRefresh = true; });
 				const external = sourceRow(page, '外部订阅');
 				assert.equal(await external.getAttribute('data-kind'), 'external');
@@ -1841,47 +2297,9 @@ try {
 				assert.equal(await address.inputValue(), 'https://fixture.invalid/replacement');
 				await page.keyboard.press('Escape');
 				await edit.waitFor({ state: 'detached' });
-				// A routing choice is saved with the update read with it. Switched and then put off at
-				// its confirmation, the subscription keeps the routing it uses, and the editor shows that.
+				// Which rules route is chosen on 规则, not per subscription: the editor has no routing choice.
 				await choose(page, rowMore(external), '编辑…');
-				const routing = edit.getByRole('group', { name: '分流规则', exact: true });
-				const routingValue = () => routing.locator('[aria-pressed="true"]').getAttribute('data-value');
-				assert.equal(await routingValue(), '');
-				await routing.getByRole('button', { name: '内置规则' }).click();
-				await edit.getByRole('button', { name: '保存', exact: true }).click();
-				const routingReview = page.getByRole('dialog', { name: '确认订阅变更' });
-				await routingReview.getByText('会移除原有的拦截规则', { exact: true }).waitFor();
-				assert.equal(await page.locator('dialog[open]').count(), 1, 'the review takes the editor\'s place');
-				await routingReview.getByRole('button', { name: '稍后', exact: true }).click();
-				await routingReview.waitFor({ state: 'detached' });
-				await edit.locator('button[type="submit"]:not([aria-busy])').waitFor();
-				assert.equal(await routingValue(), '', 'a cancelled switch leaves the editor on the routing in use');
-				await page.keyboard.press('Escape');
-				await edit.waitFor({ state: 'detached' });
-				const keptRow = await external.elementHandle();
-				await go(page, '首页');
-				await page.waitForFunction((row) => !row.isConnected, keptRow);
-				await go(page, '订阅');
-				await choose(page, rowMore(external), '编辑…');
-				assert.equal(await routingValue(), '', 'a cancelled switch is not saved');
-				// Confirmed but still refused, the update leaves the editor open.
-				await page.evaluate(() => { window.model.controls.blockConfirmed = true; });
-				await routing.getByRole('button', { name: '内置规则' }).click();
-				await edit.getByRole('button', { name: '保存', exact: true }).click();
-				await routingReview.getByRole('button', { name: '应用此版本', exact: true }).click();
-				const refused = page.getByRole('dialog', { name: '已保留上次配置' });
-				await refused.getByRole('button', { name: '返回' }).click();
-				await edit.locator('button[type="submit"]:not([aria-busy])').waitFor();
-				assert.equal(await page.locator('dialog[open]').count(), 1, 'a refused version keeps the editor open');
-				// Applied, the switch is saved with its update.
-				await routing.getByRole('button', { name: '内置规则' }).click();
-				const switchedRow = await external.elementHandle();
-				await edit.getByRole('button', { name: '保存', exact: true }).click();
-				await routingReview.getByRole('button', { name: '应用此版本', exact: true }).click();
-				await edit.waitFor({ state: 'detached' });
-				await page.waitForFunction((row) => !row.isConnected, switchedRow);
-				await choose(page, rowMore(external), '编辑…');
-				assert.equal(await routingValue(), 'template', 'an applied switch is saved');
+				assert.equal(await edit.getByRole('group', { name: '分流规则' }).count(), 0, 'no routing choice in the editor');
 				await page.keyboard.press('Escape');
 				await edit.waitFor({ state: 'detached' });
 				// Updated from its row, a version the router keeps back opens its review on the row.
@@ -1890,29 +2308,12 @@ try {
 				await external.locator('.ow-source-status details summary').filter({ hasText: '已保留上次配置' }).click();
 				await external.getByText('测试节点 24 · 这条规则无法转换为内核规则').waitFor();
 				assert.equal(await page.locator('dialog[open]').count(), 0, 'the review stays on the row');
-				// A file is not downloaded again: a new routing choice asks for the file, which is imported
-				// again with it.
-				const offline = sourceRow(page, '离线配置');
-				await choose(page, rowMore(offline), '编辑…');
-				const offlineFile = edit.getByLabel('选择配置文件');
-				await routing.waitFor();
-				assert.ok(await offlineFile.isHidden(), 'the routing in use needs no file');
-				await routing.getByRole('button', { name: '内置规则' }).click();
-				await offlineFile.waitFor();
-				assert.ok(await offlineFile.evaluate((el) => el.required && !el.disabled), 'a new routing choice requires the file');
-				await offlineFile.setInputFiles({ name: 'offline.yaml', mimeType: 'text/plain', buffer: Buffer.from('proxies: []\n') });
-				const offlineRow = await offline.elementHandle();
-				await edit.getByRole('button', { name: '保存', exact: true }).click();
-				await routingReview.getByRole('button', { name: '应用此版本', exact: true }).click();
-				await edit.waitFor({ state: 'detached' });
-				await page.waitForFunction((row) => !row.isConnected, offlineRow);
-				assert.deepEqual(await page.evaluate(() => window.model.refreshes.filter((r) => r.source === 'p4')), [
-					{ source: 'p4', content: 'proxies: []\n', rules: 'template' },
-					{ source: 'p4', content: 'proxies: []\n', confirm: 'routing', rules: 'template' },
-				], 'the file goes with the routing choice');
-				// 添加 is a menu of the ways in; each opens its own dialog.
-				await choose(page, page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }), '添加订阅链接…');
-				const linkDialog = page.getByRole('dialog', { name: '添加订阅链接' });
+				// 添加 is a menu of the ways in; each opens its own dialog. Signing in to a provider is on 账号.
+				await page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }).click();
+				assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allTextContents(), ['从链接导入…', '导入文件…', '导入节点…']);
+				await page.keyboard.press('Escape');
+				await choose(page, page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }), '从链接导入…');
+				const linkDialog = page.getByRole('dialog', { name: '从链接导入' });
 				await placed(linkDialog, viewport, 480);
 				const ua = linkDialog.getByRole('combobox', { name: '订阅请求 UA' });
 				assert.deepEqual(await ua.locator('option').evaluateAll((items) => items.map((item) => item.value)), [
@@ -1922,8 +2323,8 @@ try {
 				assert.equal(await linkDialog.getByPlaceholder('留空则用订阅名或域名').getAttribute('required'), null);
 				await page.screenshot({ path: path.join(output, 'add-link-' + width + '.png') });
 				await page.keyboard.press('Escape');
-				await choose(page, page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }), '导入配置文件…');
-				const fileDialog = page.getByRole('dialog', { name: '导入配置文件' });
+				await choose(page, page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }), '导入文件…');
+				const fileDialog = page.getByRole('dialog', { name: '导入文件' });
 				assert.ok(await fileDialog.getByRole('button', { name: '导入', exact: true }).isDisabled(), '导入 waits for a file');
 				await fileDialog.getByLabel('选择配置文件').setInputFiles({ name: 'home.yaml', mimeType: 'text/plain', buffer: Buffer.from('proxies: []\n') });
 				await fileDialog.getByText('home.yaml', { exact: true }).waitFor();
@@ -2085,22 +2486,22 @@ try {
 		await checkNotices(browser, base, viewport);
 		assert.deepEqual(errors, []);
 		console.log(
-			width + '×' + height + ' six pages, the setup, fail-open preference and four status transitions, 10 minutes of stable home polling, dialogs, URL/TCP probes, kernel install, notices that outlive their page and isolated clear passed',
+			width + '×' + height + ' seven pages, the setup, inline sign-in, 检查, fail-open preference and four status transitions, 10 minutes of stable home polling, dialogs, URL/TCP probes, kernel install, notices that outlive their page and isolated clear passed',
 		);
 		await page.close();
 	}
 	await checkMiddleWidth(browser, base);
 	console.log('800×900 the rail beside every page, stacked subscription kinds and rule columns passed');
 	await checkNarrowPhone(browser, base);
-	console.log('320×700 six pills in view and whole subscription names passed');
+	console.log('390 and 320 seven pills, the page\'s own in view, and whole subscription names passed');
 	await checkBootstrapWidth(browser, base);
 	console.log('1440×800 and 1280×720 in 940 px: the panel beside the map, nothing scrolls, no window scrollbar, and the home page still until the next one shows passed');
 	await checkWide(browser, base);
-	console.log('2560×1440 summaries in one row, kinds side by side, rule tiles beside a 560 column, device cards and details beside the table passed');
+	console.log('2560×1440 the map filling the screen with its usage card, kinds side by side, rule tiles beside a 560 column, device cards, connection columns that sort and details beside the table passed');
 	await checkTheme(browser, base);
 	console.log('the LuCI theme\'s flag, its colour and the system each set light or dark, in the web apps\' blues, passed');
 	await checkProviderLogo(browser, base);
-	console.log('1280×900 the provider\'s own logo on 首页 and 订阅, its initial without one, passed');
+	console.log('1280×900 the provider\'s own logo on 首页 and 账号, its initial without one, passed');
 	await checkDarkOverview(browser, base);
 	console.log('1280×900 dark home: the red 断开, the frosted panel and legible map card text passed');
 	await checkEnglish(browser, base);
@@ -2108,11 +2509,18 @@ try {
 	await checkMapMoves(browser, base);
 	console.log('1280×900 the map follows a drag on it, names a place under the pointer and goes back to the place passed');
 	await checkRedesign(browser, base);
-	console.log('1280×900 rail, pending count, device ways and records, rule from a connection, hit test, rule editor, test progress, paused follow, repair, local groups, providers and setup connect passed');
+	console.log('1280×900 rail, pending count, device ways and records, rule from a connection, hit test, rule editor, test progress, paused logs, repair, custom groups on 规则, providers already added and setup connect passed');
 	await checkSteadiness(browser, base);
-	console.log('1280×900 the map drawn once, the node cap by region, menus that go with their rows, quick changes kept, refused choices put back, filters kept and the DNS order passed');
+	console.log('1280×900 the map drawn once, whole regions without sort or group menus, menus that go with their rows, quick changes kept, refused choices put back, filters kept and the DNS order passed');
 	await checkInPlace(browser, base);
 	console.log('390 and 1280 scroll and focus kept through redraws, node picks and device traffic in place, current revisions, dialog errors, ages, menus and steps by keyboard passed');
+	await checkRegions(browser, base);
+	await checkAccounts(browser, base);
+	await checkSubscriptions(browser, base);
+	await checkActivity(browser, base);
+	await checkPlans(browser, base);
+	await checkBackup(browser, base);
+	console.log('1280 region chips and flags, 账号 with email codes and two-factor, pasted nodes, overrides, closing and sorting connections, plans, exits, networks, backups and diagnostics passed');
 } finally {
 	await browser.close();
 	await new Promise((resolve) => server.close(resolve));

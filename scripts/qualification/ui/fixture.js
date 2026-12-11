@@ -22,7 +22,9 @@ export function fixture(empty = false, preparing = false) {
 		node_count: 4,
 		group_count: 2,
 		rule_count: 1,
-		...(i === 0 ? { origin: 'https://platform.invalid', notices: [{code:'platform_routing_warnings', at:'1'}], plan: { total: 200 * 2 ** 30, upload: 5 * 2 ** 30, download: 37 * 2 ** 30, expireAt: '2026-12-19' } } : {}),
+		...(i === 0 ? { origin: 'https://platform.invalid', account: 'lin@example.com', updated_at: new Date(Date.now() - 120000).toISOString(), notices: [{code:'platform_routing_warnings', at:'1'}],
+			plan: { id: 1, planName: name, status: 'active', usable: true, total: 200 * 2 ** 30, upload: 5 * 2 ** 30, download: 37 * 2 ** 30, expireAt: '2026-12-19',
+				autoRenew: false, onlineDevices: 2, deviceLimit: 3, resetMode: 'purchase_day', nextResetAt: '2026-12-28' } } : {}),
 		// An automatic refresh got a version the router cannot use.
 		...(i === 1 ? { pending_update: {code:'update_blocked', notices:['routing_disappeared']} } : {}),
 		...(i === 2 ? {
@@ -52,7 +54,7 @@ export function fixture(empty = false, preparing = false) {
 		{ id: 'rule-2', match: { domain: ['mediaassetsdeliverynetworkforstreamingvideosegments.edgecachenodesacrosstheasiapacificregion.originshieldtier.cdn.example.org'] }, target: 'group:watch' },
 		{ id: 'rule-3', match: { ip_cidr: ['192.0.2.0/24'] }, target: '@reject', enabled: false },
 	];
-	const saved = { revision: 5, mode: 'smart', enabled: !empty, source: empty ? '' : 'p0', policy: empty ? {} : { rules: customRules }, choices: {} };
+	const saved = { revision: 5, mode: 'smart', enabled: !empty, source: empty ? '' : 'p0', policy: empty ? { plan_id: 'daily' } : { rules: customRules, plan_id: 'daily', upgraded: true }, choices: {} };
 	const kernel = { target: 'arm64', selected: preparing ? '' : 'openweir-v0.1.3', trust_ready: false };
 	if (preparing) kernel.bootstrap = {id:'initial', action:'kernel/bootstrap', stage:'running'};
 	const installs = [];
@@ -105,13 +107,15 @@ export function fixture(empty = false, preparing = false) {
 				result: 'traffic_observed',
 				download: 412 * 2 ** 20,
 				upload: 3.1 * 2 ** 20,
+				down_rate: 2.1 * 2 ** 20,
+				up_rate: 46 * 2 ** 10,
 			},
 			// The router's rules: a mainland name the proxy must carry, a mainland name, and QUIC
 			// that would leave through the proxy, refused (router config.go).
 			{
 				id: 'c-play', created_at: Date.now(), device: '192.168.1.31', destination: 'play.googleapis.cn:443',
 				chain: [nodes[1].id, 'group:watch'], outbound: nodes[1].id, network: 'tcp',
-				rule: 'RuleSet,openweir-cn-proxied', result: 'traffic_observed', download: 86 * 2 ** 10, upload: 4 * 2 ** 10,
+				rule: 'RuleSet,openweir-cn-proxied', result: 'traffic_observed', download: 86 * 2 ** 10, upload: 4 * 2 ** 10, down_rate: 12 * 2 ** 10,
 			},
 			{
 				id: 'c-cn', created_at: Date.now(), device: '192.168.1.31', destination: 'www.baidu.com:443',
@@ -128,6 +132,8 @@ export function fixture(empty = false, preparing = false) {
 	controls.log = (entry) => { logs = [entry, ...logs]; };
 	// controls.grow(bytes) lets the first connection carry more, as the core reports it.
 	controls.grow = (bytes) => { connections[0] = { ...connections[0], download: connections[0].download + bytes }; };
+	// controls.rate(id, down) sets how fast a connection moves now, as the core's snapshots report it.
+	controls.rate = (id, down) => { connections = connections.map((c) => (c.id === id ? { ...c, down_rate: down } : c)); };
 	// controls.saveElsewhere() changes a setting as another browser would; the pages redraw for it,
 	// while a node picked (a new revision alone) they follow in place.
 	controls.saveElsewhere = () => {
@@ -239,8 +245,11 @@ export function fixture(empty = false, preparing = false) {
 				delete controls.problem;
 				controls.phase = null;
 				return job(r.action === 'rules' ? { repaired: true } : null);
-			case 'source_url':
-				return { ok: true, data: { url: 'https://fixture.invalid/current' } };
+			case 'source_url': {
+				// A pasted source answers with its links.
+				const pasted = sources.find((x) => x.source === r.source && x.pasted);
+				return { ok: true, data: { url: pasted ? pasted.links || '' : 'https://fixture.invalid/current' } };
+			}
 			case 'subscription_read': {
 				const action = r.action;
 				reads.push(action);
@@ -289,19 +298,53 @@ export function fixture(empty = false, preparing = false) {
 			}
 			case 'subscription_write':
 				if (r.action === 'site') return job({ok:true,data:{name:'本地服务商'}});
-				if (r.action === 'login') {
-					const plans = Array.from({length:controls.loginPlans}, (_, i) => ({id:i+1, usable:true, planName:'测试套餐 '+(i+1)}));
+				// How the provider lets people sign in; controls.methods replaces it.
+				if (r.action === 'methods') return job({ok:true,data:controls.methods || {password:true, code:true, username:false, otp_length:6}});
+				if (r.action === 'send_code') {
+					controls.codes = [...(controls.codes || []), r.args.email];
+					return job({ok:true,data:{}});
+				}
+				// controls.twoFactor makes the next sign-in ask for the authenticator's code.
+				if (r.action === 'login' && controls.twoFactor) {
+					controls.twoFactor = false;
+					controls.signIn = r.args;
+					return job({ok:true,data:{two_factor:true}});
+				}
+				if (r.action === 'verify_two_factor' && r.args.code !== '123456') {
+					const refused = job({});
+					tasks.set(refused.task, {stage:'failed', error:'invalid_two_factor_code'});
+					return refused;
+				}
+				if (r.action === 'auto_renew') {
+					const s = sources.find((x) => x.source === r.args.source);
+					s.plan = { ...s.plan, autoRenew: r.args.on };
+					return job({ok:true,data:{plan:s.plan}});
+				}
+				if (r.action === 'account') {
+					controls.accountRefreshes = (controls.accountRefreshes || 0) + 1;
+					return job({ok:true,data:{plans:sources.filter((x) => x.kind === 'platform').map((x) => x.plan), sources:sources.filter((x) => x.kind === 'platform').map((x) => x.source)}});
+				}
+				if (r.action === 'login' || r.action === 'verify_two_factor') {
+					controls.signIn = r.action === 'login' ? r.args : controls.signIn;
+					const plans = Array.from({length:controls.loginPlans}, (_, i) => ({id:i+1, usable:true, status:'active', planName:'测试套餐 '+(i+1), total: 100 * 2 ** 30, upload: 0, download: (i + 1) * 2 ** 30, expireAt: '2027-03-01'}));
 					const ids = plans.map(p=>'account-plan-'+p.id);
 					for(const [i,plan] of plans.entries()) {
-						if(!sources.some(s=>s.source===ids[i])) sources.push({source:ids[i],name:plan.planName,kind:'platform',ready:false});
+						if(!sources.some(s=>s.source===ids[i])) sources.push({source:ids[i],name:'本地服务商 · '+plan.planName,kind:'platform',origin:'https://platform.example',account:controls.signIn?.email || '',plan,ready:false});
 					}
 					return job({ok:true,data:{site:{name:'本地服务商'}, plans, sources:ids}});
 				}
 				if (r.action === 'configure') {
 					controls.configured = r.args.config;
 					// Unnamed, a link takes its host for a name until its own title arrives.
-					const { id, kind, name, url } = r.args.config;
-					sources.push({ source: id, kind, name: name || (url ? new URL(url).hostname : ''), ready: false });
+					const { id, kind, name, url, pasted, links } = r.args.config;
+					sources.push({ source: id, kind, name: name || (url ? new URL(url).hostname : ''), ready: false, ...(pasted ? { pasted, links } : {}) });
+				}
+				// 自动更新 and a pasted source's links are kept with its preferences.
+				if (r.action === 'preferences') {
+					const s = sources.find((x) => x.source === r.args.source);
+					const { manual, links } = r.args.preferences || {};
+					if (s && manual !== undefined) s.manual = manual;
+					if (s && links !== undefined) s.links = links;
 				}
 				// The helper decodes requests strictly. A routing choice is no preference: it comes
 				// with the refresh read with it, and is saved with the update that applies.
@@ -554,6 +597,32 @@ export function fixture(empty = false, preparing = false) {
 				if (r.page === 'logs') logs = [];
 				else connections = [];
 				return { cleared: true };
+			// The chained exits and networks: WARP's device, VPN Gate's list and what the platform allows.
+			case 'exits':
+				return {
+					warp: controls.warp || { registered: false },
+					vpngate: controls.vpngate || { in_use: [], servers: 0 },
+					mesh: Object.fromEntries((saved.policy.mesh || []).map((m) => [m.id, m.kind === 'zerotier' ? { node_id: '8f2a91c3d0' } : {}])),
+					platform: { tailscale: { supported: true }, zerotier: { supported: true }, easytier: controls.easytier || { supported: true } },
+				};
+			case 'exit_write':
+				controls.exitWrites = [...(controls.exitWrites || []), r.action];
+				if (r.action === 'warp_register') {
+					controls.warp = { registered: true, registered_at: '2026-12-03T08:00:00Z', short_id: '4f2c91', protocol: r.args.protocol || 'masque' };
+					return job({ warp: controls.warp });
+				}
+				if (r.action === 'vpngate_refresh') {
+					controls.vpngate = { fetched_at: new Date().toISOString(), countries: ['JP', 'KR', 'US', 'TH'], servers: 120,
+						in_use: [{ name: 'vpn-jp-118', country: 'JP', ping: 42 }, { name: 'vpn-jp-204', country: 'JP', ping: 57 }, { name: 'vpn-kr-031', country: 'KR', ping: 88 }] };
+					return job({ vpngate: controls.vpngate });
+				}
+				return { saved: true };
+			// The core closes one connection, or all it relays; their records end there.
+			case 'close_connections':
+				if (phase() !== 'running') throw Error('core is not running');
+				controls.closed = [...(controls.closed || []), r.id || '*'];
+				connections = connections.map((c) => (!r.id || c.id === r.id) && !c.closed_at && c.result !== 'failed' && c.outbound !== '@reject' ? { ...c, closed_at: Date.now(), up_rate: 0, down_rate: 0 } : c);
+				return { closed: true };
 			case 'task':
 				refreshTasks.delete(r.task);
 				return tasks.get(r.task);
