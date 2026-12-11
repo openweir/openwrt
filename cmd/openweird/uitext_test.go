@@ -76,7 +76,7 @@ var emitters = []emitter{
 }
 
 // The manager's packages, whose errors reach the page.
-var shownPackages = []string{"cmd/openweird", "internal/router", "internal/control"}
+var shownPackages = []string{"cmd/openweird", "internal/router", "internal/control", "internal/exits"}
 
 // The subscription helper reports these packages' errors as codes (subscriptioncli.code): a
 // snake_case error as it is, an English one with underscores for its spaces.

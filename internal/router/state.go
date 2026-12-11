@@ -22,9 +22,13 @@ type Intent struct {
 	Source   string                       `json:"source,omitempty"`
 	Policy   Policy                       `json:"policy,omitempty"`
 	Choices  map[string]map[string]string `json:"choices,omitempty"`
+	SavedAt  int64                        `json:"saved_at,omitempty"`
 }
 
-func initial() Intent { return Intent{Schema: 1, Mode: "smart"} }
+// DefaultPlan is the plan every router starts with, and older releases' custom rules and groups move into.
+const DefaultPlan = "daily"
+
+func initial() Intent { return Intent{Schema: 1, Mode: "smart", Policy: Policy{PlanID: DefaultPlan}} }
 func (s Intent) clone() Intent {
 	r := s
 	r.Choices = make(map[string]map[string]string, len(s.Choices))
@@ -78,6 +82,9 @@ func decodeIntent(b []byte) (Intent, error) {
 	var v Intent
 	if e := json.Unmarshal(b, &v); e != nil || !validMode(v.Mode) {
 		return Intent{}, ErrNotReady
+	}
+	if v.Policy.PlanID == "" {
+		v.Policy.PlanID, v.Policy.Upgraded = DefaultPlan, true
 	}
 	return v, nil
 }

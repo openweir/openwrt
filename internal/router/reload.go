@@ -25,6 +25,7 @@ type applied struct {
 	tag            string
 	routing        string   // what decides each connection's route; see routingKey
 	config         [32]byte // digest of the configuration the core is running
+	mesh           string   // the networks it runs; see meshKey
 }
 
 // routingKey covers the choices that decide where a connection goes: the mode, the
@@ -33,13 +34,19 @@ type applied struct {
 // survive periodic updates of its nodes, plan and traffic. Group choices are applied by
 // Select, which closes only the connections through that group.
 func routingKey(i Intent, p subscription.Profile) string {
+	i = i.effective()
 	b, _ := json.Marshal(struct {
 		Mode, Source, Routing string
 		DefaultDirect         bool
 		Groups                []LocalGroup
 		Devices               []DeviceRule
 		Rules                 []CustomRule
-	}{i.Mode, i.Source, profileRouting(p), i.Policy.DefaultDirect, i.Policy.Groups, i.Policy.Devices, i.Policy.Rules})
+		Hidden                []string
+		Exits                 *Exits
+		Mesh                  []Mesh
+		Override              string
+		Overrides             map[string]string
+	}{i.Mode, i.Source, profileRouting(p), i.Policy.DefaultDirect, i.Policy.Groups, i.Policy.Devices, i.Policy.Rules, i.Policy.Hidden, i.Policy.Exits, i.Policy.Mesh, i.Policy.Override, i.Policy.Overrides})
 	return string(b)
 }
 
@@ -89,7 +96,7 @@ func (s *System) remember(i Intent, n Network, p subscription.Profile, tag strin
 		s.applied = nil
 		return
 	}
-	s.applied = &applied{networkKey(i, n), guard, tag, routing, sha256.Sum256(config)}
+	s.applied = &applied{networkKey(i, n), guard, tag, routing, sha256.Sum256(config), meshKey(i)}
 }
 
 // Reload swaps the core configuration in place when the listeners, firewall
@@ -111,7 +118,7 @@ func (s *System) Reload(ctx context.Context, i Intent) error {
 	if e != nil {
 		return e
 	}
-	if networkKey(i, n) != last.network || guard != last.guard {
+	if networkKey(i, n) != last.network || guard != last.guard || meshKey(i) != last.mesh {
 		return ErrNeedsRestart
 	}
 	var st kernel.Status

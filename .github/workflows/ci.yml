@@ -118,6 +118,7 @@ jobs:
           chmod 755 "$RUNNER_TEMP/mihomo"
           "$RUNNER_TEMP/mihomo" -v
           (cd internal/router && OPENWEIR_DIAGNOSTIC_CORE="$RUNNER_TEMP/mihomo" go test -count=1 -v -run '^TestMihomoChecksManagedModes$' .)
+          (cd internal/exits && OPENWEIR_DIAGNOSTIC_CORE="$RUNNER_TEMP/mihomo" go test -count=1 -v -run '^TestMihomoBuildsTheOutbounds$' .)
           go test -c -o "$RUNNER_TEMP/router.test" ./internal/router
           go test -c -o "$RUNNER_TEMP/control.test" ./internal/control
           sudo unshare --net sh -ec '

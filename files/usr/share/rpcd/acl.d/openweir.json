@@ -23,7 +23,8 @@
           "task",
           "subscription_read",
           "kernel_read",
-          "conflicts"
+          "conflicts",
+          "exits"
         ]
       }
     },
@@ -44,6 +45,8 @@
           "policy",
           "select_node",
           "clear",
+          "close_connections",
+          "exit_write",
           "subscription_write",
           "source_url",
           "kernel_write"

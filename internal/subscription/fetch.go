@@ -39,6 +39,11 @@ type Source struct {
 	AllowLocalFallback bool              `json:"allow_local_fallback,omitempty"`
 	// Rules is the source's routing choice: RoutingOwn or RoutingTemplate.
 	Rules string `json:"rules,omitempty"`
+	// Pasted marks a file of share links pasted on the page (导入节点), and Links keeps them, for more.
+	Pasted bool   `json:"pasted,omitempty"`
+	Links  string `json:"links,omitempty"`
+	// Manual turns its automatic updates off (自动更新).
+	Manual bool `json:"manual,omitempty"`
 }
 
 const defaultSubscriptionUserAgent = "clash"
@@ -98,13 +103,13 @@ func (s Source) validate() error {
 	}
 	switch s.Kind {
 	case "external":
-		if s.Token != "" || s.Origin != "" || s.PlanID != 0 || s.UserID != "" || s.Account != "" {
+		if s.Token != "" || s.Origin != "" || s.PlanID != 0 || s.UserID != "" || s.Account != "" || s.Pasted || s.Links != "" {
 			return errors.New("invalid_external_source")
 		}
 		_, e := webURL(s.URL, false)
 		return e
 	case "file":
-		if s.URL != "" || s.Token != "" || s.Origin != "" || s.UserID != "" || s.PlanID != 0 || s.Account != "" {
+		if s.URL != "" || s.Token != "" || s.Origin != "" || s.UserID != "" || s.PlanID != 0 || s.Account != "" || len(s.Links) > 256<<10 || s.Links != "" && !s.Pasted {
 			return errors.New("invalid_file_source")
 		}
 		return nil

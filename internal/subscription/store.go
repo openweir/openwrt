@@ -788,6 +788,10 @@ type Preferences struct {
 	// accepted, so that the helper does not refuse the whole save, and ignored: the rest is
 	// saved, and the choice stays the source's.
 	Rules *string `json:"rules,omitempty"`
+	// Manual, when sent, turns the source's automatic updates off or on.
+	Manual *bool `json:"manual,omitempty"`
+	// Links, when sent, are a pasted source's share links after 导入更多.
+	Links *string `json:"links,omitempty"`
 }
 
 func (s *Store) Preferences(id string, p Preferences) error {
@@ -809,6 +813,12 @@ func (s *Store) Preferences(id string, p Preferences) error {
 			v.Name, v.AutoName = p.Name, false
 		}
 		v.AllowLocalFallback = p.AllowLocalFallback
+		if p.Manual != nil {
+			v.Manual = *p.Manual
+		}
+		if p.Links != nil && v.Pasted {
+			v.Links = *p.Links
+		}
 		if v.Kind == "platform" {
 			if p.Filters != nil {
 				v.Filters = p.Filters
@@ -863,6 +873,8 @@ type Status struct {
 	GroupCount      int                 `json:"group_count"`
 	RuleCount       int                 `json:"rule_count"`
 	Notices         []Notice            `json:"notices,omitempty"`
+	Pasted          bool                `json:"pasted,omitempty"`
+	Manual          bool                `json:"manual,omitempty"`
 }
 
 func statusOf(r *record) Status {
@@ -876,6 +888,7 @@ func statusOf(r *record) Status {
 		st.HasHistory = r.Previous != nil && !r.Suspended && !r.Revoked
 		st.LocalFallback = r.Config.AllowLocalFallback
 		st.Rules = r.Config.Rules
+		st.Pasted, st.Manual = r.Config.Pasted, r.Config.Manual
 		if r.Config.Kind == "platform" {
 			st.Plan = r.Config.Plan
 			if r.Plan != nil {
@@ -920,8 +933,11 @@ func (s *Store) SourceURL(id string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	if r.Config == nil || r.Config.Kind != "external" || r.Revoked {
+	if r.Config == nil || r.Config.Kind != "external" && !r.Config.Pasted || r.Revoked {
 		return "", errors.New("not_external")
+	}
+	if r.Config.Pasted {
+		return r.Config.Links, nil
 	}
 	return r.Config.URL, nil
 }

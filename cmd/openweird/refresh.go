@@ -193,7 +193,7 @@ func transientFailure(code string) bool {
 }
 
 func dueForRefresh(src subscription.Status, now, attempt time.Time, interval time.Duration) bool {
-	if src.Kind == "file" || src.LoginRequired || src.Revoked || src.Suspended || now.Sub(attempt) < 15*time.Minute {
+	if src.Kind == "file" || src.Manual || src.LoginRequired || src.Revoked || src.Suspended || now.Sub(attempt) < 15*time.Minute {
 		return false
 	}
 	// The record's start date also covers manual attempts and daemon restarts. A date after
@@ -259,6 +259,9 @@ func (s *app) schedule(ctx context.Context) {
 			return
 		}
 		s.retryBootstrapClock(now)
+		if periodic {
+			s.keepVPNGate(ctx, now)
+		}
 		var interval time.Duration
 		if periodic {
 			if p, err := router.ReadPreferences(ctx); err == nil {

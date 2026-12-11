@@ -57,6 +57,7 @@ type request struct {
 	Limit     int             `json:"limit,omitempty"`
 	Today     int64           `json:"today,omitempty"` // milliseconds since the viewer's midnight
 	Task      string          `json:"task,omitempty"`
+	ID        string          `json:"id,omitempty"`
 	Action    string          `json:"action,omitempty"`
 	Token     string          `json:"token,omitempty"`
 	Args      json.RawMessage `json:"args,omitempty"`
@@ -326,6 +327,17 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		}
 		s.m.Refresh(r.Source)
 		return map[string]bool{"accepted": true}, nil
+	case "exits":
+		return exitsView(status.Intent), nil
+	case "close_connections":
+		// One connection by its ID, or every one the core relays.
+		if status.Phase != "running" {
+			return nil, errors.New("core is not running")
+		}
+		if r.ID != "" {
+			return map[string]bool{"closed": true}, s.sys.Client().CloseConnection(ctx, r.ID)
+		}
+		return map[string]bool{"closed": true}, s.sys.Client().CloseConnections(ctx)
 	case "clear":
 		if r.Page != "logs" && r.Page != "connections" {
 			return nil, errors.New("unknown log type")
@@ -399,6 +411,8 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			}
 		}
 		return revisionTask(id), e
+	case "exit_write":
+		return s.exitWrite(ctx, status, r)
 	case "test_nodes":
 		return s.probes(r)
 	case "cancel_tests":

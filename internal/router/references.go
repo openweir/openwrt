@@ -18,6 +18,10 @@ type LocalGroup struct {
 	Name    string    `json:"name"`
 	Kind    string    `json:"kind,omitempty"`
 	Members []NodeRef `json:"members"`
+	// Filter adds the current subscription's nodes whose names match it (按名称匹配).
+	Filter string `json:"filter,omitempty"`
+	// Others are members that are not nodes: groups, regions, exits, networks, 直连 and 拦截.
+	Others []string `json:"others,omitempty"`
 }
 
 var localKinds = []string{"", "selector", "urltest", "fallback", "loadbalance"}
@@ -58,7 +62,7 @@ func LoadProfile(i Intent, s profileStore) (subscription.Profile, error) {
 		seen[n.ID] = true
 	}
 	primary := maps.Clone(seen)
-	for _, r := range i.Policy.refs() {
+	for _, r := range i.effective().Policy.refs() {
 		if r.Source == i.Source {
 			if !primary[r.ID] {
 				return p, errors.New("referenced primary node no longer exists")
@@ -94,8 +98,18 @@ func validateRefs(p Policy) error {
 	}
 	ids := map[string]bool{}
 	for _, g := range p.Groups {
-		if !localID.MatchString(g.ID) || ids[g.ID] || strings.TrimSpace(g.Name) == "" || len(g.Name) > 128 || len(g.Members) == 0 || len(g.Members) > 1024 || !slices.Contains(localKinds, g.Kind) {
+		if !localID.MatchString(g.ID) || ids[g.ID] || strings.TrimSpace(g.Name) == "" || len(g.Name) > 128 || len(g.Members)+len(g.Others) == 0 && g.Filter == "" || len(g.Members) > 1024 || len(g.Others) > 64 || !slices.Contains(localKinds, g.Kind) {
 			return errors.New("invalid local group")
+		}
+		if g.Filter != "" {
+			if _, e := regexp.Compile(g.Filter); e != nil || len(g.Filter) > 256 {
+				return errors.New("invalid group name filter")
+			}
+		}
+		for _, o := range g.Others {
+			if o == g.ID || !planTarget(o) && o != subscription.Direct && o != subscription.Reject && !(strings.HasPrefix(o, "group:") && len(o) < 100) {
+				return errors.New("invalid local group")
+			}
 		}
 		ids[g.ID] = true
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/openweir/openwrt/internal/router"
 	"github.com/openweir/openwrt/internal/subscription"
+	"maps"
 )
 
 // Select a usable source on first import or when opening an older installation
@@ -101,6 +102,23 @@ func (s *app) change(ctx context.Context, method string, r request) (any, error)
 			s.sys.Records().Log("service", "info", method)
 		}
 		return revision, e
+	}
+	// An edited override is checked by the kernel before it is kept, while the proxy is off too.
+	overridden := next.Policy.Override != status.Intent.Policy.Override || !maps.Equal(next.Policy.Overrides, status.Intent.Policy.Overrides)
+	if overridden && next.Source != "" && !(status.Phase == "running" && next.Mode != "direct") {
+		if st, e := kernelStatus(ctx); e == nil && st.Selected != "" {
+			return s.runJob("", "configure/"+method, func(ctx context.Context) (json.RawMessage, error) {
+				if e := s.sys.Preflight(ctx, next, nil, ""); e != nil {
+					return nil, e
+				}
+				revision, e := commit()
+				if e != nil {
+					return nil, e
+				}
+				out, _ := json.Marshal(revisionTask(revision))
+				return out, nil
+			})
+		}
 	}
 	if status.Phase == "running" && next.Mode != "direct" {
 		return s.runJob("", "configure/"+method, func(ctx context.Context) (json.RawMessage, error) {

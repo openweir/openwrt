@@ -364,7 +364,7 @@ func (s *System) Start(ctx context.Context, i Intent) (err error) {
 	var launch kernel.Launch
 	args := []string{"begin", "--tag", caps.Tag, "--config", file, "--source", i.Source}
 	auth := map[string]bool{i.Source: true}
-	for _, ref := range i.Policy.refs() {
+	for _, ref := range i.effective().Policy.refs() {
 		if !auth[ref.Source] {
 			auth[ref.Source] = true
 			args = append(args, "--source", ref.Source)

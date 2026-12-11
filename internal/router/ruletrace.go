@@ -50,6 +50,7 @@ const maxTraceSteps = 500
 // the network, the selected core's capabilities and the active profile. Direct mode is traced as
 // smart, as a preflight checks it.
 func TraceRules(ctx context.Context, i Intent, query string) (RuleTrace, error) {
+	i = i.effective()
 	if _, _, err := subscription.ParseSetQuery(query); err != nil {
 		return RuleTrace{}, err
 	}

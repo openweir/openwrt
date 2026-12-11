@@ -77,8 +77,11 @@ func prepareMihomo(p subscription.Profile) error {
 	if err := privateDir(coreHome + "/devices"); err != nil {
 		return err
 	}
+	if err := os.MkdirAll(MeshDir, 0700); err != nil {
+		return err
+	}
 	for name, target := range map[string]string{
-		"rulesets": Root + "/rulesets", "builtin": packagedRules, "cnlists": cnlist.Dir,
+		"rulesets": Root + "/rulesets", "mesh": MeshDir, "builtin": packagedRules, "cnlists": cnlist.Dir,
 		"GeoSite.dat": GeodataDir + "/GeoSite.dat", "GeoIP.dat": GeodataDir + "/GeoIP.dat", "country.mmdb": GeodataDir + "/country.mmdb", "ASN.mmdb": GeodataDir + "/ASN.mmdb",
 	} {
 		path := filepath.Join(coreHome, name)

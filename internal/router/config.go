@@ -61,6 +61,9 @@ type CustomRule struct {
 	Enabled *bool  `json:"enabled,omitempty"`
 	subscription.Rule
 }
+
+// Policy holds the plan in use (我的方案) in Groups, Rules, Hidden, Exits and Mesh, and the others in
+// Plans. Routing RoutingSubscription (订阅自带) routes by the subscription's own groups and rules alone.
 type Policy struct {
 	AutoFailover      *bool        `json:"auto_failover,omitempty"` // unset means on
 	DefaultDirect     bool         `json:"default_direct,omitempty"`
@@ -68,6 +71,86 @@ type Policy struct {
 	Groups            []LocalGroup `json:"groups,omitempty"`
 	Devices           []DeviceRule `json:"devices,omitempty"`
 	Rules             []CustomRule `json:"rules,omitempty"`
+	Hidden            []string     `json:"hidden_regions,omitempty"`
+	Exits             *Exits       `json:"exits,omitempty"`
+	Mesh              []Mesh       `json:"mesh,omitempty"`
+	Routing           string       `json:"routing,omitempty"`
+	PlanID            string       `json:"plan_id,omitempty"`
+	PlanName          string       `json:"plan_name,omitempty"`
+	Plans             []Plan       `json:"plans,omitempty"`
+	// Override (全局覆写) merges into every subscription's configuration; Overrides by source, into
+	// that subscription's when it routes by its own rules.
+	Override  string            `json:"override,omitempty"`
+	Overrides map[string]string `json:"overrides,omitempty"`
+	// Upgraded marks the custom rules and groups of an older release moved into the first plan, until
+	// the rules page's note about it is dismissed.
+	Upgraded bool `json:"upgraded,omitempty"`
+}
+
+const RoutingSubscription = "subscription"
+
+// Plan is a plan not in use, kept whole.
+type Plan struct {
+	ID     string       `json:"id"`
+	Name   string       `json:"name,omitempty"`
+	Rules  []CustomRule `json:"rules,omitempty"`
+	Groups []LocalGroup `json:"groups,omitempty"`
+	Hidden []string     `json:"hidden_regions,omitempty"`
+	Exits  *Exits       `json:"exits,omitempty"`
+	Mesh   []Mesh       `json:"mesh,omitempty"`
+}
+
+// Exits are the chained exits: traffic leaves through Via, a group or node, and then WARP or VPN Gate.
+type Exits struct {
+	WARP    *WARPExit    `json:"warp,omitempty"`
+	VPNGate *VPNGateExit `json:"vpngate,omitempty"`
+}
+type WARPExit struct {
+	Enabled  bool   `json:"enabled,omitempty"`
+	Via      string `json:"via,omitempty"`
+	Protocol string `json:"protocol,omitempty"` // masque (default) or wireguard
+}
+type VPNGateExit struct {
+	Enabled   bool     `json:"enabled,omitempty"`
+	Via       string   `json:"via,omitempty"`
+	Countries []string `json:"countries,omitempty"`
+	Count     int      `json:"count,omitempty"`
+	Mode      string   `json:"mode,omitempty"` // site (default) or single
+}
+
+// Mesh is a Tailscale, ZeroTier or EasyTier network, a rule target only; its key is kept apart.
+type Mesh struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Kind       string   `json:"kind"`
+	Hostname   string   `json:"hostname,omitempty"`
+	Via        string   `json:"via,omitempty"`
+	ControlURL string   `json:"control_url,omitempty"`
+	Network    string   `json:"network,omitempty"`
+	Peers      []string `json:"peers,omitempty"`
+}
+
+// effective is the intent as it routes: 订阅自带 leaves out the plan, and devices sent to one of its
+// groups go through the proxy.
+func (i Intent) effective() Intent {
+	if i.Policy.Routing != RoutingSubscription {
+		return i
+	}
+	p := i.Policy
+	p.Groups, p.Rules, p.Hidden, p.Exits, p.Mesh = nil, nil, nil, nil, nil
+	p.Devices = slices.Clone(p.Devices)
+	for j, d := range p.Devices {
+		if planTarget(d.Target) {
+			p.Devices[j].Target = "@proxy"
+		}
+	}
+	i.Policy = p
+	return i
+}
+
+// planTarget reports a target only a plan has: its groups, regions, exits and networks.
+func planTarget(s string) bool {
+	return localID.MatchString(s) || strings.HasPrefix(s, "region:") || strings.HasPrefix(s, "exit:") || strings.HasPrefix(s, "mesh:")
 }
 
 // Failover reports whether a lost node switches to another one in its group; it is on unless turned off.
@@ -380,8 +463,13 @@ func Compile(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Ne
 }
 
 func compile(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Network, secret string) (compiled, error) {
-	config, err := build(i, p, c, n, secret, nil)
+	i = i.effective()
+	var origins []ruleOrigin
+	config, err := build(i, p, c, n, secret, &origins)
 	if err != nil {
+		return compiled{}, err
+	}
+	if err = applyOverrides(config, i, origins); err != nil {
 		return compiled{}, err
 	}
 	data, err := marshalConfig(config)
@@ -638,21 +726,72 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 	if end == "" && len(p.Groups) > 0 {
 		end = p.Groups[0].ID
 	}
-	if i.Mode == "smart" {
+	if i.Mode == "smart" && i.Policy.Routing != RoutingSubscription {
+		probe := obj{"url": "https://www.gstatic.com/generate_204", "interval": "300s"}
+		lazy := obj{"url": "https://www.gstatic.com/generate_204", "interval": "300s", "lazy": true}
+		// A group for each region the subscription's nodes are in, by their names, but those hidden.
+		names := map[string]string{}
+		for _, node := range p.Nodes {
+			names[node.ID] = node.Name
+		}
+		var regionOrder []string
+		byRegion := map[string][]string{}
+		for _, id := range nodes {
+			if code := regionOf(names[id]); code != "" && !slices.Contains(i.Policy.Hidden, code) {
+				if byRegion[code] == nil {
+					regionOrder = append(regionOrder, code)
+				}
+				byRegion[code] = append(byRegion[code], id)
+			}
+		}
+		for _, code := range regionOrder {
+			if err := addGroup("region:"+code, "urltest", byRegion[code], lazy); err != nil {
+				return nil, err
+			}
+		}
+		local := map[string]bool{}
 		for _, g := range i.Policy.Groups {
-			if available[g.ID] {
+			if available[g.ID] || local[g.ID] {
 				return nil, errors.New("duplicate local group identity")
 			}
+			local[g.ID] = true
+		}
+		withExits, more := addExits(i, config["proxies"].([]obj), groups, available, targets, local)
+		config["proxies"], groups = withExits, more
+		for _, g := range i.Policy.Groups {
 			var members []string
 			for _, ref := range g.Members {
 				members = append(members, ref.ID)
+			}
+			if g.Filter != "" {
+				re, err := regexp.Compile(g.Filter)
+				if err != nil {
+					return nil, errors.New("invalid group name filter")
+				}
+				for _, id := range nodes {
+					if re.MatchString(names[id]) && !slices.Contains(members, id) {
+						members = append(members, id)
+					}
+				}
+			}
+			// Members that are not nodes count where they exist: a hidden region or an exit turned
+			// off leaves the group without them.
+			for _, o := range g.Others {
+				if available[o] || local[o] {
+					members = append(members, o)
+				}
+			}
+			for _, m := range members {
+				if local[m] {
+					available[m] = true
+				}
 			}
 			kind, opts := g.Kind, obj(nil)
 			if kind == "" {
 				kind = "selector"
 			}
 			if kind != "selector" {
-				opts = obj{"url": "https://www.gstatic.com/generate_204", "interval": "300s"}
+				opts = probe
 			}
 			if err := addGroup(g.ID, kind, members, opts); err != nil {
 				return nil, err
@@ -801,7 +940,8 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			return err
 		}
 		for position, r := range i.Policy.Rules {
-			if r.Enabled != nil && !*r.Enabled {
+			// A rule to an exit turned off, a network removed or a region without nodes waits.
+			if r.Enabled != nil && !*r.Enabled || planTarget(r.Target) && !targets[r.Target] {
 				continue
 			}
 			if err := addRule(r.Rule, "custom", position+1); err != nil {

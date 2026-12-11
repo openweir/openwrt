@@ -139,6 +139,10 @@ func (m *Manager) Change(expected *uint64, edit func(*Intent) error) (uint64, er
 		return i.Revision, nil
 	}
 	i.Revision++
+	// When the settings last changed, for a restored backup to tell which side is newer.
+	if !reflect.DeepEqual(i.Policy, m.state.Intent.Policy) {
+		i.SavedAt = time.Now().UnixMilli()
+	}
 	if e := m.store.Save(i); e != nil {
 		return 0, e
 	}

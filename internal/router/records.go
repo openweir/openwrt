@@ -640,9 +640,11 @@ func (r *Records) observeLocked(c control.Connection, after int64) {
 			old = c
 		} else {
 			old.Upload, old.Download = max(old.Upload, c.Upload), max(old.Download, c.Download)
+			old.UpRate, old.DownRate = c.UpRate, c.DownRate
 		}
 		if c.Closed != 0 {
 			old.Closed = c.Closed
+			old.UpRate, old.DownRate = 0, 0
 		}
 		if c.Result == "traffic_observed" {
 			old.Result = c.Result

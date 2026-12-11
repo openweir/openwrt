@@ -32,6 +32,9 @@ type Connection struct {
 	Result      string   `json:"result"`
 	Upload      uint64   `json:"upload,omitempty"`
 	Download    uint64   `json:"download,omitempty"`
+	// Bytes a second between the last two snapshots, while the connection is open.
+	UpRate   uint64 `json:"up_rate,omitempty"`
+	DownRate uint64 `json:"down_rate,omitempty"`
 }
 type tracked struct {
 	ID, Rule, RulePayload string
@@ -101,25 +104,32 @@ func FailedDial(line string, now int64) (Connection, bool) {
 // and closed between two snapshots is never seen.
 func (c Client) Connections(ctx context.Context, wait func(context.Context) error, record func(Connection)) error {
 	previous := map[string]Connection{}
+	var last time.Time
 	for {
 		var snapshot struct{ Connections []tracked }
 		if err := c.call(ctx, "GET", "/connections", nil, &snapshot); err != nil {
 			return err
 		}
+		now := time.Now()
+		elapsed := now.Sub(last).Seconds()
+		last = now
 		active := make(map[string]Connection, len(snapshot.Connections))
 		for _, t := range snapshot.Connections {
 			if t.ID == "" {
 				continue
 			}
 			item := t.connection()
-			active[item.ID] = item
 			old, ok := previous[item.ID]
+			if ok && elapsed > 0 {
+				item.UpRate, item.DownRate = rate(old.Upload, item.Upload, elapsed), rate(old.Download, item.Download, elapsed)
+			}
+			active[item.ID] = item
 			switch {
 			case !ok || old.Outbound != item.Outbound || !slices.Equal(old.Chain, item.Chain):
 				record(item)
-			case old.Result != item.Result || old.Upload != item.Upload || old.Download != item.Download:
+			case old.Result != item.Result || old.Upload != item.Upload || old.Download != item.Download || old.UpRate != item.UpRate || old.DownRate != item.DownRate:
 				// Only the traffic moved: this updates a kept record and never brings back a dropped one.
-				record(Connection{ID: item.ID, Result: item.Result, Upload: item.Upload, Download: item.Download})
+				record(Connection{ID: item.ID, Result: item.Result, Upload: item.Upload, Download: item.Download, UpRate: item.UpRate, DownRate: item.DownRate})
 			}
 		}
 		for id, item := range previous {
@@ -133,6 +143,13 @@ func (c Client) Connections(ctx context.Context, wait func(context.Context) erro
 			return err
 		}
 	}
+}
+
+func rate(before, after uint64, seconds float64) uint64 {
+	if after <= before {
+		return 0
+	}
+	return uint64(float64(after-before) / seconds)
 }
 
 func (c Client) Traffic(ctx context.Context) (Traffic, error) {
