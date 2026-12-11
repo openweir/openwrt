@@ -6,9 +6,12 @@ A LuCI app that turns an OpenWrt router into a transparent proxy for the whole n
 
 ## Features
 
-- Provider accounts, subscription URLs and local files in any common format (Clash, sing-box, Surge, Quantumult X, share links and more), converted by [subconv](https://github.com/openweir/subconv)
+- Provider accounts, signed in by password, email code or two-factor, with their plans, usage, renewal and devices; subscription URLs, local files and pasted share links in any common format (Clash, sing-box, Surge, Quantumult X, share links and more), converted by [subconv](https://github.com/openweir/subconv)
 - Built-in routing rules (from dler-io/Rules, updated daily) for subscriptions without rules or whose rules don't convert well
-- Smart (rule-based) or global mode, per-device routes, custom rules, automatic node failover
+- Smart (rule-based) or global mode, per-device routes, automatic node failover
+- A subscription's own rules as they come, or your plans: several sets of custom rules and proxy groups (by hand, by name or per region), chained exits through Cloudflare WARP or VPN Gate, and Tailscale, ZeroTier or EasyTier networks as rule targets
+- YAML overrides for every subscription or one, checked by the core before they are kept
+- Backup and restore of settings, subscriptions, plans and overrides, merged or replacing
 - Each device's traffic for the day, proxied and direct
 - English and Chinese, following LuCI's language
 - TProxy or TUN, chosen automatically, on fw4 or fw3, with IPv6
@@ -51,10 +54,10 @@ Later updates install from LuCI with **Check for updates**. Removing the package
 The pages are in Chinese; this guide gives their names in English.
 
 1. Open **Services → OpenWeir**; the setup checks the router, adds your first subscription and connects.
-2. Add more under **Subscriptions**.
+2. Add more under **Accounts** (provider sign-in) and **Subscriptions** (links, files and nodes).
 3. Switch the proxy on and off, and pick nodes, on **Home**.
 
-If the start is refused, **Check environment** under **Settings** tells you why. The pages follow the LuCI theme, light or dark.
+If the start is refused, **Checks** under **Settings** tells you why. The pages follow the LuCI theme, light or dark.
 
 ## FAQ
 
@@ -64,11 +67,11 @@ If the start is refused, **Check environment** under **Settings** tells you why.
 
 **Side router?** Detected automatically. Point devices' gateway and DNS at it.
 
-**My subscription has no rules, or some don't work.** Each subscription's **Routing rules** setting defaults to the subscription's own rules and switches to the built-in rules when it has none, has no final MATCH, or more than 10% can't be used. You can also always use the built-in rules.
+**My subscription has no rules, or some don't work.** A subscription's own rules are used as they come, and the built-in rules take over when it has none, has no final MATCH, or more than 10% can't be used. To change them, make a plan from them under **Rules**.
 
 **What does the home page contact?** To show the exit IP and its country it asks `www.cloudflare.com/cdn-cgi/trace`, through the proxy while connected and directly otherwise, at most every two minutes and only while the OpenWeir pages are open. The map is drawn locally.
 
-**Something is wrong.** Check **Activity**, under **Connections** and **Logs**; **Export diagnostics** saves a redacted report for an issue.
+**Something is wrong.** Check **Activity**, under **Connections** and **Logs**; **Diagnostics** under **Settings** exports a redacted report for an issue.
 
 ## Building
 
