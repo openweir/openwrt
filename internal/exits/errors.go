@@ -16,6 +16,21 @@ var (
 
 	ErrVPNGateUnreachable = errors.New("vpngate_unreachable")
 	ErrVPNGateList        = errors.New("vpngate_list_invalid")
+
+	ErrMeshKind          = errors.New("mesh_kind_unknown")
+	ErrMeshID            = errors.New("mesh_id_invalid")
+	ErrMeshName          = errors.New("mesh_name_invalid")
+	ErrMeshDialer        = errors.New("mesh_dialer_invalid")
+	ErrMeshHostname      = errors.New("mesh_hostname_invalid")
+	ErrMeshControlURL    = errors.New("mesh_control_url_invalid")
+	ErrMeshAuthKey       = errors.New("mesh_auth_key_invalid")
+	ErrMeshNetworkID     = errors.New("mesh_network_id_invalid")
+	ErrMeshNetworkName   = errors.New("mesh_network_name_invalid")
+	ErrMeshSecretMissing = errors.New("mesh_network_secret_missing")
+	ErrMeshSecret        = errors.New("mesh_network_secret_invalid")
+	ErrMeshPeersMissing  = errors.New("mesh_peers_missing")
+	ErrMeshPeer          = errors.New("mesh_peer_invalid")
+	ErrMeshIPv4          = errors.New("mesh_ipv4_invalid")
 )
 
 // Error is a code with what the far side said, for logs; Error() is the code alone.
