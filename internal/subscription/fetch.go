@@ -32,6 +32,7 @@ type Source struct {
 	UserAgent          string            `json:"user_agent,omitempty"`
 	Origin             string            `json:"origin,omitempty"`
 	UserID             string            `json:"user_id,omitempty"`
+	Account            string            `json:"account,omitempty"` // what the provider calls the account: its email, else its user name
 	Token              string            `json:"token,omitempty"`
 	PlanID             int               `json:"plan_id,omitempty"`
 	Filters            map[string]string `json:"filters,omitempty"`
@@ -97,18 +98,18 @@ func (s Source) validate() error {
 	}
 	switch s.Kind {
 	case "external":
-		if s.Token != "" || s.Origin != "" || s.PlanID != 0 || s.UserID != "" {
+		if s.Token != "" || s.Origin != "" || s.PlanID != 0 || s.UserID != "" || s.Account != "" {
 			return errors.New("invalid_external_source")
 		}
 		_, e := webURL(s.URL, false)
 		return e
 	case "file":
-		if s.URL != "" || s.Token != "" || s.Origin != "" || s.UserID != "" || s.PlanID != 0 {
+		if s.URL != "" || s.Token != "" || s.Origin != "" || s.UserID != "" || s.PlanID != 0 || s.Account != "" {
 			return errors.New("invalid_file_source")
 		}
 		return nil
 	case "platform":
-		if !validOrigin(s.Origin) || !safeLabel(s.UserID) || s.PlanID < 1 || s.Token == "" || len(s.Token) > 8192 || strings.ContainsAny(s.Token, "\r\n\x00") || s.URL != "" {
+		if !validOrigin(s.Origin) || !safeLabel(s.UserID) || s.PlanID < 1 || s.Token == "" || len(s.Token) > 8192 || strings.ContainsAny(s.Token, "\r\n\x00") || s.URL != "" || s.Account != "" && !accountName(s.Account) {
 			return errors.New("invalid_platform_source")
 		}
 		allowed := set("flag include exclude rename sort emoji")
@@ -137,6 +138,8 @@ type Fetcher struct {
 	ruleImportRoot string
 	// Tests reach the URLs documents and the rules branch choose on loopback.
 	embeddedClient *http.Client
+	// billing receives the plan a refresh reads from the account's billing.
+	billing        *billingNote
 	ReplacementURL string
 	Client         *http.Client
 	BeforeCommit   Validator
@@ -317,14 +320,23 @@ func (f Fetcher) Site(ctx context.Context, origin string) (Site, error) {
 }
 
 type Plan struct {
-	ID       int      `json:"id"`
-	Name     string   `json:"planName"`
-	Status   string   `json:"status"`
-	Usable   bool     `json:"usable"`
-	Expires  *string  `json:"expireAt,omitempty"`
-	Total    *float64 `json:"total,omitempty"`
-	Upload   float64  `json:"upload"`
-	Download float64  `json:"download"`
+	ID            int      `json:"id"`
+	Name          string   `json:"planName"`
+	Status        string   `json:"status"`
+	Usable        bool     `json:"usable"`
+	Trial         bool     `json:"trial"`
+	AutoRenew     bool     `json:"autoRenew"`
+	Expires       *string  `json:"expireAt,omitempty"`
+	Total         *float64 `json:"total,omitempty"`
+	Upload        float64  `json:"upload"`
+	Download      float64  `json:"download"`
+	OnlineDevices int      `json:"onlineDevices"`
+	// DeviceLimit is how many devices may be online at once; 0 sets no limit.
+	DeviceLimit int    `json:"deviceLimit"`
+	StartAt     string `json:"startAt,omitempty"`
+	PeriodStart string `json:"periodStart,omitempty"`
+	ResetMode   string `json:"resetMode,omitempty"`
+	NextResetAt string `json:"nextResetAt,omitempty"`
 }
 
 // Billing includes an owner's secret subscription URL. Only Plan is stored or
@@ -335,6 +347,7 @@ type billingPlan struct {
 	URL                *string
 	SubscriptionAccess json.RawMessage `json:"subscriptionAccess"`
 	IsUsable           *bool           `json:"usable"`
+	NextReset          json.RawMessage `json:"nextResetAt"`
 }
 
 func (p billingPlan) valid(owner string) bool {
@@ -343,56 +356,44 @@ func (p billingPlan) valid(owner string) bool {
 		(p.Name == "" || safeLabel(p.Name))
 }
 
+// plan is what of a valid billing record is kept. The provider's next reset counts when billing
+// gives one, null included (a plan that does not reset, or expires first); older providers send
+// none, and it is reckoned from the plan's dates.
+func (p billingPlan) plan() Plan {
+	out := p.Plan
+	out.Usable = *p.IsUsable
+	out.OnlineDevices, out.DeviceLimit = max(out.OnlineDevices, 0), max(out.DeviceLimit, 0)
+	if _, ok := instant(out.StartAt); !ok {
+		out.StartAt = ""
+	}
+	if _, ok := instant(out.PeriodStart); !ok {
+		out.PeriodStart = ""
+	}
+	if out.ResetMode != "purchase_day" && out.ResetMode != "month_start" && out.ResetMode != "none" {
+		out.ResetMode = ""
+	}
+	out.NextResetAt = ""
+	var next string
+	switch {
+	case p.NextReset == nil:
+		out.NextResetAt = out.nextReset(time.Local)
+	case json.Unmarshal(p.NextReset, &next) == nil:
+		if t, ok := instant(next); ok {
+			out.NextResetAt = t.UTC().Format(time.RFC3339)
+		}
+	}
+	return out
+}
+
 type Account struct {
 	Site  Site   `json:"site"`
 	Plans []Plan `json:"plans"`
 	// Credentials are intentionally inaccessible outside this package.
-	origin, userID, token string
+	origin, userID, token, name string
 }
 
-func (f Fetcher) Login(ctx context.Context, origin, email, password string) (Account, error) {
-	f = f.withEgress()
-	// The site asks no human check of its own clients, which a router has no page to show.
-	f.header = http.Header{"X-Openweir-Client": {"openwrt"}}
-	site, e := f.Site(ctx, origin)
-	if e != nil {
-		return Account{}, e
-	}
-	if !safeLabel(email) || password == "" || len(password) > 8192 {
-		return Account{}, errors.New("invalid_login")
-	}
-	origin = strings.TrimRight(origin, "/")
-	payload, _ := json.Marshal(map[string]string{"email": email, "password": password})
-	r, e := f.request(ctx, "POST", origin+"/api/auth/sign-in/email", payload, "", "", true, 128<<10)
-	if e != nil {
-		return Account{}, e
-	}
-	if e = statusErr(r); e != nil {
-		if errors.Is(e, ErrLoginRequired) {
-			return Account{}, errors.New("invalid_credentials")
-		}
-		return Account{}, e
-	}
-	var auth struct {
-		User struct{ ID string }
-	}
-	if json.Unmarshal(r.body, &auth) != nil || !safeLabel(auth.User.ID) {
-		return Account{}, errors.New("invalid_login_response")
-	}
-	// Only the signed token passes as a bearer; the one in the body never does.
-	token := r.header.Get("Set-Auth-Token")
-	if token == "" || len(token) > 8192 || strings.ContainsAny(token, "\r\n\x00") {
-		return Account{}, errors.New("invalid_login_token")
-	}
-	plans, e := f.ownedPlans(ctx, origin, token, auth.User.ID)
-	if errors.Is(e, ErrLoginRequired) {
-		return Account{}, errors.New("invalid_login_token")
-	}
-	if e != nil {
-		return Account{}, e
-	}
-	return Account{Site: site, origin: origin, userID: auth.User.ID, token: token, Plans: plans}, nil
-}
+// Name is what the provider calls the account (Source.Account).
+func (a Account) Name() string { return a.name }
 
 func (f Fetcher) ownedPlans(ctx context.Context, origin, token, owner string) ([]Plan, error) {
 	endpoint := strings.TrimRight(origin, "/") + "/api/v1/app/billing/subscriptions"
@@ -414,8 +415,7 @@ func (f Fetcher) ownedPlans(ctx context.Context, origin, token, owner string) ([
 			return nil, errors.New("invalid_plan_list")
 		}
 		seen[p.ID] = true
-		p.Plan.Usable = *p.IsUsable
-		out = append(out, p.Plan)
+		out = append(out, p.plan())
 	}
 	return out, nil
 }
@@ -424,7 +424,7 @@ func (a Account) Source(p Plan) Source {
 	if p.Name != "" {
 		name += " · " + p.Name
 	}
-	return Source{Plan: &p, ID: ref("plan", []any{a.origin, a.userID, p.ID}), Name: name, Kind: "platform", Origin: a.origin, UserID: a.userID, Token: a.token, PlanID: p.ID, UserAgent: platformUserAgent}
+	return Source{Plan: &p, ID: ref("plan", []any{a.origin, a.userID, p.ID}), Name: name, Kind: "platform", Origin: a.origin, UserID: a.userID, Account: a.name, Token: a.token, PlanID: p.ID, UserAgent: platformUserAgent}
 }
 func (s Source) platformFilters() url.Values {
 	q := url.Values{}
@@ -464,6 +464,7 @@ func (f Fetcher) ownedPlanTemplate(ctx context.Context, s Source) (response, err
 	if json.Unmarshal(r.body, &plan) != nil || !plan.valid(s.UserID) || plan.ID != s.PlanID {
 		return response{}, errors.New("invalid_plan_detail")
 	}
+	f.billing.note(plan.plan())
 	if plan.Status == "disabled" {
 		return response{}, ErrRevoked
 	}
@@ -790,6 +791,7 @@ func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []by
 	if e != nil {
 		return Candidate{}, e
 	}
+	var billing billingNote
 	// Keep only a stable diagnostic code. A newer refresh, logout or account
 	// change always wins and a transport error cannot overwrite its history.
 	defer func() {
@@ -799,13 +801,19 @@ func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []by
 		// ran themselves has shown it to them. The update of a replacement link or of another
 		// routing choice is not the source's.
 		reviewed := failure == nil && candidate.Decision != "ready" && f.ReplacementURL == "" && (f.Routing == nil || *f.Routing == r.Config.Rules)
+		diagnosed := true
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled), errors.Is(failure, context.Canceled), errors.Is(failure, ErrSuperseded), errors.Is(failure, ErrRevoked):
 			return
 		case failure != nil:
 			reason = failure.Error()
 		case !reviewed:
-			return
+			// A committed update took the plan along; one held for another routing choice keeps
+			// only the plan.
+			if candidate.Decision == "ready" || billing.plan == nil {
+				return
+			}
+			diagnosed = false
 		case candidate.Decision == "blocked":
 			reason = candidate.Profile.credentialIssue()
 		}
@@ -820,22 +828,25 @@ func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []by
 			if e := check(r, t); e != nil {
 				return e
 			}
-			before := failureDigest(r)
-			r.LastFailure = reason
-			r.LastTLS = tlsdiag.From(failure)
-			r.ClockRetryGeneration = 0
-			if r.LastTLS != nil && r.Config != nil && r.Config.Kind != "file" && len(file) == 0 && f.ReplacementURL == "" && policy.Confirm == "" {
-				r.ClockRetryGeneration = t.Generation
-			}
-			r.LastProvider = FailureProvider(failure)
-			if reviewed {
-				r.PendingUpdate = nil
-				if policy.Scheduled {
-					r.PendingUpdate = candidate.Pending()
+			before := digest([]any{failureDigest(r), r.Plan})
+			if diagnosed {
+				r.LastFailure = reason
+				r.LastTLS = tlsdiag.From(failure)
+				r.ClockRetryGeneration = 0
+				if r.LastTLS != nil && r.Config != nil && r.Config.Kind != "file" && len(file) == 0 && f.ReplacementURL == "" && policy.Confirm == "" {
+					r.ClockRetryGeneration = t.Generation
+				}
+				r.LastProvider = FailureProvider(failure)
+				if reviewed {
+					r.PendingUpdate = nil
+					if policy.Scheduled {
+						r.PendingUpdate = candidate.Pending()
+					}
 				}
 			}
+			r.notePlan(billing.plan)
 			// A retry that ends the same way leaves the record as it was.
-			if failureDigest(r) == before {
+			if digest([]any{failureDigest(r), r.Plan}) == before {
 				return errUnchanged
 			}
 			return nil
@@ -863,20 +874,21 @@ func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []by
 
 	f.providerReceipt = &receipt
 	f.reuseProviders = policy.Scheduled && f.ReplacementURL == "" && r.LastFailure == ""
+	f.billing = &billing
 	p, e := f.readProfile(ctx, src, file, &usage)
 	if err := ctx.Err(); err != nil && (e == nil || errors.Is(err, context.Canceled)) {
 		return Candidate{}, err
 	}
 	if e != nil && !(errors.Is(e, errNoUsableNodes) && p.credentialIssue() != "") {
 		if src.Kind == "platform" && errors.Is(e, errAccountRevoked) {
-			ids, err := store.withdraw(t.Source, &t)
+			ids, err := store.withdraw(t.Source, func(r *record) error { return check(r, t) })
 			if err != nil {
 				return Candidate{}, err
 			}
 			return Candidate{}, &AccountWithdrawal{Sources: ids}
 		}
 		if src.Kind == "platform" && errors.Is(e, ErrSuspended) {
-			if err := store.Suspend(t); err != nil {
+			if err := store.suspend(t, billing.plan); err != nil {
 				return Candidate{}, err
 			}
 		}
@@ -915,6 +927,7 @@ func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []by
 		}
 	}
 	c.Usage = usage
+	c.plan = billing.plan
 	if !receipt.Expires.IsZero() && !c.Profile.Local && len(c.Notices) == 0 {
 		c.receipt = &receipt
 	}
@@ -978,6 +991,7 @@ func (f Fetcher) entitlement(ctx context.Context, s Source, knownUnavailable boo
 	}
 	for _, plan := range plans {
 		if plan.ID == s.PlanID {
+			f.billing.note(plan)
 			switch plan.Status {
 			case "disabled":
 				return ErrRevoked

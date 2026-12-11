@@ -81,9 +81,9 @@ func TestLinkOnlyAccountUsesFreshOwnerLinkWithoutSessionHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := Fetcher{Client: client}
-	account, err := f.Login(t.Context(), host.URL, "member@example.invalid", "fixture")
-	if err != nil {
-		t.Fatal(err)
+	account, challenge, err := f.SignIn(t.Context(), host.URL, Credentials{Identifier: "member@example.invalid", Password: "fixture"})
+	if err != nil || challenge != nil {
+		t.Fatal(err, challenge)
 	}
 	ids, err := store.SaveAccount(account, intent)
 	if err != nil || len(ids) != 1 {
@@ -497,7 +497,7 @@ func TestSignInFailuresNameTheirCause(t *testing.T) {
 				}
 			}))
 			defer host.Close()
-			_, err := Fetcher{Client: host.Client()}.Login(t.Context(), host.URL, "member@example.invalid", "fixture")
+			_, _, err := Fetcher{Client: host.Client()}.SignIn(t.Context(), host.URL, Credentials{Identifier: "member@example.invalid", Password: "fixture"})
 			if err == nil || err.Error() != tc.want {
 				t.Fatalf("got %v, want %s", err, tc.want)
 			}

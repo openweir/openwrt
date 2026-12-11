@@ -117,6 +117,7 @@ type Policy struct {
 }
 type Candidate struct {
 	receipt        *providerReceipt
+	plan           *Plan
 	RetainsRouting bool
 	unchanged      bool
 	Usage          *Usage

@@ -39,6 +39,8 @@ type input struct {
 	Origin               string            `json:"origin,omitempty"`
 	Email                string            `json:"email,omitempty"`
 	Password             string            `json:"password,omitempty"`
+	Code                 string            `json:"code,omitempty"`
+	On                   *bool             `json:"on,omitempty"`
 	Offset               int               `json:"offset"`
 	Limit                int               `json:"limit"`
 }
@@ -167,24 +169,51 @@ func run(ctx context.Context, store *sub.Store, method string, in input, f sub.F
 	case "site":
 		v, e := f.Site(ctx, in.Origin)
 		return v, nil, e
+	case "methods":
+		v, e := f.Methods(ctx, in.Origin)
+		return v, nil, e
+	case "send_code":
+		if e := f.SendCode(ctx, in.Origin, in.Email); e != nil {
+			return nil, nil, e
+		}
+		return map[string]bool{"sent": true}, nil, nil
 	case "login":
 		intent, e := store.BeginLogin(in.Origin)
 		if e != nil {
 			return nil, nil, e
 		}
-		a, e := f.Login(ctx, in.Origin, in.Email, in.Password)
+		a, challenge, e := f.SignIn(ctx, in.Origin, sub.Credentials{Identifier: in.Email, Password: in.Password, Code: in.Code})
 		if e != nil {
 			return nil, nil, e
 		}
-		changed, e := store.SaveAccount(a, intent)
+		if challenge != nil {
+			if e = store.HoldChallenge(intent, challenge); e != nil {
+				return nil, nil, e
+			}
+			return map[string]bool{"two_factor": true}, nil, nil
+		}
+		return signedIn(store, a, intent)
+	case "verify_two_factor":
+		a, intent, e := f.VerifyTwoFactor(ctx, store, in.Origin, in.Code)
 		if e != nil {
-			return nil, changed, e
+			return nil, nil, e
 		}
-		var ids []string
-		for _, plan := range a.Plans {
-			ids = append(ids, a.Source(plan).ID)
+		return signedIn(store, a, intent)
+	case "account":
+		a, changed, e := f.RefreshAccount(ctx, store, in.Source)
+		if e != nil {
+			return nil, withdrawn(e, changed), e
 		}
-		return map[string]any{"site": a.Site, "plans": a.Plans, "sources": ids}, changed, nil
+		return accountData(a), changed, nil
+	case "auto_renew":
+		if in.On == nil {
+			return nil, nil, errors.New("invalid_request")
+		}
+		p, e := f.AutoRenew(ctx, store, in.Source, *in.On)
+		if e != nil {
+			return nil, withdrawn(e, nil), e
+		}
+		return map[string]any{"plan": p}, nil, nil
 	case "configure":
 		if in.Config == nil {
 			return nil, nil, errors.New("source_config_required")
@@ -234,6 +263,34 @@ func run(ctx context.Context, store *sub.Store, method string, in input, f sub.F
 		return nil, nil, errors.New("unknown_method")
 	}
 }
+
+// signedIn saves the account a sign-in begun with intent read.
+func signedIn(store *sub.Store, a sub.Account, intent string) (any, []string, error) {
+	changed, e := store.SaveAccount(a, intent)
+	if e != nil {
+		return nil, changed, e
+	}
+	return accountData(a), changed, nil
+}
+
+func accountData(a sub.Account) map[string]any {
+	ids := []string{}
+	for _, plan := range a.Plans {
+		ids = append(ids, a.Source(plan).ID)
+	}
+	return map[string]any{"site": a.Site, "account": a.Name(), "plans": a.Plans, "sources": ids}
+}
+
+// withdrawn is what an account's operation changed: all of its sources, when the provider
+// withdrew the account.
+func withdrawn(e error, changed []string) []string {
+	var w *sub.AccountWithdrawal
+	if errors.As(e, &w) {
+		return w.Sources
+	}
+	return changed
+}
+
 func code(e error) string {
 	if e == nil {
 		return ""
@@ -294,7 +351,7 @@ func Main() {
 	}
 	data, changed, e := run(ctx, store, flag.Arg(0), in, f)
 	pending := false
-	if *state == storeDir && (e == nil || errors.Is(e, sub.ErrRevoked) || errors.Is(e, sub.ErrSuspended) || flag.Arg(0) == "logout" || flag.Arg(0) == "login") {
+	if *state == storeDir && (e == nil || errors.Is(e, sub.ErrRevoked) || errors.Is(e, sub.ErrSuspended) || flag.Arg(0) == "logout" || flag.Arg(0) == "login" || flag.Arg(0) == "verify_two_factor" || flag.Arg(0) == "account") {
 		for _, id := range changed {
 			if st, statErr := store.Status(id); statErr == nil && st.Revoked {
 				deadline, cancel := context.WithTimeout(context.Background(), 10*time.Second)

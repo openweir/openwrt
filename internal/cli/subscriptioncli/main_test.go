@@ -3,6 +3,9 @@ package subscriptioncli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -179,5 +182,107 @@ func TestMainlandSetsMatchTheRoutersLists(t *testing.T) {
 				t.Fatal(source, q, out, err)
 			}
 		}
+	}
+}
+
+// The account page's actions: sign-in methods, a mailed code, a sign-in held at its two-factor
+// step and completed, the account's plans read again, and automatic renewal.
+func TestAccountActions(t *testing.T) {
+	autoRenew := false
+	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plan := func() string {
+			return fmt.Sprintf(`{"id":7,"userId":"member","planName":"West","status":"active","usable":true,"autoRenew":%t,"deviceLimit":3,"onlineDevices":1}`, autoRenew)
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/app/site":
+			fmt.Fprint(w, `{"name":"Platform"}`)
+		case "GET /api/v1/app/auth-settings/providers":
+			fmt.Fprint(w, `[{"type":"email_password"},{"type":"email_otp","options":{"otpLength":6}}]`)
+		case "GET /api/v1/app/captcha":
+			http.NotFound(w, r)
+		case "POST /api/auth/email-otp/send-verification-otp":
+			fmt.Fprint(w, `{"success":true}`)
+		case "POST /api/auth/sign-in/email":
+			http.SetCookie(w, &http.Cookie{Name: "better-auth.two_factor", Value: "challenge", MaxAge: 600})
+			fmt.Fprint(w, `{"twoFactorRedirect":true}`)
+		case "POST /api/auth/two-factor/verify-totp":
+			if r.Header.Get("Cookie") != "better-auth.two_factor=challenge" {
+				t.Error("verification without the challenge cookie")
+			}
+			w.Header().Set("Set-Auth-Token", "member-session")
+			fmt.Fprint(w, `{"token":"unsigned","user":{"id":"member","email":"member@example.com"}}`)
+		case "GET /api/v1/app/billing/subscriptions":
+			fmt.Fprint(w, "["+plan()+"]")
+		case "PATCH /api/v1/app/billing/subscriptions/7":
+			var v struct{ AutoRenew bool }
+			_ = json.NewDecoder(r.Body).Decode(&v)
+			autoRenew = v.AutoRenew
+			fmt.Fprint(w, plan())
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer host.Close()
+	st := sub.OpenStore(t.TempDir())
+	f := sub.Fetcher{Client: host.Client()}
+	call := func(method, raw string) (any, []string, error) {
+		t.Helper()
+		in, err := decode(strings.ReplaceAll(raw, "ORIGIN", host.URL))
+		if err != nil {
+			t.Fatal(method, err)
+		}
+		return run(t.Context(), st, method, in, f)
+	}
+	shape := func(v any) map[string]any {
+		t.Helper()
+		raw, _ := json.Marshal(v)
+		var out map[string]any
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	out, _, err := call("methods", `{"origin":"ORIGIN"}`)
+	if m := shape(out); err != nil || m["password"] != true || m["code"] != true || m["username"] != false || m["otp_length"] != 6.0 {
+		t.Fatal(m, err)
+	}
+	if out, _, err = call("send_code", `{"origin":"ORIGIN","email":"member@example.com"}`); err != nil || shape(out)["sent"] != true {
+		t.Fatal(out, err)
+	}
+	out, changed, err := call("login", `{"origin":"ORIGIN","email":"member@example.com","password":"fixture"}`)
+	if m := shape(out); err != nil || m["two_factor"] != true || len(m) != 1 || changed != nil {
+		t.Fatal(m, changed, err)
+	}
+	if list, _ := st.List(); len(list) != 0 {
+		t.Fatal("sources saved before the two-factor step")
+	}
+	out, changed, err = call("verify_two_factor", `{"origin":"ORIGIN","code":"123456"}`)
+	m := shape(out)
+	sources, _ := m["sources"].([]any)
+	if err != nil || m["account"] != "member@example.com" || len(sources) != 1 || len(changed) != 1 || m["site"].(map[string]any)["name"] != "Platform" {
+		t.Fatal(m, changed, err)
+	}
+	if strings.Contains(fmt.Sprint(m), "member-session") {
+		t.Fatal("token returned")
+	}
+	id := sources[0].(string)
+	if _, _, err = call("auto_renew", `{"source":"`+id+`"}`); err == nil || err.Error() != "invalid_request" {
+		t.Fatal("auto-renew without a switch", err)
+	}
+	out, changed, err = call("auto_renew", `{"source":"`+id+`","on":true}`)
+	if p, _ := shape(out)["plan"].(map[string]any); err != nil || p["autoRenew"] != true || p["deviceLimit"] != 3.0 || changed != nil {
+		t.Fatal(out, err)
+	}
+	out, _, err = call("account", `{"source":"`+id+`"}`)
+	if m = shape(out); err != nil || m["account"] != "member@example.com" || len(m["plans"].([]any)) != 1 {
+		t.Fatal(m, err)
+	}
+	out, _, err = call("status", `{"source":"`+id+`"}`)
+	if s := shape(out); err != nil || s["account"] != "member@example.com" || s["plan"].(map[string]any)["autoRenew"] != true {
+		t.Fatal(s, err)
+	}
+	if _, _, err = call("verify_two_factor", `{"origin":"ORIGIN","code":"123456"}`); code(err) != "provider_two_factor_expired" {
+		t.Fatal(err)
 	}
 }

@@ -90,15 +90,25 @@ type bookkeeping struct {
 	// profile's only in its bookkeeping (Profile.routing): the profile keeps the template it
 	// was committed with, and the source's status shows this one.
 	CheckedTemplate *TemplateUse `json:"checked_template,omitempty"`
+	// Plan is the platform plan as billing last showed it, over the one the source was signed
+	// in with (Source.Plan): its usage changes with every refresh.
+	Plan *Plan `json:"plan,omitempty"`
 }
 
 // older is what a status file still tells of a source once the record file was written after
 // it: when it last updated, the attempts since, the last failure, the update waiting. What
 // described the profiles it was written with, the provider receipt, the template last found and
-// the counts of the change, does not reach the record file's.
+// the counts of the change, does not reach the record file's, nor a plan older than a sign-in's.
 func (b bookkeeping) older() bookkeeping {
-	b.Providers, b.CheckedTemplate, b.LastChange = nil, nil, nil
+	b.Providers, b.CheckedTemplate, b.LastChange, b.Plan = nil, nil, nil, nil
 	return b
+}
+
+// notePlan keeps a platform source's plan as billing showed it.
+func (r *record) notePlan(p *Plan) {
+	if p != nil && r.Config != nil && r.Config.Kind == "platform" && r.Config.PlanID == p.ID {
+		r.Plan = p
+	}
 }
 
 // statusFile is the content of a record's status file. Record is the hex SHA-256 of the record
@@ -460,6 +470,7 @@ func (s *Store) commit(ctx context.Context, t Ticket, c Candidate, recheck func(
 		}
 		r.Providers = c.receipt
 		r.Usage = c.Usage
+		r.notePlan(c.plan)
 		if replacement != "" && replacement != r.Config.URL {
 			r.Config.URL = replacement
 			r.Epoch++
@@ -587,6 +598,7 @@ func (r *record) revoke() {
 	r.Revoked = true
 	r.Config = nil
 	r.Usage = nil
+	r.Plan = nil
 	r.LastFailure = ""
 	r.LastTLS = nil
 	r.ClockRetryGeneration = 0
@@ -664,6 +676,7 @@ func (s *Store) configure(src Source, authenticated bool) error {
 		}
 		if authenticated {
 			r.LoginRequired = false
+			r.Plan = nil
 			if src.Plan != nil && (!src.Plan.Usable || src.Plan.Status == "expired") {
 				r.Suspended = true
 			}
@@ -826,6 +839,7 @@ type Status struct {
 	LastChange      *ChangeCounts       `json:"last_change,omitempty"`
 	PendingUpdate   *PendingUpdate      `json:"pending_update,omitempty"`
 	Plan            *Plan               `json:"plan,omitempty"`
+	Account         string              `json:"account,omitempty"`
 	Agent           string              `json:"agent,omitempty"`
 	CustomAgent     bool                `json:"custom_agent,omitempty"`
 	LocalFallback   bool                `json:"local_fallback,omitempty"`
@@ -864,8 +878,12 @@ func statusOf(r *record) Status {
 		st.Rules = r.Config.Rules
 		if r.Config.Kind == "platform" {
 			st.Plan = r.Config.Plan
+			if r.Plan != nil {
+				st.Plan = r.Plan
+			}
 			// The provider's site: the sign-in page marks providers already added.
 			st.Origin = r.Config.Origin
+			st.Account = r.Config.Account
 		}
 		if r.Config.Kind != "file" {
 			agent := r.Config.subscriptionAgent()
@@ -985,7 +1003,9 @@ func (p Profile) Summary() PublicProfile {
 func (s *Store) Logout(id string) ([]string, error) {
 	return s.withdraw(id, nil)
 }
-func (s *Store) withdraw(id string, ticket *Ticket) ([]string, error) {
+
+// withdraw signs out of the account of a source that guard, when given, still finds as read.
+func (s *Store) withdraw(id string, guard func(*record) error) ([]string, error) {
 	lock, e := s.lockAccounts()
 	if e != nil {
 		return nil, e
@@ -995,8 +1015,8 @@ func (s *Store) withdraw(id string, ticket *Ticket) ([]string, error) {
 	if e != nil {
 		return nil, e
 	}
-	if ticket != nil {
-		if e = check(r, *ticket); e != nil {
+	if guard != nil {
+		if e = guard(r); e != nil {
 			return nil, e
 		}
 	}
@@ -1004,8 +1024,10 @@ func (s *Store) withdraw(id string, ticket *Ticket) ([]string, error) {
 		return []string{id}, s.Revoke(id)
 	}
 	account := r.Config
-	if e = os.Remove(s.loginPath(account.Origin)); e != nil && !errors.Is(e, os.ErrNotExist) {
-		return nil, e
+	for _, path := range []string{s.loginPath(account.Origin), s.challengePath(account.Origin)} {
+		if e = os.Remove(path); e != nil && !errors.Is(e, os.ErrNotExist) {
+			return nil, e
+		}
 	}
 	if e = s.markAccount(account); e != nil {
 		return nil, e
@@ -1094,13 +1116,17 @@ func (s *Store) readPath(path string, checksum io.Writer) (*record, error) {
 	return r, nil
 }
 
-func (s *Store) Suspend(t Ticket) error {
+func (s *Store) Suspend(t Ticket) error { return s.suspend(t, nil) }
+
+// suspend keeps the plan billing showed unavailable, when the refresh read it.
+func (s *Store) suspend(t Ticket, plan *Plan) error {
 	return s.update(t.Source, func(r *record) error {
 		if e := check(r, t); e != nil {
 			return e
 		}
 		r.Generation++
 		r.Suspended = true
+		r.notePlan(plan)
 		return nil
 	})
 }
@@ -1117,6 +1143,10 @@ func (s *Store) BeginLogin(origin string) (string, error) {
 		return "", e
 	}
 	defer unlock(lock)
+	// A sign-in begun again leaves the two-factor step of an earlier one.
+	if e = os.Remove(s.challengePath(origin)); e != nil && !errors.Is(e, os.ErrNotExist) {
+		return "", e
+	}
 	var nonce [24]byte
 	if _, e = rand.Read(nonce[:]); e != nil {
 		return "", e

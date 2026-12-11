@@ -84,8 +84,11 @@ func main() {
 	store := subscription.OpenStore(filepath.Join(dir, "router-store"))
 	ticket, e := store.BeginLogin(origin)
 	must(e)
-	acc, e := fetcher.Login(ctx, origin, user.Email, user.Password)
+	acc, challenge, e := fetcher.SignIn(ctx, origin, subscription.Credentials{Identifier: user.Email, Password: user.Password})
 	must(e)
+	if challenge != nil {
+		panic("the fixture member asks for a two-factor code")
+	}
 	if len(acc.Plans) != 1 {
 		panic("expected one plan")
 	}

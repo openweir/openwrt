@@ -575,7 +575,7 @@ func (s *app) dispatch(ctx context.Context, method string, r request) (any, erro
 		}
 		return child(ctx, bin, arg, body)
 	case "subscription_write":
-		if !slices.Contains([]string{"login", "configure", "preferences", "refresh", "rollback", "revoke", "logout", "site"}, r.Action) {
+		if !slices.Contains([]string{"login", "configure", "preferences", "refresh", "rollback", "revoke", "logout", "site", "methods", "send_code", "verify_two_factor", "account", "auto_renew"}, r.Action) {
 			return nil, errors.New("unknown subscription operation")
 		}
 		lane = ""
