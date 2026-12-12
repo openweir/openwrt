@@ -12,12 +12,16 @@ const output = process.env.OPENWEIR_UI_OUTPUT || path.join(root, 'build/ui-check
 await fs.mkdir(output, { recursive: true });
 // The host page stands in for LuCI's Bootstrap theme: its 48 px header and its footer, and the theme's flag on the
 // root element, which follows the system unless ?light or ?dark fix it. ?plain leaves the flag out
-// and paints the page dark, as a theme without the flag would.
+// and paints the page dark, as a theme without the flag would. ?theme=bootstrap lays the page out as
+// LuCI's Bootstrap does (cascade.css: a column of the body's padding, the 940 px container, and the
+// footer pushed to the bottom by an automatic margin); ?theme=argon as Argon does (a 260 px menu
+// beside the page, its header above and the footer inside the main part); with either, the plugin's
+// stylesheet arrives as LuCI's view adds it, after the page is drawn.
 const host =
 	'<style>body{margin:0;background:#fff}html[data-darkmode=true] body,html.plain body{background:#1e1e1e}header{height:48px;background:#2f3a44}footer{padding:16px;font-size:12px;color:#888}dialog{margin:0;top:0;left:0}</style>' +
-	'<script>const q=new URLSearchParams(location.search),m=matchMedia("(prefers-color-scheme: dark)");if(q.has("lang"))document.documentElement.lang=q.get("lang");if(q.has("narrow"))document.head.append(Object.assign(document.createElement("style"),{textContent:"body{overflow-y:scroll}#app{max-width:940px;margin:0 auto}"}));if(q.has("plain"))document.documentElement.className="plain";else{const set=()=>document.documentElement.setAttribute("data-darkmode",q.has("light")?"false":q.has("dark")?"true":String(m.matches));set();m.addEventListener("change",set)}</script><header></header>';
+	'<script>const q=new URLSearchParams(location.search),m=matchMedia("(prefers-color-scheme: dark)");if(q.has("lang"))document.documentElement.lang=q.get("lang");if(q.has("narrow"))document.head.append(Object.assign(document.createElement("style"),{textContent:"body{overflow-y:scroll}#app{max-width:940px;margin:0 auto}"}));if(q.get("theme")==="bootstrap")document.head.append(Object.assign(document.createElement("style"),{textContent:"html{height:100%}body{box-sizing:border-box;padding:5px;min-height:100%;display:flex;flex-direction:column;overflow-y:scroll}header{height:40px}#app{width:100%;max-width:940px;margin:0 auto}footer{margin-top:auto;padding:17px calc((100% - 940px)/2) 0;border-top:1px solid #444}"}));if(q.get("theme")==="argon"){document.head.append(Object.assign(document.createElement("style"),{textContent:"body{display:flex;min-height:100vh}body>.argon-left{flex:none;width:260px;background:#5e72e4}.argon-right{flex:1;min-width:0;display:flex;flex-direction:column}header{height:66px}#app{padding:0 20px}footer{padding:12px 20px 20px;text-align:right}"}));addEventListener("DOMContentLoaded",()=>{const right=document.createElement("div");right.className="argon-right";right.append(document.querySelector("header"),document.querySelector("#app"),document.querySelector("footer"));const left=document.createElement("nav");left.className="argon-left";document.body.prepend(left,right)})}if(q.has("plain"))document.documentElement.className="plain";else{const set=()=>document.documentElement.setAttribute("data-darkmode",q.has("light")?"false":q.has("dark")?"true":String(m.matches));set();m.addEventListener("change",set)}</script><header></header>';
 const html =
-	'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenWeir · LuCI</title><link rel="stylesheet" href="/style.css">' + host + '<div id="app"></div><footer>Powered by LuCI</footer><script type="module">import {mount} from "/app.js";import {fixture} from "/fixture.js";const qs=new URLSearchParams(location.search);const f=fixture(qs.has("empty"),qs.has("bootstrap"));window.model=f;mount(document.querySelector("#app"),async(m,r)=>{if(window.slow)await new Promise((z)=>setTimeout(z,window.slow));return structuredClone(await f.rpc(m,r))});</script>';
+	'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenWeir · LuCI</title><link rel="stylesheet" href="/style.css">' + host + '<div id="app"></div><footer>Powered by LuCI</footer><script type="module">import {mount} from "/app.js";import {fixture} from "/fixture.js";const qs=new URLSearchParams(location.search);if(qs.get("theme")){document.querySelector("link[rel=stylesheet]").remove();document.head.append(Object.assign(document.createElement("link"),{rel:"stylesheet",href:"/style.css?view"}))}const f=fixture(qs.has("empty"),qs.has("bootstrap"),qs.get("state")||"");window.model=f;mount(document.querySelector("#app"),async(m,r)=>{if(window.slow)await new Promise((z)=>setTimeout(z,window.slow));return structuredClone(await f.rpc(m,r))});</script>';
 const server = http.createServer(async (req, res) => {
 	try {
 		let url = new URL(req.url, 'http://127.0.0.1').pathname;
@@ -904,6 +908,72 @@ async function checkSteadiness(browser, base) {
 }
 // Round 3: the page keeps its place and focus through redraws, a node picked redraws nothing, saves
 // name the revision now current, background errors stay off dialogs, and times age.
+// A router in the states real ones are in: an account without plan data, an unlimited plan, usage
+// without a quota, only a link or a file, the proxy off. Under the Bootstrap and Argon layouts the home
+// fills the space between the theme's header and footer, and neither the window nor the page scrolls;
+// the usage card shows when there is period data; no page writes a value that is missing.
+const missing = () => {
+	const found = [];
+	const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+	for (let n; (n = walk.nextNode()); )
+		if (/(^|[^A-Za-z_])(null|undefined|NaN)([^A-Za-z_]|$)/.test(n.data) && !n.parentElement.closest('script, style, textarea, code, pre'))
+			found.push((n.parentElement.className || n.parentElement.tagName) + ': ' + n.data.trim().slice(0, 60));
+	return found;
+};
+async function checkRealStates(browser, base) {
+	const states = { '': true, noplan: false, unlimited: true, usageonly: true, external: false, noaccount: false, stopped: true };
+	for (const theme of ['bootstrap', 'argon'])
+		for (const [width, height] of [[1280, 720], [1366, 768], [1440, 900], [1920, 1080]])
+			for (const [state, usage] of Object.entries(states)) {
+				const page = await browser.newPage({ viewport: { width, height } });
+				const errors = [];
+				page.on('pageerror', (e) => errors.push(e.message));
+				await page.goto(base + '/?dark&theme=' + theme + '&state=' + state + '#overview');
+				await page.locator('.ow-main[aria-busy=false]').waitFor();
+				await page.locator('.ow-map-card').waitFor();
+				await page.waitForTimeout(400);
+				const at = theme + ' ' + width + '×' + height + ' ' + (state || 'signed in');
+				const r = await page.evaluate(() => {
+					const doc = document.scrollingElement, scroller = document.querySelector('.ow-page');
+					const frame = document.querySelector('.ow-frame').getBoundingClientRect(), main = document.querySelector('.ow-home-main').getBoundingClientRect();
+					return {
+						window: doc.scrollHeight - doc.clientHeight,
+						page: scroller.scrollHeight - scroller.clientHeight,
+						frame: Math.round(frame.height),
+						main: Math.round(main.height),
+						footer: Math.round(document.querySelector('footer').getBoundingClientRect().top - frame.bottom),
+						usage: !!document.querySelector('.ow-map-usage'),
+					};
+				});
+				assert.deepEqual(await page.evaluate(missing), [], 'no missing value written on the home: ' + at);
+				assert.ok(r.window <= 0 && r.page <= 0, 'the home scrolls: ' + at + ' ' + JSON.stringify(r));
+				assert.ok(r.main >= r.frame - 1, 'the home fills its frame: ' + at + ' ' + JSON.stringify(r));
+				// What is left between the frame and the footer is the theme's own spacing, not free space.
+				assert.ok(r.footer >= 0 && r.footer <= 24, 'the frame reaches the footer: ' + at + ' ' + JSON.stringify(r));
+				assert.equal(r.usage, usage, 'the usage card: ' + at);
+				assert.deepEqual(errors, [], at);
+				await page.close();
+			}
+	// The unlimited plan's card says so instead of drawing a bar.
+	const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+	await page.goto(base + '/?dark&theme=bootstrap&state=unlimited#overview');
+	await page.locator('.ow-map-usage').getByText('不限流量', { exact: true }).waitFor();
+	assert.equal(await page.locator('.ow-map-usage .ow-meter').count(), 0);
+	await page.close();
+	// Every page, on a phone and wide, in the states that leave values out.
+	for (const [width, height] of [[390, 844], [1280, 900]])
+		for (const state of ['noplan', 'external', 'noaccount', 'stopped']) {
+			const page = await browser.newPage({ viewport: { width, height } });
+			await page.goto(base + '/?light&theme=bootstrap&state=' + state + '#overview');
+			for (const hash of ['overview', 'rules', 'rules/groups', 'connections', 'logs', 'accounts', 'subscriptions', 'devices', 'settings']) {
+				await page.evaluate((h) => (location.hash = h), hash);
+				await page.locator('.ow-main[aria-busy=false]').waitFor();
+				await page.waitForTimeout(250);
+				assert.deepEqual(await page.evaluate(missing), [], 'no missing value written: ' + state + ' #' + hash + ' at ' + width);
+			}
+			await page.close();
+		}
+}
 async function checkInPlace(browser, base) {
 	const errors = [];
 	// On a phone a redraw keeps the scroll position.
@@ -2522,6 +2592,8 @@ try {
 	await checkPlans(browser, base);
 	await checkBackup(browser, base);
 	console.log('1280 region chips and flags, 账号 with email codes and two-factor, pasted nodes, overrides, closing and sorting connections, plans, exits, networks, backups and diagnostics passed');
+	await checkRealStates(browser, base);
+	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in seven router states: the home fits without scrolling, the usage card when there is period data, and no page shows null, undefined or NaN passed');
 } finally {
 	await browser.close();
 	await new Promise((resolve) => server.close(resolve));

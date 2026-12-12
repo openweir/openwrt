@@ -1,5 +1,8 @@
 // Deterministic rpcd replies for exercising presentation states without a router.
-export function fixture(empty = false, preparing = false) {
+// state names a real router's state the pages must also draw: an account whose plan says nothing of its
+// traffic, quota or dates (noplan), an unlimited plan, usage without a quota (usageonly), only a link
+// subscription (external), only a file (noaccount), or the proxy off (stopped).
+export function fixture(empty = false, preparing = false, state = '') {
 	const id = (n) => 'node:' + String(n).padStart(32, '0');
 	const nodes = ['香港 01', '日本 02', '美国 03', '新加坡 01'].map((name, i) => ({
 		name,
@@ -47,6 +50,13 @@ export function fixture(empty = false, preparing = false) {
 		epoch: 1, generation: 1, node_count: 4, group_count: 2, rule_count: 1,
 	});
 	if (empty) sources.length = 0;
+	if (state === 'noplan') {
+		sources[0].plan = { id: 1, planName: null, status: 'active', usable: true, upload: 0, download: 0, expireAt: null, nextResetAt: null, resetMode: null, onlineDevices: null, deviceLimit: null, autoRenew: null };
+		delete sources[0].account;
+	}
+	if (state === 'unlimited') sources[0].plan = { ...sources[0].plan, total: null, expireAt: null };
+	if (state === 'usageonly') sources[0].usage = { upload: 1e9, download: 2e10 };
+	if (state === 'external' || state === 'noaccount') sources.splice(0, 1);
 	// Custom rules as the policy keeps them: a match, a target, and an optional note or off switch.
 	// The second matches one long name, which has to wrap in the rules page's narrow column.
 	const customRules = [
@@ -55,6 +65,9 @@ export function fixture(empty = false, preparing = false) {
 		{ id: 'rule-3', match: { ip_cidr: ['192.0.2.0/24'] }, target: '@reject', enabled: false },
 	];
 	const saved = { revision: 5, mode: 'smart', enabled: !empty, source: empty ? '' : 'p0', policy: empty ? { plan_id: 'daily' } : { rules: customRules, plan_id: 'daily', upgraded: true }, choices: {} };
+	if (state === 'external') saved.source = 'p3';
+	if (state === 'noaccount') saved.source = 'p4';
+	if (state === 'stopped') saved.enabled = false;
 	const kernel = { target: 'arm64', selected: preparing ? '' : 'openweir-v0.1.3', trust_ready: false };
 	if (preparing) kernel.bootstrap = {id:'initial', action:'kernel/bootstrap', stage:'running'};
 	const installs = [];
