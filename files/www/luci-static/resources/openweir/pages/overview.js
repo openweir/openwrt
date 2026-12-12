@@ -411,7 +411,7 @@ export async function overview(ui) {
 		await ui.refresh();
 	}, { full: true }), 'mode');
 	const conn = h('div', { class: 'ow-map-panel' }, sessionRow, ...(cat.primary ? [modes, ui.feedback(modes)] : []), action);
-	map.append(
+	fill(map,
 		world,
 		tip,
 		h('div', { class: 'ow-map-glow' }),
@@ -474,13 +474,19 @@ export async function overview(ui) {
 	}
 	return content;
 }
-// 本期流量: what the subscription's period has used of its quota, with a bar; none without a quota.
-function usageCard(s) {
-	const p = s?.usage || s?.plan;
-	if (!(p?.total > 0)) return null;
-	const used = (Number(p.upload) || 0) + (Number(p.download) || 0);
-	const share = Math.min(1, used / p.total);
+// 本期流量: what the subscription's period has used, of its quota with a bar, or with 不限流量 when it
+// has none; the provider's plan and the subscription's own usage are read, the one with a quota first.
+// A subscription that says nothing of its traffic has no card.
+export function usageCard(s) {
+	const used = (p) => (Number(p?.upload) || 0) + (Number(p?.download) || 0);
+	const known = [s?.usage, s?.plan].filter((p) => p && typeof p === 'object');
+	const p = known.find((x) => Number(x.total) > 0) || known.find((x) => used(x) > 0);
+	if (!p) return null;
+	const total = Number(p.total) || 0;
+	const share = total > 0 ? Math.min(1, used(p) / total) : 0;
 	return h('div', { class: 'ow-map-usage' },
-		h('div', { class: 'ow-map-usage-row' }, h('span', {}, t('本期流量')), h('strong', { class: 'ow-num' }, usedOf(used, p.total))),
-		h('div', { class: 'ow-meter' + (share >= 0.9 ? ' bad' : share >= 0.8 ? ' warn' : ''), role: 'img', 'aria-label': t('已用 {percent}%', { percent: Math.round(share * 100) }) }, h('i', { style: { width: (share * 100).toFixed(1) + '%' } })));
+		h('div', { class: 'ow-map-usage-row' }, h('span', {}, t('本期流量')), h('strong', { class: 'ow-num' }, total > 0 ? usedOf(used(p), total) : bytes(used(p)))),
+		total > 0
+			? h('div', { class: 'ow-meter' + (share >= 0.9 ? ' bad' : share >= 0.8 ? ' warn' : ''), role: 'img', 'aria-label': t('已用 {percent}%', { percent: Math.round(share * 100) }) }, h('i', { style: { width: (share * 100).toFixed(1) + '%' } }))
+			: h('small', { class: 'ow-map-usage-note' }, t('不限流量')));
 }

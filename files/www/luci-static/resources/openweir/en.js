@@ -1608,4 +1608,5 @@ export const en = {
 	"自动更新": "Automatic updates",
 	"编辑覆写…": "Edit override…",
 	"一台服务器失效后，分到它的网站可能换到另一个国家的服务器": "When a server fails, the sites it carried may move to a server in another country",
+	"不限流量": "No data limit",
 };

@@ -1,4 +1,4 @@
-import { h, icon, bytes, download, datetime } from '../dom.js';
+import { h, fill, icon, bytes, download, datetime } from '../dom.js';
 import { t } from '../i18n.js';
 import { write, sourceURL, importSource, importLater, ids } from './sources.js';
 import { planName } from './plans.js';
@@ -95,7 +95,7 @@ export function restoreDialog(ui) {
 			radio.addEventListener('change', () => (mode = value));
 			return h('label', { class: 'ow-option ow-plan-option' }, radio, h('span', {}, h('strong', {}, title), h('small', {}, line)));
 		};
-		box.replaceChildren(name,
+		fill(box, name,
 			error ? h('small', { class: 'ow-field-error', role: 'alert' }, error) : backup ? h('small', { class: 'ow-muted' }, here) : null,
 			h('div', { class: 'ow-options', role: 'radiogroup', 'aria-label': t('恢复方式') },
 				option('merge', t('合并'), t('按记录合并，两边都改过的，以较新的修改为准')),
