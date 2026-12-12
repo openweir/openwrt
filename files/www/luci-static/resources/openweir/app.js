@@ -51,6 +51,10 @@ function fillHeight(root) {
 	const view = scroller ? scroller.clientHeight : innerHeight;
 	const top = root.getBoundingClientRect().top + (scroller ? scroller.scrollTop - scroller.getBoundingClientRect().top : scrollY);
 	const px = (v) => parseFloat(v) || 0;
+	// A footer an automatic margin pushes to the bottom (Bootstrap's) reports the free space above it
+	// as its margin: the plugin fills the space while it measures, so that space is gone.
+	const before = root.style.getPropertyValue('--ow-height');
+	root.style.setProperty('--ow-height', Math.max(480, Math.floor(view - top)) + 'px');
 	let below = 0;
 	for (let el = root; el.parentElement && el !== scroller && el !== document.body; el = el.parentElement) {
 		const box = el.getBoundingClientRect();
@@ -63,6 +67,7 @@ function fillHeight(root) {
 		const parent = getComputedStyle(el.parentElement);
 		if (el.parentElement !== scroller) below += px(parent.paddingBottom) + px(parent.borderBottomWidth);
 	}
+	root.style.setProperty('--ow-height', before);
 	return Math.max(480, Math.floor(view - top - below));
 }
 // Light or dark follows LuCI's theme: the flag a theme such as Bootstrap sets on the page, else the
@@ -127,8 +132,14 @@ export function mount(root, invoke) {
 		const height = fillHeight(root) + 'px';
 		if (root.style.getPropertyValue('--ow-height') !== height) root.style.setProperty('--ow-height', height);
 	};
+	// The page is measured again when the window's content or the plugin changes size, and when a
+	// stylesheet arrives: LuCI's view adds the plugin's own after the page is drawn, and until then the
+	// frame has no height to measure with.
 	const fitWatch = new ResizeObserver(fit);
 	fitWatch.observe(document.body);
+	fitWatch.observe(root);
+	const styled = (e) => e.target instanceof HTMLLinkElement && fit();
+	document.addEventListener('load', styled, true);
 	window.addEventListener('resize', fit);
 	const themeWatch = new MutationObserver(paintScheme);
 	themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-darkmode', 'class', 'style'] });
@@ -853,6 +864,7 @@ export function mount(root, invoke) {
 		observer.disconnect();
 		themeWatch.disconnect();
 		fitWatch.disconnect();
+		document.removeEventListener('load', styled, true);
 		window.removeEventListener('resize', fit);
 		systemDark.removeEventListener('change', paintScheme);
 		window.removeEventListener('hashchange', changePage);
