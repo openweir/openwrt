@@ -244,7 +244,10 @@ function ruleDetail(u, v, i, hits, toTarget = false) {
             }))));
     const close = u.button(t('完成'), () => d.close(), 'ow-primary');
     const actions = [
-        set && u.button(t('规则集详情…'), () => setDetail(u, v, set, hits)),
+        set && u.button(t('规则集详情…'), () => {
+            d.close();
+            setDetail(u, view, set, hits);
+        }),
         !fallback && !v.readOnly && u.button(t('复制规则'), async () => {
             d.close();
             await copyRule(u, view, i);
@@ -407,7 +410,7 @@ function rulesTab(u, v, hits) {
             found.addEventListener('click', () => (at >= 0 || missed ? ruleDetail(u, v, at >= 0 ? at : rules.length, hits) : u.go('connections', probe.query)));
             const create = missed && editable && !probe.ip && h('button', { type: 'button', class: 'ow-rule-open ow-rule-hit' }, icon('plus', 16),
                 h('span', { class: 'ow-rule-name' }, h('strong', {}, t('为 {host} 新建规则', { host: probe.host })), h('small', {}, t('{kind} · 预先填好', { kind: t('域名后缀') }))), chevron());
-            create?.addEventListener('click', () => newRule(u, v, { key: 'domain_suffix', value: probe.host }));
+            if (create) create.addEventListener('click', () => newRule(u, v, { key: 'domain_suffix', value: probe.host }));
             result.replaceChildren(h('div', { class: 'ow-card ow-rule-table' }, found), ...(create ? [h('div', { class: 'ow-card ow-rule-table' }, create)] : []));
             draw();
         } catch (e) {

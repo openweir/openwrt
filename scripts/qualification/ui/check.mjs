@@ -1312,15 +1312,15 @@ async function checkRedesign(browser, base) {
 		// A rule's ⋯ copies it, and deletes it at once with 撤销 for five seconds.
 		const lastRule = () => page.locator('.ow-rule-table:not(.ow-rule-other) .ow-rule-row').last();
 		const count = (await planRules(page)).length;
-		const counted = (n) => page.waitForFunction((n) => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).rules.length === n, n);
+		const ruleCount = (n) => page.waitForFunction((n) => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).rules.length === n, n);
 		await choose(page, rowMore(lastRule()), '复制规则');
-		await counted(count + 1);
+		await ruleCount(count + 1);
 		await choose(page, rowMore(lastRule()), '删除');
-		await counted(count);
+		await ruleCount(count);
 		await page.locator('.ow-toast').filter({ hasText: '已删除「openai.com、chatgpt.com」' }).getByRole('button', { name: '撤销' }).click();
-		await counted(count + 1);
+		await ruleCount(count + 1);
 		await choose(page, rowMore(lastRule()), '删除');
-		await counted(count);
+		await ruleCount(count);
 		// A rule's details say where it is and change where it goes at once.
 		await page.locator('.ow-rule-table .ow-rule-row').first().locator('.ow-rule-open').click();
 		const detail = page.locator('dialog[open]');
@@ -2645,17 +2645,18 @@ try {
 				assert.equal(ruleRows.length, 8, 'the plan\'s seven rules, then 其他流量');
 				assert.ok(ruleRows[1].cut && ruleRows.every((row) => !row.overflow && row.inside), 'a long match ends in an ellipsis inside the list');
 				assert.ok(ruleRows.slice(0, 7).every((row) => row.more) && !ruleRows[7].more, 'each rule has its ⋯; 其他流量 has none');
-				// A move, Alt and an arrow, that fails to save says so on the line under its rule, which
-				// describes the ⋯.
+				// A move, Alt and an arrow on the rule, that fails to save says so on the line under it,
+				// which describes the rule's button.
 				await page.evaluate(() => { window.model.controls.fail = { policy: 'configuration revision changed' }; });
 				const first = page.locator('.ow-rule-table .ow-rule-row').first();
 				const more = rowMore(first);
-				await first.locator('.ow-rule-open').focus();
+				const opener = first.locator('.ow-rule-open');
+				await opener.focus();
 				await page.keyboard.press('Alt+ArrowDown');
 				const moveLine = first.locator('.ow-feedback');
 				await moveLine.filter({ hasText: '配置已被其他操作修改，请刷新后重试' }).waitFor();
 				assert.equal(await moveLine.getAttribute('role'), 'status');
-				assert.equal(await more.getAttribute('aria-describedby'), await moveLine.getAttribute('id'));
+				assert.equal(await opener.getAttribute('aria-describedby'), await moveLine.getAttribute('id'));
 				assert.ok(await page.locator('.ow-alert').isHidden(), 'no alert above the page');
 				await page.evaluate(() => { delete window.model.controls.fail; });
 				// A rule's menu: 编辑, 去往, 复制规则 and 删除.
@@ -2690,7 +2691,7 @@ try {
 				assert.equal(await page.locator('.ow-connections tbody tr').count(), 1, 'only the mainland list\'s connections');
 				// Back to the page this view's screenshot is named after.
 				await go(page, '规则');
-				await page.locator('.ow-rule-table').waitFor();
+				await page.locator('.ow-rule-table').first().waitFor();
 			}
 			if (name === '日志') {
 				const row = page.locator('.ow-log').filter({ has: page.getByText('内核发起连接时，系统报告网络不可达 ×3', { exact: true }) });
