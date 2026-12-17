@@ -757,3 +757,28 @@ func TestLocalGroupPicksItsWay(t *testing.T) {
 		t.Fatal(types["local:hand"], types["local:order"])
 	}
 }
+
+// A route to a group the subscription no longer has, and a choice it no longer offers, take its
+// Proxy group instead of keeping the router from starting.
+func TestLostGroupTakesTheProxy(t *testing.T) {
+	p, err := subscription.Parse("fixture", []byte(`{"proxies":[{"type":"http","name":"Edge","server":"example.org","port":80}],"proxy-groups":[{"name":"Proxy","type":"select","proxies":["Edge","DIRECT"]},{"name":"Video","type":"select","proxies":["Proxy","DIRECT"]}],"rules":["DOMAIN,video.example,Video","MATCH,Proxy"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := p.Groups[0].ID
+	i := initial()
+	i.Source = p.Source
+	i.Policy.Devices = []DeviceRule{{"192.168.3.4/32", "group:gone"}}
+	i.Policy.Rules = []CustomRule{{ID: "lost", Rule: subscription.Rule{Match: obj{"domain": "lost.example"}, Target: "group:gone"}}}
+	i.Choices = map[string]map[string]string{p.Source: {proxy: "node:gone"}}
+	cfg := configForTest(t, i, p, Network{Method: "tproxy", Resolver: "192.0.2.53"})
+	rules := cfg["rules"].([]any)
+	if !slices.Contains(rules, any("SRC-IP-CIDR,192.168.3.4/32,"+proxy)) || !slices.Contains(rules, any("DOMAIN,lost.example,"+proxy)) {
+		t.Fatal("lost targets did not take the Proxy group", rules)
+	}
+	for _, v := range cfg["proxy-groups"].([]any) {
+		if g := v.(map[string]any); g["name"] == proxy && g["default-selected"] != nil {
+			t.Fatal("a choice the group lost was kept", g)
+		}
+	}
+}

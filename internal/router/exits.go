@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/openweir/openwrt/internal/exits"
+	"github.com/openweir/openwrt/internal/subscription"
 )
 
 // Where the exits keep what they learn: the WARP device and the networks' keys on flash, private;
@@ -102,9 +103,15 @@ func VPNGateServers(v *VPNGateExit) []exits.Server {
 // addExits adds the plan's exits and networks to a configuration: their outbounds, VPN Gate's group,
 // and their names as rule targets. An exit without its device or list, or a network without its key,
 // is left out; rules to it wait.
-func addExits(i Intent, proxies []obj, groups []obj, available, targets map[string]bool, local map[string]bool) ([]obj, []obj) {
+func addExits(i Intent, proxies []obj, groups []obj, available, targets map[string]bool, local map[string]bool, fallback string) ([]obj, []obj) {
 	dialer := func(via string) string {
-		if via == "" || !available[via] && !local[via] {
+		if via == "" {
+			return ""
+		}
+		if !available[via] && !local[via] {
+			via = fallback
+		}
+		if via == subscription.Direct || via == subscription.Reject {
 			return ""
 		}
 		return coreTarget(via)

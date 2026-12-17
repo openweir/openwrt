@@ -682,9 +682,9 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			if saved == "" {
 				saved = stringOption(opts, "default")
 			}
-			if saved != "" {
-				pos := slices.Index(usable, saved)
-				if pos < 0 {
+			// A choice the group no longer has starts from its first member.
+			if saved != "" && slices.Contains(members, saved) {
+				if !slices.Contains(usable, saved) {
 					return Issue{"group", id, "saved member unavailable on this device"}
 				}
 				g["default-selected"] = coreTarget(saved)
@@ -726,6 +726,11 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 	if end == "" && len(p.Groups) > 0 {
 		end = p.Groups[0].ID
 	}
+	// A route to a group the profile no longer has goes through its Proxy group, else the default route.
+	fallback := end
+	if k := slices.IndexFunc(compiled, func(g subscription.Group) bool { return g.Name == "Proxy" }); k >= 0 {
+		fallback = compiled[k].ID
+	}
 	if i.Mode == "smart" && i.Policy.Routing != RoutingSubscription {
 		probe := obj{"url": "https://www.gstatic.com/generate_204", "interval": "300s"}
 		lazy := obj{"url": "https://www.gstatic.com/generate_204", "interval": "300s", "lazy": true}
@@ -756,12 +761,14 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			}
 			local[g.ID] = true
 		}
-		withExits, more := addExits(i, config["proxies"].([]obj), groups, available, targets, local)
+		withExits, more := addExits(i, config["proxies"].([]obj), groups, available, targets, local, fallback)
 		config["proxies"], groups = withExits, more
 		for _, g := range i.Policy.Groups {
 			var members []string
 			for _, ref := range g.Members {
-				members = append(members, ref.ID)
+				if available[ref.ID] || unsupported[ref.ID] {
+					members = append(members, ref.ID)
+				}
 			}
 			if g.Filter != "" {
 				re, err := regexp.Compile(g.Filter)
@@ -837,10 +844,14 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			exceptions = append(exceptions, "NOT,(("+cond+src+"))")
 			continue
 		}
-		if !targets[d.Target] {
+		target := d.Target
+		if !targets[target] {
+			target = fallback
+		}
+		if !targets[target] {
 			return nil, fmt.Errorf("unavailable device target %s", d.Target)
 		}
-		emit("device", position+1, cond+","+coreTarget(d.Target)+src)
+		emit("device", position+1, cond+","+coreTarget(target)+src)
 	}
 	if i.Mode == "smart" && i.Policy.DefaultDirect {
 		conditions := append([]string{"IN-TYPE," + strings.ToUpper(n.Method)}, exceptions...)
@@ -912,6 +923,9 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			return tag
 		}
 		addRule := func(r subscription.Rule, kind string, index int) error {
+			if !targets[r.Target] {
+				r.Target = fallback
+			}
 			if !targets[r.Target] {
 				return fmt.Errorf("unavailable rule target %s", r.Target)
 			}
