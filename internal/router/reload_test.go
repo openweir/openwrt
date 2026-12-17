@@ -48,7 +48,7 @@ func TestSwitchingRoutingRulesResetsConnectionsButRefreshesDoNot(t *testing.T) {
 		p.Title = "1 GB left"
 		if p.Template != nil {
 			// The same template, from the router's copy this time and for another reason.
-			p.Template = &subscription.TemplateUse{Version: p.Template.Version, Reason: "dropped_rules", Cached: true, Dropped: 12, Total: 100}
+			p.Template = &subscription.TemplateUse{Version: p.Template.Version, Reason: "dropped_rules"}
 		}
 		return p
 	}

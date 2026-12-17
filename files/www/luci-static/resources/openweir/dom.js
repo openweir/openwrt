@@ -511,6 +511,7 @@ const diagnosticText = {
     literal_address_required: t('绕过代理下载需要 IP 地址'),
     template_rule_set_unavailable: t('内置分流规则引用的规则集暂时无法取得'),
     template_cache_write_failed: t('无法保存内置分流规则的本机副本'),
+    routing_unavailable: t('读不到分流模板'),
     geodata_download_failed: t('GeoIP / GeoSite 数据下载失败'),
     geodata_digest_mismatch: t('GeoIP / GeoSite 数据校验失败'),
     invalid_binary_set_config: t('规则集设置无效'),

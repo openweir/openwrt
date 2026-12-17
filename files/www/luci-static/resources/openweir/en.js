@@ -166,6 +166,7 @@ export const en = {
 	"无法建立绕过代理的下载连接": "Couldn't open a download connection that bypasses the proxy",
 	"绕过代理下载需要 IP 地址": "Downloading around the proxy needs an IP address",
 	"内置分流规则引用的规则集暂时无法取得": "A rule set the built-in routing rules use can't be fetched right now",
+	"读不到分流模板": "The routing template can't be read",
 	"无法保存内置分流规则的本机副本": "Couldn't save a local copy of the built-in routing rules",
 	"GeoIP / GeoSite 数据下载失败": "GeoIP / GeoSite data download failed",
 	"GeoIP / GeoSite 数据校验失败": "GeoIP / GeoSite data failed verification",

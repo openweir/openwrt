@@ -6,25 +6,19 @@ import (
 	"context"
 	"errors"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/openweir/subconv"
-	"github.com/openweir/subconv/rules"
 	"go.yaml.in/yaml/v3"
 )
 
 // conversion is a subscription in the OpenWeir format: the Clash document subconv makes of a
 // body in any format. The router checks and compiles nothing else.
 type conversion struct {
-	doc      map[string]any
-	format   string
-	notices  []Notice
-	template *TemplateUse
-	// auto is subconv's count of the subscription's rules when it chose them over the template
-	// itself (RoutingOwn), for the router to weigh what it drops on top (routerTemplate).
-	auto *subconv.RuleStats
+	doc     map[string]any
+	format  string
+	notices []Notice
 }
 
 var (
@@ -34,23 +28,14 @@ var (
 	errUnknownFormat     = errors.New("unsupported_format")
 )
 
-// convert runs a subscription body through subconv. Rule sets whose content only the router
-// can convert stay, since it downloads them itself (ruleSet). With the rules branch (branch),
-// subconv puts its routing template in place of the subscription's groups and rules when the
-// source asks for it (routing) or the subscription's own routing is missing or too lossy.
-// The router writes the rest of the config itself.
-func convert(ctx context.Context, body []byte, routing string, branch *rules.Client) (conversion, error) {
+// convert runs a subscription body through subconv, with its own groups and rules. Rule sets
+// whose content only the router can convert stay, since it downloads them itself (ruleSet). The
+// router writes the rest of the config itself.
+func convert(ctx context.Context, body []byte) (conversion, error) {
 	if len(body) > MaxBody {
 		return conversion{}, errors.New("subscription_size_limit")
 	}
-	options := subconv.Options{ConvertsRuleSets: true, Rules: subconv.RulesAuto, Client: branch}
-	switch {
-	case branch == nil:
-		options.Rules = subconv.RulesSubscription
-	case routing == RoutingTemplate:
-		options.Rules = subconv.RulesTemplate
-	}
-	result, err := subconv.Build(ctx, body, options)
+	result, err := subconv.Build(ctx, body, subconv.Options{ConvertsRuleSets: true, Rules: subconv.RulesSubscription})
 	switch {
 	case ctx.Err() != nil:
 		return conversion{}, ctx.Err()
@@ -66,31 +51,8 @@ func convert(ctx context.Context, body []byte, routing string, branch *rules.Cli
 		return conversion{}, errors.New("invalid_subscription")
 	}
 	c := conversion{format: formatName(result.Format)}
-	unavailable := slices.ContainsFunc(result.Warnings, func(w subconv.Warning) bool { return w.Code == subconv.WarnTemplateUnavailable })
-	// Whether the subscription routes by its own groups and rules: the template and the
-	// router's default replace them, and what was lost of them no longer matters.
-	own := result.Template == nil && !unavailable
-	if own && options.Rules == subconv.RulesAuto {
-		stats := result.RuleStats
-		c.auto = &stats
-	}
 	for _, w := range result.Warnings {
-		switch w.Code {
-		case subconv.WarnTemplateApplied:
-			// The profile records it (Profile.Template).
-			continue
-		case subconv.WarnUnsupportedRule, subconv.WarnUnsupportedRuleSet, subconv.WarnUnsupportedGroup, subconv.WarnEmptyGroup:
-			if !own {
-				continue
-			}
-		}
 		c.notices = append(c.notices, warningNotice(w))
-	}
-	if t := result.Template; t != nil {
-		c.template = &TemplateUse{Version: t.Version, Reason: t.Reason, Cached: t.Cached}
-		if t.Reason == subconv.TemplateDropped {
-			c.template.Dropped, c.template.Total = result.RuleStats.Dropped, result.RuleStats.Total
-		}
 	}
 	if len(result.Proxies) == 0 && len(result.ProxyProviders) == 0 {
 		return c, errNoUsableNodes
@@ -98,54 +60,10 @@ func convert(ctx context.Context, body []byte, routing string, branch *rules.Cli
 	if c.doc, err = document(result); err != nil {
 		return c, err
 	}
-	if unavailable {
-		c.defaultRouting()
-	}
 	if result.Format == subconv.FormatClash || result.Format == subconv.FormatStash {
-		c.notices = append(c.notices, clashFields(body, c.doc, own)...)
+		c.notices = append(c.notices, clashFields(body, c.doc)...)
 	}
 	return c, nil
-}
-
-// defaultRouting drops routing the subscription's own rules could not be trusted with, or that
-// the source declined, for the router's default: mainland direct, the rest proxied. A later
-// refresh tries the template again.
-func (c *conversion) defaultRouting() {
-	for _, k := range []string{"proxy-groups", "rule-providers", "rules"} {
-		delete(c.doc, k)
-	}
-	c.template = nil
-}
-
-// routerTemplate says why a subscription that subconv left on its own rules (auto) needs the
-// template after all, once the router has read it (p), or nil while its routing holds. The
-// router leaves out rules of its own (custom geodata, a rule set it has not got, a rule or
-// target it cannot route), and they count with subconv's by subconv's measure: the final rule
-// lost, or more than a tenth of the rules.
-func (c conversion) routerTemplate(p Profile) *TemplateUse {
-	if c.auto == nil {
-		return nil
-	}
-	routed := 0
-	for _, r := range p.Rules {
-		if r.Target != "" {
-			routed++
-		}
-	}
-	stats := *c.auto
-	// subconv kept the final rule last, and the router reads it as the profile's.
-	stats.Dropped += max(len(list(c.doc["rules"]))-1-routed, 0)
-	if p.Final == "" {
-		stats.Dropped++
-		stats.Match = false
-	}
-	switch {
-	case !stats.Match:
-		return &TemplateUse{Reason: subconv.TemplateNoMatch}
-	case stats.Dropped*10 > stats.Total:
-		return &TemplateUse{Reason: subconv.TemplateDropped, Dropped: stats.Dropped, Total: stats.Total}
-	}
-	return nil
 }
 
 // document is subconv's output as the router's YAML reads any Clash document. It converts the
@@ -305,10 +223,9 @@ func rejects(rule string) bool {
 var routerFields = set("external-controller external-controller-tls external-controller-unix external-controller-pipe external-ui external-ui-url secret tun listeners iptables ebpf tunnels")
 
 // clashFields reports top-level fields of a Clash body that subconv leaves out without a word:
-// the router's own settings and, while the subscription routes by its own rules (own), a Clash
-// Premium script, which routed by code, and custom geodata, whose GEOIP and GEOSITE names the
-// router cannot honor (clashDefaultGeo).
-func clashFields(body []byte, doc map[string]any, own bool) []Notice {
+// the router's own settings, a Clash Premium script, which routed by code, and custom geodata,
+// whose GEOIP and GEOSITE names the router cannot honor (clashDefaultGeo).
+func clashFields(body []byte, doc map[string]any) []Notice {
 	var notices []Notice
 	lines := bufio.NewScanner(bytes.NewReader(body))
 	lines.Buffer(nil, MaxBody)
@@ -318,7 +235,6 @@ func clashFields(body []byte, doc map[string]any, own bool) []Notice {
 		case !ok || key != strings.TrimSpace(key):
 		case routerFields[key]:
 			notices = append(notices, Notice{Code: "mihomo_router_field_ignored", At: key})
-		case !own:
 		case key == "script":
 			notices = append(notices, Notice{Code: "script", At: key, Dangerous: true})
 		case key == "geox-url":

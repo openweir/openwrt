@@ -23,7 +23,7 @@ const primary = `{"outbounds":[{"type":"http","tag":"Edge","server":"edge.exampl
 
 func mustConvert(t *testing.T, body string) conversion {
 	t.Helper()
-	c, err := convert(t.Context(), []byte(body), RoutingOwn, nil)
+	c, err := convert(t.Context(), []byte(body))
 	if err != nil {
 		t.Fatal(err, c.notices)
 	}
@@ -375,7 +375,7 @@ func TestProviderExpansionAndIndependentCredentials(t *testing.T) {
 		t.Fatal(p)
 	}
 	f := Fetcher{}
-	if _, _, e := f.expandSourceProviders(context.Background(), map[string]any{"proxy-providers": map[string]any{"id": map[string]any{"type": "http", "url": srv.URL}}}, "", nil, nil); e == nil {
+	if _, _, e := f.expandSourceProviders(context.Background(), map[string]any{"proxy-providers": map[string]any{"id": map[string]any{"type": "http", "url": srv.URL}}}, ""); e == nil {
 		t.Fatal("untrusted nested provider reached router loopback")
 	}
 }
@@ -514,7 +514,7 @@ func prepareTestCandidate(sourceID string, body []byte, previous *Profile, polic
 
 // A killed helper's record write leaves a temporary file, which the next refresh removes.
 func TestStoreSweepsSnapshotLeftovers(t *testing.T) {
-	store, id := fileSource(t, RoutingOwn)
+	store, id := fileSource(t)
 	leftover := filepath.Join(store.dir, ".snapshot-123")
 	if err := os.WriteFile(leftover, []byte("{"), 0600); err != nil {
 		t.Fatal(err)

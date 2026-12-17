@@ -86,10 +86,6 @@ type bookkeeping struct {
 	// space out the scheduler's retries; begin writes them to the status file anyway.
 	Attempts    int    `json:"attempts,omitempty"`
 	AttemptedAt string `json:"attempted_at,omitempty"`
-	// CheckedTemplate is the template the last refresh found, when it differs from the current
-	// profile's only in its bookkeeping (Profile.routing): the profile keeps the template it
-	// was committed with, and the source's status shows this one.
-	CheckedTemplate *TemplateUse `json:"checked_template,omitempty"`
 	// Plan is the platform plan as billing last showed it, over the one the source was signed
 	// in with (Source.Plan): its usage changes with every refresh.
 	Plan *Plan `json:"plan,omitempty"`
@@ -97,10 +93,10 @@ type bookkeeping struct {
 
 // older is what a status file still tells of a source once the record file was written after
 // it: when it last updated, the attempts since, the last failure, the update waiting. What
-// described the profiles it was written with, the provider receipt, the template last found and
-// the counts of the change, does not reach the record file's, nor a plan older than a sign-in's.
+// described the profiles it was written with, the provider receipt and the counts of the change,
+// does not reach the record file's, nor a plan older than a sign-in's.
 func (b bookkeeping) older() bookkeeping {
-	b.Providers, b.CheckedTemplate, b.LastChange, b.Plan = nil, nil, nil, nil
+	b.Providers, b.LastChange, b.Plan = nil, nil, nil
 	return b
 }
 
@@ -416,12 +412,12 @@ func check(r *record, t Ticket) error {
 func (s *Store) Commit(t Ticket, c Candidate) error {
 	// Only Refresh knows whether a profile matched this particular ticket.
 	c.unchanged = false
-	return s.commit(context.Background(), t, c, nil, "", nil)
+	return s.commit(context.Background(), t, c, nil, "")
 }
 
-// commit makes a ready candidate the source's profile. A replacement link and a routing choice
-// (Fetcher.Routing) the candidate was read with become the source's along with it.
-func (s *Store) commit(ctx context.Context, t Ticket, c Candidate, recheck func() error, replacement string, routing *string) error {
+// commit makes a ready candidate the source's profile. A replacement link the candidate was read
+// with becomes the source's along with it.
+func (s *Store) commit(ctx context.Context, t Ticket, c Candidate, recheck func() error, replacement string) error {
 	if c.Decision != "ready" || c.Profile.Source != t.Source || c.Profile.SchemaVersion != SchemaVersion {
 		return errors.New("invalid candidate")
 	}
@@ -434,29 +430,14 @@ func (s *Store) commit(ctx context.Context, t Ticket, c Candidate, recheck func(
 				return e
 			}
 		}
-		r.CheckedTemplate = nil
-		// The profile records the routing choice it was read with, for a rollback to restore.
-		var choice *string
-		if routing != nil {
-			choice = new(string)
-			*choice = *routing
-		} else if r.Config != nil {
-			choice = new(string)
-			*choice = r.Config.Rules
-		}
 		if c.unchanged && r.Current != nil {
-			// The profile routes as the current one (Profile.routing), which the router runs
-			// and keeps the template it was committed with: it takes only what the profile
-			// shows and the choice it was read with, and the rollback snapshot stays. Usually
-			// nothing of the record file changes.
+			// The profile routes as the current one (Profile.routing), which the router runs: it
+			// takes only what the profile shows, and the rollback snapshot stays. Usually nothing
+			// of the record file changes.
 			shown := *r.Current
-			shown.Notices, shown.Title, shown.Format, shown.RoutingChoice = c.Profile.Notices, c.Profile.Title, c.Profile.Format, choice
+			shown.Notices, shown.Title, shown.Format = c.Profile.Notices, c.Profile.Title, c.Profile.Format
 			r.Current = &shown
-			if t := c.Profile.Template; t != nil && shown.Template != nil && *t != *shown.Template {
-				r.CheckedTemplate = t
-			}
 		} else {
-			c.Profile.RoutingChoice = choice
 			// A suspended plan that resumes routing as before tells the router again, but its
 			// profile only repeats the current one: the rollback snapshot stays.
 			if !r.Suspended || r.Current == nil || digest(c.Profile.routing()) != digest(r.Current.routing()) {
@@ -475,9 +456,6 @@ func (s *Store) commit(ctx context.Context, t Ticket, c Candidate, recheck func(
 			r.Config.URL = replacement
 			r.Epoch++
 			r.Previous = nil
-		}
-		if routing != nil {
-			r.Config.Rules = *routing
 		}
 		r.LastFailure = ""
 		r.LastTLS = nil
@@ -573,13 +551,7 @@ func (s *Store) RollbackChecked(ctx context.Context, id string, v Validator) err
 		}
 		r.Generation++
 		r.Providers = nil
-		r.CheckedTemplate = nil
 		r.Current, r.Previous = r.Previous, r.Current
-		// The source routes by the restored profile again, and reads with the routing choice it
-		// was read with. One stored before profiles recorded theirs leaves the source's choice.
-		if choice := r.Current.RoutingChoice; choice != nil && r.Config != nil && (*choice == RoutingOwn || *choice == RoutingTemplate) {
-			r.Config.Rules = *choice
-		}
 		return nil
 	})
 }
@@ -766,7 +738,6 @@ func (s *Store) saveAccount(a Account, loginIntent string, changed *[]string) er
 			old := current.Config
 			src.Filters = old.Filters
 			src.AllowLocalFallback = old.AllowLocalFallback
-			src.Rules = old.Rules
 		}
 		if e = s.configure(src, true); e != nil {
 			return e
@@ -775,18 +746,16 @@ func (s *Store) saveAccount(a Account, loginIntent string, changed *[]string) er
 	return nil
 }
 
-// UpdatePreferences cannot replace the authority, platform origin or bearer token, nor the
-// routing choice (Source.Rules): that changes only with an update read with it (Fetcher.Routing).
+// UpdatePreferences cannot replace the authority, platform origin or bearer token.
 type Preferences struct {
 	KeepUserAgent      bool              `json:"keep_user_agent,omitempty"`
 	Name               string            `json:"name,omitempty"`
 	UserAgent          string            `json:"user_agent"`
 	Filters            map[string]string `json:"filters"`
 	AllowLocalFallback bool              `json:"allow_local_fallback"`
-	// Rules is the routing choice a page from before the choice came with its refresh still
-	// sends with the other preferences (a LuCI tab left open across the upgrade). It is
-	// accepted, so that the helper does not refuse the whole save, and ignored: the rest is
-	// saved, and the choice stays the source's.
+	// Rules is the routing choice an older page still sends with the other preferences (a LuCI
+	// tab left open across an upgrade). It is accepted, so that the helper does not refuse the
+	// whole save, and ignored: subscriptions bring only nodes.
 	Rules *string `json:"rules,omitempty"`
 	// Manual, when sent, turns the source's automatic updates off or on.
 	Manual *bool `json:"manual,omitempty"`
@@ -853,8 +822,6 @@ type Status struct {
 	Agent           string              `json:"agent,omitempty"`
 	CustomAgent     bool                `json:"custom_agent,omitempty"`
 	LocalFallback   bool                `json:"local_fallback,omitempty"`
-	Rules           string              `json:"rules,omitempty"`
-	Template        *TemplateUse        `json:"template,omitempty"`
 	HasHistory      bool                `json:"has_history,omitempty"`
 	UpdatedAt       string              `json:"updated_at,omitempty"`
 	Source          string              `json:"source"`
@@ -887,7 +854,6 @@ func statusOf(r *record) Status {
 		}
 		st.HasHistory = r.Previous != nil && !r.Suspended && !r.Revoked
 		st.LocalFallback = r.Config.AllowLocalFallback
-		st.Rules = r.Config.Rules
 		st.Pasted, st.Manual = r.Config.Pasted, r.Config.Manual
 		if r.Config.Kind == "platform" {
 			st.Plan = r.Config.Plan
@@ -913,11 +879,6 @@ func statusOf(r *record) Status {
 		p := r.Current
 		st.Format = p.Format
 		st.Local = p.Local
-		st.Template = p.Template
-		if r.CheckedTemplate != nil && p.Template != nil {
-			// What the last refresh found of the template the profile routes by.
-			st.Template = r.CheckedTemplate
-		}
 		st.NodeCount = len(p.Nodes)
 		st.GroupCount = len(p.Groups)
 		st.RuleCount = len(p.Rules)

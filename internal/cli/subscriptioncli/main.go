@@ -23,26 +23,27 @@ import (
 const storeDir = "/etc/openweir/sources"
 
 type input struct {
-	ClockRetryGeneration uint64            `json:"clock_retry_generation,omitempty"`
-	Scheduled            bool              `json:"scheduled,omitempty"`
-	ReplacementURL       string            `json:"replacement_url,omitempty"`
-	Rules                *string           `json:"rules,omitempty"`
-	RuleSet              string            `json:"rule_set,omitempty"`
-	Query                string            `json:"query,omitempty"`
-	Source               string            `json:"source"`
-	Config               *sub.Source       `json:"config,omitempty"`
-	Preferences          *sub.Preferences  `json:"preferences,omitempty"`
-	Content              string            `json:"content,omitempty"`
-	Confirm              string            `json:"confirm,omitempty"`
-	ActiveIDs            []string          `json:"active_ids,omitempty"`
-	Choices              map[string]string `json:"choices,omitempty"`
-	Origin               string            `json:"origin,omitempty"`
-	Email                string            `json:"email,omitempty"`
-	Password             string            `json:"password,omitempty"`
-	Code                 string            `json:"code,omitempty"`
-	On                   *bool             `json:"on,omitempty"`
-	Offset               int               `json:"offset"`
-	Limit                int               `json:"limit"`
+	ClockRetryGeneration uint64 `json:"clock_retry_generation,omitempty"`
+	Scheduled            bool   `json:"scheduled,omitempty"`
+	ReplacementURL       string `json:"replacement_url,omitempty"`
+	// Rules is the routing choice an older page still sends with a refresh: ignored.
+	Rules       *string           `json:"rules,omitempty"`
+	RuleSet     string            `json:"rule_set,omitempty"`
+	Query       string            `json:"query,omitempty"`
+	Source      string            `json:"source"`
+	Config      *sub.Source       `json:"config,omitempty"`
+	Preferences *sub.Preferences  `json:"preferences,omitempty"`
+	Content     string            `json:"content,omitempty"`
+	Confirm     string            `json:"confirm,omitempty"`
+	ActiveIDs   []string          `json:"active_ids,omitempty"`
+	Choices     map[string]string `json:"choices,omitempty"`
+	Origin      string            `json:"origin,omitempty"`
+	Email       string            `json:"email,omitempty"`
+	Password    string            `json:"password,omitempty"`
+	Code        string            `json:"code,omitempty"`
+	On          *bool             `json:"on,omitempty"`
+	Offset      int               `json:"offset"`
+	Limit       int               `json:"limit"`
 }
 type result struct {
 	TLS            *tlsdiag.Diagnostic     `json:"tls,omitempty"`
@@ -227,7 +228,7 @@ func run(ctx context.Context, store *sub.Store, method string, in input, f sub.F
 		e := store.Preferences(in.Source, *in.Preferences)
 		return nil, []string{in.Source}, e
 	case "refresh":
-		f.ReplacementURL, f.Routing = in.ReplacementURL, in.Rules
+		f.ReplacementURL = in.ReplacementURL
 		c, e := f.Refresh(ctx, store, in.Source, []byte(in.Content), sub.Policy{ClockRetryGeneration: in.ClockRetryGeneration, Scheduled: in.Scheduled, ActiveIDs: in.ActiveIDs, Choices: in.Choices, Confirm: in.Confirm})
 		if e != nil {
 			var withdrawn *sub.AccountWithdrawal
@@ -250,6 +251,13 @@ func run(ctx context.Context, store *sub.Store, method string, in input, f sub.F
 			data["pending_update"] = pending
 		}
 		return data, changes, nil
+	case "routing":
+		before, _ := sub.ReadRouting()
+		r, e := f.RefreshRouting(ctx)
+		if e == nil && r.Version != before.Version {
+			e = store.CollectSets(sub.RuleSetDir)
+		}
+		return map[string]any{"version": r.Version, "generated": r.Generated, "updated": r.Version != before.Version}, nil, e
 	case "rollback":
 		e := store.RollbackChecked(ctx, in.Source, f.BeforeCommit)
 		return nil, []string{in.Source}, e

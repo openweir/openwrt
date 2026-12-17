@@ -113,13 +113,6 @@ func (s *templateStage) pin() string {
 	return s.base.Name()
 }
 
-// discard forgets what the refresh got: the client reads the base alone.
-func (s *templateStage) discard() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.staged = nil
-}
-
 // close lets go of the base.
 func (s *templateStage) close() {
 	s.mu.Lock()

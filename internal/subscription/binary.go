@@ -156,7 +156,7 @@ func (s *Store) CollectSets(dir string) error {
 	if e != nil {
 		return e
 	}
-	keep := map[string]bool{}
+	keep := routingSets()
 	for _, v := range list {
 		r, e := s.read(v.Source)
 		if e != nil {

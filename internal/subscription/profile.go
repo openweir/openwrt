@@ -97,12 +97,9 @@ type Profile struct {
 	Notices       []Notice    `json:"notices,omitempty"`
 	Local         bool        `json:"local"`
 	Title         string      `json:"title,omitempty"`
-	// Template is set when the profile routes by subconv's template instead of its own rules.
+	// Template marks a profile stored before plans took over the routing, whose groups and rules
+	// were subconv's template: it has no routing of its own.
 	Template *TemplateUse `json:"template,omitempty"`
-	// RoutingChoice is the source's routing choice (Source.Rules) the profile was read with,
-	// which the commit records and a rollback restores with the profile. Profiles stored
-	// before it was recorded have none: a rollback to one leaves the source's choice.
-	RoutingChoice *string `json:"routing_choice,omitempty"`
 }
 
 type Policy struct {
@@ -133,16 +130,10 @@ type Candidate struct {
 func (c Candidate) Unchanged() bool { return c.unchanged }
 
 // routing is what of a profile makes the router's configuration: all of it but what it only
-// shows (notices, title, format), the routing choice it was read with and the bookkeeping of
-// the template it routes by: the template's version, why it was chosen and whether the
-// router's copy served. A new template version whose rules and rule sets are the same leaves
-// the router's configuration as it is.
+// shows (notices, title, format).
 func (p Profile) routing() Profile {
 	p = p.hashed()
-	p.Notices, p.Title, p.Format, p.RoutingChoice = nil, "", "", nil
-	if p.Template != nil {
-		p.Template = &TemplateUse{}
-	}
+	p.Notices, p.Title, p.Format = nil, "", ""
 	return p
 }
 
@@ -242,7 +233,7 @@ func (p *Profile) addProxy(name, kind string, out map[string]any) error {
 
 // Parse converts a subscription body with its own routing, without downloading anything.
 func Parse(sourceID string, body []byte) (Profile, error) {
-	c, err := convert(context.Background(), body, RoutingOwn, nil)
+	c, err := convert(context.Background(), body)
 	if err != nil {
 		p := Profile{SchemaVersion: SchemaVersion, Source: sourceID}
 		p.converted(c)
@@ -256,7 +247,6 @@ func (p *Profile) converted(c conversion, notices ...Notice) {
 	if c.format != "" {
 		p.Format = c.format
 	}
-	p.Template = c.template
 	p.Notices = slices.Concat(c.notices, notices, p.Notices)
 }
 
@@ -350,7 +340,7 @@ func Assess(p Profile, previous *Profile, policy Policy) Candidate {
 		case "nonstandard_snell_credential", "invalid_credential":
 			continue
 		case "mihomo_router_field_ignored", "mihomo_protocol_unsupported", "mihomo_unavailable_member", "unsupported_node", "invalid_endpoint", "node_missing_credential", "platform_routing_warnings", "unavailable_inventory",
-			"dialer_proxy_unavailable", "dialer_proxy_cycle", "provider_option_ignored", "provider_option_unsafe", "template_cache_write_failed":
+			"dialer_proxy_unavailable", "dialer_proxy_cycle", "provider_option_ignored", "provider_option_unsafe":
 			continue
 		}
 		switch {
@@ -403,7 +393,6 @@ func Assess(p Profile, previous *Profile, policy Policy) Candidate {
 		c.Profile.Rules = nil
 		c.Profile.Groups = nil
 		c.Profile.BinarySets = nil
-		c.Profile.Template = nil
 		c.Changes = changes(previous, c.Profile, refs)
 	}
 	return c

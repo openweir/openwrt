@@ -37,8 +37,6 @@ type Source struct {
 	PlanID             int               `json:"plan_id,omitempty"`
 	Filters            map[string]string `json:"filters,omitempty"`
 	AllowLocalFallback bool              `json:"allow_local_fallback,omitempty"`
-	// Rules is the source's routing choice: RoutingOwn or RoutingTemplate.
-	Rules string `json:"rules,omitempty"`
 	// Pasted marks a file of share links pasted on the page (导入节点), and Links keeps them, for more.
 	Pasted bool   `json:"pasted,omitempty"`
 	Links  string `json:"links,omitempty"`
@@ -98,7 +96,7 @@ func validTarget(k string) bool {
 	return true
 }
 func (s Source) validate() error {
-	if !sourceIDValid(s.ID) || (strings.HasPrefix(s.ID, "plan:") && s.Kind != "platform") || !safeLabel(s.ID) || !safeLabel(s.Name) || len(s.UserAgent) > 256 || strings.ContainsAny(s.UserAgent, "\r\n\x00") || s.Rules != RoutingOwn && s.Rules != RoutingTemplate {
+	if !sourceIDValid(s.ID) || (strings.HasPrefix(s.ID, "plan:") && s.Kind != "platform") || !safeLabel(s.ID) || !safeLabel(s.Name) || len(s.UserAgent) > 256 || strings.ContainsAny(s.UserAgent, "\r\n\x00") {
 		return errors.New("invalid_source")
 	}
 	switch s.Kind {
@@ -151,11 +149,6 @@ type Fetcher struct {
 	// Fallback retries a request that failed in transit once over the router's other way
 	// out (fallback.go).
 	Fallback bool
-	// Routing is a routing choice (Source.Rules) a refresh reads the subscription with in
-	// place of the source's. Like ReplacementURL, the source takes it only with the update the
-	// refresh commits: one cancelled, held for confirmation or blocked leaves the source's
-	// choice, which its scheduled refreshes go on reading with.
-	Routing *string
 }
 
 // withEgress lets the requests of one operation share what they learn about the way out.
@@ -653,99 +646,45 @@ func (f Fetcher) readProfile(ctx context.Context, s Source, file []byte, usage *
 		}
 		*f.providerReceipt = providerReceipt{Key: key, Checked: now}
 	}
-	branch := f.branch(ctx)
-	defer branch.close()
-	return f.readConverted(ctx, s, body, headers, origin, inventory, branch)
+	return f.readConverted(ctx, s, body, headers, origin, inventory)
 }
 
-// readConverted converts a subscription's body with its routing choice (convert) and reads it
-// as the router routes it: with the template's rule sets or its own providers, through the
-// router's checks (parseVerified). Only a template version the router read whole becomes its
-// copy (promote).
-func (f Fetcher) readConverted(ctx context.Context, s Source, body []byte, headers http.Header, origin string, inventory nodeInventory, branch *templateBranch) (Profile, error) {
-	// switched is why the router sent a subscription subconv left on its own rules to the
-	// template; unusable, that the router cannot use the template's rule sets, nor its copy's.
-	var switched *TemplateUse
-	unusable := false
-	// The subscription's proxy providers download once: the readings after the first, which the
-	// template stage leaves within the refresh's reserve, take what the first got.
-	downloads := map[string][]byte{}
-	for {
-		c, err := convert(ctx, body, s.Rules, branch.Client)
-		if err != nil {
-			// The notices tell a subscription of Snell nodes without a psk apart (credentialIssue).
-			p := Profile{SchemaVersion: SchemaVersion, Source: s.ID}
-			p.converted(c)
-			return p, err
-		}
-		var template map[string][]byte
-		if c.template != nil && !unusable {
-			template, err = branch.sets(ctx, c.template.Version, object(c.doc["rule-providers"]))
-			if err := ctx.Err(); err != nil {
-				return Profile{}, err
-			}
-			// The version the hosts serve did not arrive whole within the template stage: route
-			// by the router's copy of the template, as when no host answers.
-			if err != nil && !c.template.Cached && branch.offline() {
-				continue
-			}
-		}
-		if c.template != nil && template == nil {
-			// Rule sets no host serves and the router never got, or none it can use: route by
-			// default this time, as without the template.
-			c.defaultRouting()
-			c.notices = append(c.notices, Notice{Code: "subconv_template_unavailable"})
-		}
-		f.sourceID = s.ID
-		sets, expansion, err := f.expandSourceProviders(ctx, c.doc, origin, template, downloads)
-		if errors.As(err, new(templateSetError)) {
-			// The router cannot use the rule sets of the version the hosts serve, which subconv
-			// and the manifest accepted: as when they did not arrive, the router's copy, and
-			// failing that, default routing.
-			if online := branch.offline(); !online || c.template.Cached {
-				unusable = true
-			}
-			continue
-		}
-		if err != nil {
-			if provider := FailureProvider(err); provider != nil {
-				provider.Warnings = templateWarningSummary(headers)
-			}
-			return Profile{}, err
-		}
-		if err := ctx.Err(); err != nil {
-			return Profile{}, err
-		}
-		p, err := parseVerified(s.ID, c, sets, expansion...)
-		if t := c.routerTemplate(p); err == nil && t != nil {
-			// subconv kept the subscription's own rules, but the router cannot route by enough of
-			// them: the template, as subconv would have taken it, with the reason and counts that
-			// include the rules the router dropped.
-			s.Rules, switched = RoutingTemplate, t
-			continue
-		}
-		if err == nil && template != nil && branch.promote() != nil {
-			// The refresh routes by the version all the same; a later one saves it again.
-			p.notice("template_cache_write_failed", "", false)
-		}
-		if switched != nil && p.Template != nil {
-			p.Template.Reason, p.Template.Dropped, p.Template.Total = switched.Reason, switched.Dropped, switched.Total
-		}
-		p.Title = subscriptionTitle(headers)
-		if s.Kind == "platform" {
-			_, params, _ := mime.ParseMediaType(headers.Get("Content-Disposition"))
-			if p.Format == "clash" && (strings.EqualFold(params["filename"], "openweir.yaml") || strings.EqualFold(params["filename"], "openweir.yml")) {
-				p.Format = "openweir"
-			}
-			if err == nil {
-				inventory.reportOmissions(&p)
-			}
-		}
-		if warnings := templateWarningSummary(headers); warnings != "" {
-			p.notice("platform_routing_warnings", warnings, false)
-		}
+// readConverted converts a subscription's body (convert) and reads it as the router routes it,
+// with its own providers, through the router's checks (parseVerified).
+func (f Fetcher) readConverted(ctx context.Context, s Source, body []byte, headers http.Header, origin string, inventory nodeInventory) (Profile, error) {
+	c, err := convert(ctx, body)
+	if err != nil {
+		// The notices tell a subscription of Snell nodes without a psk apart (credentialIssue).
+		p := Profile{SchemaVersion: SchemaVersion, Source: s.ID}
+		p.converted(c)
 		return p, err
 	}
+	f.sourceID = s.ID
+	sets, expansion, err := f.expandSourceProviders(ctx, c.doc, origin)
+	if err != nil {
+		if provider := FailureProvider(err); provider != nil {
+			provider.Warnings = templateWarningSummary(headers)
+		}
+		return Profile{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Profile{}, err
+	}
+	p, err := parseVerified(s.ID, c, sets, expansion...)
+	p.Title = subscriptionTitle(headers)
+	if s.Kind == "platform" {
+		_, params, _ := mime.ParseMediaType(headers.Get("Content-Disposition"))
+		if p.Format == "clash" && (strings.EqualFold(params["filename"], "openweir.yaml") || strings.EqualFold(params["filename"], "openweir.yml")) {
+			p.Format = "openweir"
+		}
+		if err == nil {
+			inventory.reportOmissions(&p)
+		}
+	}
+	if warnings := templateWarningSummary(headers); warnings != "" {
+		p.notice("platform_routing_warnings", warnings, false)
+	}
+	return p, err
 }
 
 func templateWarningSummary(headers http.Header) string {
@@ -789,9 +728,6 @@ func templateWarningSummary(headers http.Header) string {
 
 func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []byte, policy Policy) (candidate Candidate, failure error) {
 	f = f.withEgress()
-	if f.Routing != nil && *f.Routing != RoutingOwn && *f.Routing != RoutingTemplate {
-		return Candidate{}, errors.New("invalid_source")
-	}
 	t, r, e := store.begin(ctx, id, policy.ClockRetryGeneration, policy.Scheduled)
 	if e != nil {
 		return Candidate{}, e
@@ -803,9 +739,8 @@ func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []by
 		var reason string
 		// The subscription was read but its update not applied, which ends an earlier failure.
 		// A scheduled refresh leaves the update on the source for the administrator; one they
-		// ran themselves has shown it to them. The update of a replacement link or of another
-		// routing choice is not the source's.
-		reviewed := failure == nil && candidate.Decision != "ready" && f.ReplacementURL == "" && (f.Routing == nil || *f.Routing == r.Config.Rules)
+		// ran themselves has shown it to them. The update of a replacement link is not the source's.
+		reviewed := failure == nil && candidate.Decision != "ready" && f.ReplacementURL == ""
 		diagnosed := true
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled), errors.Is(failure, context.Canceled), errors.Is(failure, ErrSuperseded), errors.Is(failure, ErrRevoked):
@@ -813,8 +748,7 @@ func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []by
 		case failure != nil:
 			reason = failure.Error()
 		case !reviewed:
-			// A committed update took the plan along; one held for another routing choice keeps
-			// only the plan.
+			// A committed update took the plan along; one held for another link keeps only the plan.
 			if candidate.Decision == "ready" || billing.plan == nil {
 				return
 			}
@@ -869,9 +803,6 @@ func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []by
 			return Candidate{}, err
 		}
 		src.URL = f.ReplacementURL
-	}
-	if f.Routing != nil {
-		src.Rules = *f.Routing
 	}
 	var usage *Usage
 	var receipt providerReceipt
@@ -965,7 +896,7 @@ func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []by
 			return Candidate{}, errors.New("preflight_revision_missing")
 		}
 	}
-	e = store.commit(ctx, t, c, confirm, f.ReplacementURL, f.Routing)
+	e = store.commit(ctx, t, c, confirm, f.ReplacementURL)
 	if errors.Is(e, ErrRevoked) {
 		// Another operation withdrew or replaced the source during this download.
 		// It already owns the notification for that change.

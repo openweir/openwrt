@@ -117,8 +117,9 @@ func decode(raw string) (input, error) {
 	return in, d.Decode(&in)
 }
 
-// A routing choice comes with the refresh request and is saved with the update it commits.
-func TestRefreshCarriesRoutingChoice(t *testing.T) {
+// An older page still sends a routing choice with a refresh. It is accepted and ignored:
+// subscriptions bring only nodes.
+func TestRefreshIgnoresARoutingChoice(t *testing.T) {
 	st := sub.OpenStore(t.TempDir())
 	if err := st.Configure(sub.Source{ID: "file", Kind: "file", Name: "File"}); err != nil {
 		t.Fatal(err)
@@ -130,14 +131,13 @@ func TestRefreshCarriesRoutingChoice(t *testing.T) {
 	if _, _, err := run(t.Context(), st, "refresh", in, sub.Fetcher{}); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := st.Status("file"); err != nil || s.Rules != sub.RoutingTemplate {
-		t.Fatal("routing choice not saved with its update", err, s.Rules)
+	if s, err := st.Status("file"); err != nil || !s.Ready {
+		t.Fatal(err, s)
 	}
 }
 
-// A LuCI tab open from before the upgrade still sends the routing choice with the other
-// preferences. The save goes through, and the choice is ignored rather than saved ahead of
-// the update read with it.
+// An older page still sends a routing choice with the other preferences. The save goes through,
+// and the choice is ignored.
 func TestPreferencesIgnoreARoutingChoice(t *testing.T) {
 	st := sub.OpenStore(t.TempDir())
 	if err := st.Configure(sub.Source{ID: "link", Kind: "external", Name: "Link", URL: "https://feed.example/sub"}); err != nil {
@@ -151,8 +151,8 @@ func TestPreferencesIgnoreARoutingChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := st.Status("link")
-	if err != nil || s.Rules != sub.RoutingOwn || s.Name != "Renamed" || s.Agent != "sing-box" || !s.LocalFallback {
-		t.Fatal("preferences with a routing choice", err, s.Rules, s.Name, s.Agent, s.LocalFallback)
+	if err != nil || s.Name != "Renamed" || s.Agent != "sing-box" || !s.LocalFallback {
+		t.Fatal("preferences with a routing choice", err, s.Name, s.Agent, s.LocalFallback)
 	}
 }
 

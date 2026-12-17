@@ -72,12 +72,7 @@ type providers struct {
 	f             Fetcher
 	ctx           context.Context
 	cache         map[string][]byte
-	// kept is what the refresh's next reading of the subscription takes from this one: the
-	// proxy providers, which every reading downloads (expandSourceProviders). nil keeps none.
-	kept    map[string][]byte
-	notices []Notice
-	// template holds the rule sets of subconv's routing template, when the document uses it.
-	template map[string][]byte
+	notices       []Notice
 }
 
 type providerInput struct {
@@ -141,14 +136,6 @@ func (s *providers) prefetchInputs(inputs []providerInput, budget int) error {
 	jobs := make(chan providerInput, len(seen))
 	total := 0
 	for _, input := range seen {
-		// An earlier reading of the subscription in this refresh downloaded it.
-		if b, ok := s.kept[input.key()]; ok && int64(len(b)) <= input.limit {
-			if total += len(b); total > budget {
-				return providerFailure(input.kind, input.raw, errors.New("provider_size_limit"))
-			}
-			s.cache[input.key()] = b
-			continue
-		}
 		jobs <- input
 	}
 	close(jobs)
@@ -174,9 +161,6 @@ func (s *providers) prefetchInputs(inputs []providerInput, budget int) error {
 				}
 				if failure == nil {
 					s.cache[input.key()] = b
-					if input.kind == "node" && s.kept != nil {
-						s.kept[input.key()] = b
-					}
 					total += len(b)
 				}
 				mu.Unlock()
@@ -190,22 +174,10 @@ func (s *providers) prefetchInputs(inputs []providerInput, budget int) error {
 	return s.ctx.Err()
 }
 
-// templateSetError is a failure of the rule sets of subconv's routing template: the router
-// cannot use one (ruleSet), or all of them together. The refresh routes as when they did not
-// arrive (readConverted).
-type templateSetError struct{ error }
-
-func (e templateSetError) Unwrap() error { return e.error }
-
 // expandSourceProviders downloads a converted document's providers into it. It returns the rule
-// sets the document gained and notices about provider content and options. The rule sets of
-// subconv's routing template come with it (template, by provider name; fetchTemplateSets), and
-// make up all of its rule sets then: their failures are templateSetErrors. downloads keeps the
-// proxy providers downloaded, by providerInput.key, for the next reading of the subscription in
-// the refresh, which downloads none of them again (nil: none does). Its rule providers are not
-// kept: a later reading routes by the template, or by default.
-func (f Fetcher) expandSourceProviders(ctx context.Context, m map[string]any, origin string, template map[string][]byte, downloads map[string][]byte) ([]BinarySet, []Notice, error) {
-	s := &providers{trustedOrigin: strings.TrimSuffix(providerAddress(origin), "/"), trusted: f, ctx: ctx, cache: map[string][]byte{}, kept: downloads, template: template}
+// sets the document gained and notices about provider content and options.
+func (f Fetcher) expandSourceProviders(ctx context.Context, m map[string]any, origin string) ([]BinarySet, []Notice, error) {
+	s := &providers{trustedOrigin: strings.TrimSuffix(providerAddress(origin), "/"), trusted: f, ctx: ctx, cache: map[string][]byte{}}
 	var done func()
 	s.f, done = f.embeddedFetcher()
 	defer done()
@@ -222,9 +194,6 @@ func (f Fetcher) expandSourceProviders(ctx context.Context, m map[string]any, or
 	for _, rs := range s.binary {
 		total += len(rs.Data)
 		if total > MaxBody {
-			if template != nil {
-				return nil, nil, templateSetError{errors.New("provider_size_limit")}
-			}
 			return nil, nil, errors.New("provider_size_limit")
 		}
 	}
@@ -259,7 +228,7 @@ func (s *providers) clash(m map[string]any) error {
 	}
 	ruleInputs := map[string]providerInput{}
 	for _, k := range sortedKeys(rp) {
-		if v := object(rp[k]); field(v, "type") == "http" && field(v, "url") != "" && s.template == nil {
+		if v := object(rp[k]); field(v, "type") == "http" && field(v, "url") != "" {
 			ruleInputs[k] = s.httpInput(k, v, "rule", MaxBody)
 			inputs = append(inputs, ruleInputs[k])
 		}
@@ -381,20 +350,15 @@ func (s *providers) clash(m map[string]any) error {
 			g["proxies"] = members
 		}
 	}
-	// Provider names only address rules: template paths never become local paths. A file is one
+	// Provider names only address rules: provider paths never become local paths. A file is one
 	// the administrator imported beside the subscription (localClashSet).
 	for _, name := range sortedKeys(rp) {
 		v := object(rp[name])
 		var raw []byte
 		var err error
-		fromTemplate := false
 		switch field(v, "type") {
 		case "http":
-			if s.template == nil {
-				raw = s.cache[ruleInputs[name].key()]
-			} else {
-				raw, fromTemplate = s.template[name], true
-			}
+			raw = s.cache[ruleInputs[name].key()]
 		case "file":
 			if raw, err = s.trusted.localClashSet(field(v, "path")); err != nil {
 				continue
@@ -412,9 +376,6 @@ func (s *providers) clash(m map[string]any) error {
 			err = errRulePayload
 		case err != nil:
 			err = providerFailure("rule", field(v, "url"), err)
-		}
-		if err != nil && fromTemplate {
-			return templateSetError{err}
 		}
 		if err != nil {
 			return err

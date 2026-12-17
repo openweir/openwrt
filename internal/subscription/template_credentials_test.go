@@ -97,10 +97,9 @@ func TestBadCredentialUpdateRetainsSnapshot(t *testing.T) {
 	}
 }
 
-// An update with credential trouble read with a replacement link or another routing choice is
-// not the source's: blocked, it leaves the source's status as it was. Read from the source's own
-// link with its own choice, it is recorded.
-func TestBlockedUpdateOfAnotherLinkOrChoiceLeavesTheSource(t *testing.T) {
+// An update with credential trouble read with a replacement link is not the source's: blocked, it
+// leaves the source's status as it was. Read from the source's own link, it is recorded.
+func TestBlockedUpdateOfAnotherLinkLeavesTheSource(t *testing.T) {
 	const good = "[Proxy]\nFirst = snell, node.example, 443, version=6, psk=valid-test-psk"
 	malformed := strings.ReplaceAll(good, "psk=", "password=") + "\nSecond = http, new.example, 8080"
 	store := OpenStore(t.TempDir())
@@ -119,19 +118,17 @@ func TestBlockedUpdateOfAnotherLinkOrChoiceLeavesTheSource(t *testing.T) {
 	if c, err := f.Refresh(t.Context(), store, src.ID, nil, Policy{}); err != nil || c.Decision != "ready" {
 		t.Fatal(err, c.Decision)
 	}
-	template := RoutingTemplate
-	other, choice := f, f
+	other := f
 	other.ReplacementURL = "https://example.com/other"
 	body = malformed
-	choice.Routing = &template
-	for name, f := range map[string]Fetcher{"replacement link": other, "routing choice": choice} {
+	for name, f := range map[string]Fetcher{"replacement link": other} {
 		for _, scheduled := range []bool{false, true} {
 			c, err := f.Refresh(t.Context(), store, src.ID, nil, Policy{Scheduled: scheduled})
 			if err != nil || c.Decision != "blocked" || c.Profile.credentialIssue() != "nonstandard_snell_credential" {
 				t.Fatal(name, err, c.Decision, c.Notices)
 			}
 			st, err := store.Status(src.ID)
-			if err != nil || st.LastFailure != "" || st.PendingUpdate != nil || !st.Ready || st.Rules != RoutingOwn {
+			if err != nil || st.LastFailure != "" || st.PendingUpdate != nil || !st.Ready {
 				t.Fatalf("%s recorded on the source: %+v %v", name, st, err)
 			}
 			if url, _ := store.SourceURL(src.ID); url != src.URL {

@@ -92,13 +92,12 @@ func feedSource(t *testing.T) (*Store, string, *string, *bool, Fetcher) {
 // An update stopped between its record file and its status file leaves a record file that the
 // status file does not name. The status still dates the source's last update and counts its
 // attempts, so the scheduler keeps refreshing it; what it held of the profile replaced (the
-// provider receipt, the template last found, the change counts) does not reach the new one.
+// provider receipt, the change counts) does not reach the new one.
 func TestUpdateKilledBeforeItsStatusFile(t *testing.T) {
 	store, id, body, _, f := feedSource(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	if err := store.update(id, func(r *record) error {
 		r.Providers = &providerReceipt{Key: "edge", Checked: now, Expires: now.Add(time.Hour)}
-		r.CheckedTemplate = &TemplateUse{Version: 7}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -126,8 +125,8 @@ func TestUpdateKilledBeforeItsStatusFile(t *testing.T) {
 	if st.UpdatedAt != before.UpdatedAt || st.Attempts != 1 || st.AttemptedAt == "" {
 		t.Fatal("update date or attempts lost", st.UpdatedAt, st.Attempts, st.AttemptedAt)
 	}
-	if r.Providers != nil || r.CheckedTemplate != nil || r.LastChange != nil {
-		t.Fatal("bookkeeping of the profile replaced", r.Providers, r.CheckedTemplate, r.LastChange)
+	if r.Providers != nil || r.LastChange != nil {
+		t.Fatal("bookkeeping of the profile replaced", r.Providers, r.LastChange)
 	}
 	if names := nodeNames(r.Previous); len(names) != 1 || names[0] != "Edge" {
 		t.Fatal("rollback snapshot", names)
@@ -201,7 +200,6 @@ func TestStatusFileLeftByADowngrade(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	if err := store.update(id, func(r *record) error {
 		r.Providers = &providerReceipt{Key: "abandoned", Checked: now, Expires: now.Add(time.Hour)}
-		r.CheckedTemplate = &TemplateUse{Version: 7}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -238,8 +236,8 @@ func TestStatusFileLeftByADowngrade(t *testing.T) {
 	if !st.Ready || st.Generation != old.Generation || st.UpdatedAt != "2026-11-22T12:00:00Z" || st.Attempts != 0 || st.LastFailure != "" {
 		t.Fatal("abandoned status read", st)
 	}
-	if r.Providers == nil || r.Providers.Key != "earlier" || r.CheckedTemplate != nil {
-		t.Fatal("abandoned receipt read", r.Providers, r.CheckedTemplate)
+	if r.Providers == nil || r.Providers.Key != "earlier" {
+		t.Fatal("abandoned receipt read", r.Providers)
 	}
 	// The next update carries on from the record file.
 	if _, err := store.Begin(id); err != nil {

@@ -14,30 +14,17 @@ import (
 	"github.com/openweir/subconv/rules"
 )
 
-// A source chooses its routing (Source.Rules): its own rules, which subconv replaces with its
-// routing template when they are missing or too lossy, or always the template.
-const (
-	RoutingOwn      = ""
-	RoutingTemplate = "template"
-)
-
-// Where the router gets subconv's rules branch, and keeps what it last got of it. Without
-// hosts every subscription keeps its own routing; tests point both elsewhere.
+// Where the router gets subconv's rules branch, and keeps what it last got of it. Without hosts
+// the router routes by the package's copy (ReadRouting); tests point both elsewhere.
 var (
 	TemplateHosts = rules.DefaultHosts()
 	TemplateDir   = "/etc/openweir/template"
 )
 
-// TemplateUse tells that a profile routes by the built-in template, and why.
+// TemplateUse is what a profile stored before plans recorded of the template it routed by.
 type TemplateUse struct {
-	// Version is the rules branch's manifest version: the Unix time it was built.
 	Version int64  `json:"version"`
 	Reason  string `json:"reason"`
-	// Cached: no host answered, so the router's copy was used.
-	Cached bool `json:"cached,omitempty"`
-	// Dropped of Total of the subscription's rules did not convert, when that was the reason.
-	Dropped int `json:"dropped,omitempty"`
-	Total   int `json:"total,omitempty"`
 }
 
 // templateBranch is the rules client of one refresh (Client, nil without hosts). Its requests
@@ -82,16 +69,6 @@ func (b *templateBranch) sets(ctx context.Context, version int64, providers map[
 	return fetchTemplateSets(ctx, b.Client, version, providers)
 }
 
-// offline leaves the client the router's copy alone: no more requests, and nothing of what the
-// refresh got. It reports whether the client was online.
-func (b *templateBranch) offline() bool {
-	if b.Client == nil || !b.transport.stop() {
-		return false
-	}
-	b.stage.discard()
-	return true
-}
-
 // promote makes what the refresh got the router's copy, once the router read the template and
 // its rule sets. It returns why the copy could not be written (templateStage.promote).
 func (b *templateBranch) promote() error {
@@ -119,7 +96,6 @@ type branchTransport struct {
 	// latest is when the template stage must end for the rest of the refresh (zero: no limit),
 	// deadline when it ends, from its first request.
 	latest, deadline time.Time
-	stopped          bool
 	seen             map[string]branchAnswer
 }
 
@@ -134,19 +110,7 @@ func (t *branchTransport) until() time.Time {
 			t.deadline = t.latest
 		}
 	}
-	if t.stopped {
-		return time.Time{}
-	}
 	return t.deadline
-}
-
-// stop ends the stage. It reports whether it was still running.
-func (t *branchTransport) stop() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	stopped := t.stopped
-	t.stopped = true
-	return !stopped
 }
 
 func (t *branchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -194,11 +158,9 @@ func (f Fetcher) embeddedFetcher() (Fetcher, func()) {
 	return e, tr.CloseIdleConnections
 }
 
-// The template stage of a refresh, the template and then its rule sets, has templateTimeout
-// and leaves the refresh's last templateReserve to what follows: the subscription's own
-// providers, the candidate's checks and its commit. Out of time, the refresh routes by the
-// router's copy of the template, or by default. Rule sets download six at a time: a cold cache
-// holds some seventy.
+// A template refresh (RefreshRouting), the template and then its rule sets, has templateTimeout
+// and leaves its last templateReserve to writing them. Out of time, the router keeps routing by
+// what it has. Rule sets download six at a time: a cold cache holds some seventy.
 const (
 	templateParallel = 6
 	templateTimeout  = 40 * time.Second
