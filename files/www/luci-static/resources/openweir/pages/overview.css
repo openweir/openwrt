@@ -113,7 +113,12 @@
 .ow .ow-map-tip[hidden] {
 	display: none;
 }
-/* The way out named beside its place: the region or node in use and its latency, as the apps label exits. */
+/* Each exit named beside its place: the region or node in use and its latency, as the apps label exits. */
+.ow .ow-map-tags {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
 .ow .ow-map-tag {
 	position: absolute;
 	height: 20px;

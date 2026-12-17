@@ -439,8 +439,10 @@ async function checkBootstrapWidth(browser, base) {
 	}
 }
 // The map follows a drag that starts on it, not one on the panels over it, and a few seconds later
-// goes back to the place; the way out is named beside its place with its latency, clear of the cards
-// over the map, and a place names itself under the pointer.
+// goes back to the place. Ctrl and the wheel (a trackpad's pinch) zoom it and it springs back when let
+// go; the wheel alone leaves it to the page. Each exit in use is named beside its place with its
+// latency, clear of the cards over the map and of each other; two exits are framed together. A place
+// names itself under the pointer.
 async function checkMapMoves(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
 	const errors = [];
@@ -449,16 +451,30 @@ async function checkMapMoves(browser, base) {
 		await page.goto(base);
 		await stateTitle(page, '全屋已保护').waitFor();
 		const land = () => page.locator('.ow-map-svg > g').first().getAttribute('transform');
+		const zoom = async () => Number((await land()).match(/scale\(([\d.]+)\)/)[1]);
+		const tag = page.locator('.ow-map-tag:not([hidden]):not([data-out])');
+		await tag.first().waitFor();
+		await page.waitForTimeout(800);
 		const home = await land();
-		const tag = page.locator('.ow-map-tag:not([data-out])');
-		await tag.waitFor();
-		assert.match(await tag.textContent(), /^香港 01( · \d+ ms)?$/, 'the way out names the node in use and its latency, not a count');
+		assert.equal(await tag.count(), 1, 'one exit in use, one label');
+		assert.match(await tag.textContent(), /^香港 01( · (\d+ ms|未响应))?$/, 'the way out names the node in use and its latency, not a count');
 		const clear = () => page.evaluate(() => {
-			const box = (el) => el.getBoundingClientRect(), tag = box(document.querySelector('.ow-map-tag'));
-			return [...document.querySelectorAll('.ow-map-status, .ow-map-panel')].map(box)
-				.every((o) => tag.right <= o.left || o.right <= tag.left || tag.bottom <= o.top || o.bottom <= tag.top);
+			const box = (el) => el.getBoundingClientRect();
+			const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+			const tags = [...document.querySelectorAll('.ow-map-tag:not([hidden]):not([data-out])')].map(box);
+			const cards = [...document.querySelectorAll('.ow-map-status, .ow-map-panel')].map(box);
+			return tags.every((t, i) => cards.every((c) => apart(t, c)) && tags.slice(i + 1).every((o) => apart(t, o)));
 		});
 		assert.ok(await clear(), 'the label keeps clear of the state and the switch');
+		const wheel = (ctrlKey, deltaY) => page.evaluate(([ctrlKey, deltaY]) => {
+			const map = document.querySelector('.ow-map'), r = map.getBoundingClientRect();
+			return map.dispatchEvent(new WheelEvent('wheel', { deltaY, ctrlKey, bubbles: true, cancelable: true, clientX: r.left + r.width * 0.7, clientY: r.top + r.height / 2 }));
+		}, [ctrlKey, deltaY]);
+		assert.equal(await wheel(false, 120), true, 'the wheel alone is left to scroll the page');
+		assert.equal(await land(), home, 'the wheel alone does not zoom the map');
+		assert.equal(await wheel(true, -40), false, 'ctrl and the wheel zoom the map, not the page');
+		assert.ok((await zoom()) > Number(home.match(/scale\(([\d.]+)\)/)[1]), 'the map zooms in');
+		await page.waitForFunction((at) => document.querySelector('.ow-map-svg > g').getAttribute('transform') === at, home, { timeout: 3000 });
 		const panel = await page.locator('.ow-map-panel').boundingBox();
 		await page.mouse.move(panel.x + 12, panel.y + 12);
 		await page.mouse.down();
@@ -480,8 +496,38 @@ async function checkMapMoves(browser, base) {
 		await page.mouse.move(map.x + 4, map.y + map.height - 4);
 		await page.locator('.ow-map-tip').waitFor({ state: 'hidden' });
 		await page.waitForFunction((at) => document.querySelector('.ow-map-svg > g').getAttribute('transform') === at, home, { timeout: 8000 });
-		await tag.waitFor();
+		await tag.first().waitFor();
 		assert.ok(await clear(), 'back at its place the label is placed again, clear of the cards');
+		// Another group going out through Japan lights a second exit, framed with the first.
+		const groups = page.getByRole('complementary', { name: '策略组与节点' }).locator('.ow-group');
+		let picked = false;
+		for (let i = 1; i < (await groups.count()) && !picked; i++) {
+			const group = groups.nth(i);
+			const head = group.locator('.ow-group-head');
+			if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
+			const choice = group.getByRole('button', { name: /^日本/ }).first();
+			if (!(await choice.count())) continue;
+			await choice.click();
+			picked = true;
+		}
+		assert.ok(picked, 'a second group can go out through Japan');
+		await page.waitForFunction(() => document.querySelectorAll('.ow-map-mark').length === 2, null, { timeout: 10000 });
+		await page.waitForTimeout(800);
+		assert.equal(await page.locator('.ow-map-hit[data-label="日本"]').count(), 1, 'the second exit is marked, not a grey place');
+		const texts = await tag.allTextContents();
+		assert.equal(texts.length, 2, 'each exit is named');
+		assert.match(texts[0], /^香港 01/, 'the first group\'s exit comes first');
+		assert.match(texts[1], /^日本( 02)?( · (\d+ ms|未响应))?$/, 'the second exit names its region or node and its latency');
+		assert.ok(await clear(), 'the labels keep clear of the cards and of each other');
+		const framed = await page.evaluate(() => {
+			const map = document.querySelector('.ow-map').getBoundingClientRect();
+			const cards = [...document.querySelectorAll('.ow-map-status, .ow-map-panel')].map((el) => el.getBoundingClientRect());
+			return [...document.querySelectorAll('.ow-map-mark')].map((el) => el.getBoundingClientRect()).every((m) =>
+				m.left >= map.left && m.right <= map.right && m.top >= map.top && m.bottom <= map.bottom &&
+				cards.every((c) => m.right <= c.left || c.right <= m.left || m.bottom <= c.top || c.bottom <= m.top));
+		});
+		assert.ok(framed, 'both exits are in view, clear of the cards');
+		assert.ok((await zoom()) <= Number(home.match(/scale\(([\d.]+)\)/)[1]), 'framing never zooms in past the default');
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
