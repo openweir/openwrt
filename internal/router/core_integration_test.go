@@ -34,7 +34,7 @@ func TestUpstreamCoreControl(t *testing.T) {
 	i := initial()
 	i.Source = "primary"
 	i.Mode = "global"
-	i.Choices = map[string]map[string]string{p.Source: {Global: p.Nodes[1].ID}}
+	i.Choices = map[string]map[string]string{i.Scope(): {Global: p.Nodes[1].ID}}
 	cap := kernel.TargetCapabilities{Control: kernel.Controller, TProxy: true, TUN: true}
 	client := control.Client{Secret: strings.Repeat("x", 32)}
 	b, e := Compile(i, p, cap, Network{Method: "tproxy", Resolver: "192.0.2.53", DNS: true}, client.Secret)
