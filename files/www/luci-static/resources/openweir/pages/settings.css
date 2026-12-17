@@ -361,3 +361,17 @@
 		flex-basis: 100%;
 	}
 }
+.ow input.ow-hours.ow-wide {
+	width: 72px;
+}
+.ow .ow-unit {
+	min-width: 1.5em;
+}
+.ow input.ow-latency-url {
+	width: 300px;
+	max-width: 44vw;
+	height: 28px;
+	padding: 0 8px;
+	border-radius: 8px;
+	font-size: 12px;
+}

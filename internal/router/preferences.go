@@ -75,7 +75,7 @@ func (p Preferences) Validate() error {
 
 // SameNetwork reports whether two preference sets produce the same takeover.
 func (p Preferences) SameNetwork(o Preferences) bool {
-	return p.Latency == o.Latency && p.Method == o.Method && p.DNS == o.DNS && slices.Equal(p.Networks, o.Networks) &&
+	return p.Latency.groups() == o.Latency.groups() && p.Method == o.Method && p.DNS == o.DNS && slices.Equal(p.Networks, o.Networks) &&
 		sameBit(p.FailOpen, o.FailOpen) && (p.RegionBypass == nil || o.RegionBypass == nil || *p.RegionBypass == *o.RegionBypass) &&
 		sameList(p.DNSDomestic, o.DNSDomestic) && sameList(p.DNSForeign, o.DNSForeign)
 }

@@ -48,3 +48,9 @@ func (l LatencySettings) Validate() error {
 	}
 	return nil
 }
+
+// groups is what the automatic groups take from the settings: the probe method is the pages' own.
+func (l LatencySettings) groups() LatencySettings {
+	l.Method = ""
+	return l
+}

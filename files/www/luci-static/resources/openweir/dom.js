@@ -224,23 +224,6 @@ export function segment(ui, label, options, value, change, { size = '', full = f
 	}
 	return group;
 }
-// How nodes are measured, kept in this browser: URL is closer to a real visit, TCP only times the
-// handshake and works without the core.
-const probeKey = 'openweir.probe-method';
-let probeFallback = 'url';
-export function probeMethod() {
-	try {
-		return localStorage.getItem(probeKey) === 'tcp' ? 'tcp' : 'url';
-	} catch (_) {
-		return probeFallback;
-	}
-}
-export function setProbeMethod(method) {
-	probeFallback = method === 'tcp' ? 'tcp' : 'url';
-	try {
-		localStorage.setItem(probeKey, probeFallback);
-	} catch (_) {}
-}
 // Inline feedback: a line under the row or card whose controls it reports on. A ui.button inside
 // that scope writes its error there rather than in the alert at the top of the page, and its next
 // press clears the line. The line stays in the accessibility tree while empty, so what is written

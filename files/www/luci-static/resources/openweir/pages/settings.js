@@ -1,4 +1,4 @@
-import { h, icon, kv, segment, day, say, hush, diagnosticMessage, probeMethod, setProbeMethod } from '../dom.js';
+import { h, icon, kv, segment, day, say, hush, diagnosticMessage } from '../dom.js';
 import { kernelStorage, kernelSummary, kernelVersion, watchKernel } from './versions.js';
 import { backupDialog, restoreDialog, exportDiagnostics } from './backup.js';
 import { firewallName, firewallDetails, environmentNeeds, environmentRows, environmentReady } from './environment.js';
@@ -52,19 +52,13 @@ export async function settings(ui) {
 	const regionRow = kv(t('区域绕过'), t('绕过的地区直连，不经内核；在海外选「绕过海外」；全局模式下不生效'),
 		focusKeys(segment(ui, t('区域绕过'), [['off', tc('bypass', '关闭')], ['mainland', t('绕过大陆')], ['overseas', t('绕过海外')]],
 			prefs.region_bypass || 'off', (v) => saveP({ region_bypass: v }), { size: 'sm' }), 'region'));
-	const method = probeMethod();
-	const methodRow = kv(t('测速方式'), method === 'tcp' ? t('TCP 只测握手，更快') : t('URL 测速更接近真实访问'),
-		focusKeys(segment(ui, t('测速方式'), [['url', 'URL'], ['tcp', 'TCP']], method, (v) => {
-			setProbeMethod(v);
-			return ui.refresh();
-		}, { size: 'sm' }), 'probe'));
 	const proxyGroup = group(t('代理'),
 		lined(kv(t('新设备默认'), t('新接入的设备先按这个走'), focusKeys(segment(ui, t('新设备默认'), [['proxy', t('代理')], ['direct', t('直连')]],
 			policy.default_direct ? 'direct' : 'proxy', (v) => savePolicy({ default_direct: v === 'direct' }), { size: 'sm' }), 'default'))),
 		lined(regionRow),
-		methodRow,
 		lined(kv(t('开机启动'), t('路由器重启后自动连接'), toggle(ui, t('开机启动'), prefs.enabled, (v) => saveP({ enabled: v })))),
 	);
+	const latencyGroup = group(t('测速'), ...latencyRows(ui, prefs.latency || {}, (latency) => saveP({ latency }), lined));
 	// With the overseas bypass, mainland names resolve through the proxy and the rest directly.
 	const overseas = intent.mode === 'smart' && prefs.region_bypass === 'overseas';
 	const dnsGroup = group('DNS',
@@ -124,7 +118,7 @@ export async function settings(ui) {
 		lined(kv(t('恢复默认设置'), t('DNS、区域绕过、故障回退和自动切换恢复默认，代理重启一次；订阅、规则和设备设置不变'), restore), 'repair'));
 	return h('div', { class: 'ow-stack ow-settings-page' },
 		h('div', { class: 'ow-page-head' }, h('div', { class: 'ow-page-title' }, h('h1', {}, t('设置')))),
-		h('div', { class: 'ow-settings' }, proxyGroup, dnsGroup, checkGroup(ui, env, kernel, prefs), faultGroup, updateGroup, restoreGroup));
+		h('div', { class: 'ow-settings' }, proxyGroup, latencyGroup, dnsGroup, checkGroup(ui, env, kernel, prefs), faultGroup, updateGroup, restoreGroup));
 }
 // 检查: the environment, the core, DNS and reaching the sites, each a row with its result. It runs as
 // the page opens when the last one is over ten minutes old; 重新检查 runs it again.
@@ -309,6 +303,54 @@ function updateInterval(ui, hours, saveP) {
 		}
 	});
 	return h('span', { class: 'ow-interval' }, h('small', {}, t('每')), input, h('small', {}, t('小时')), line);
+}
+
+// How nodes are measured, and how the automatic groups test theirs: kept on the router.
+const methods = [['tcp', 'TCP'], ['icmp', 'ICMP'], ['connect', 'CONNECT']];
+function latencyRows(ui, latency, save, lined) {
+	const method = methods.some(([id]) => id === latency.method) ? latency.method : 'connect';
+	const methodRow = kv(t('连通性测试'), method === 'connect' ? t('通过代理服务器测试 URL 请求。') : t('直接测试节点服务器，不经过代理。'),
+		focusKeys(segment(ui, t('连通性测试'), methods, method, (v) => save({ method: v }), { size: 'sm' }), 'probe'));
+	// A value is saved when the field is left; one out of range says so and goes back.
+	const entry = (key, title, note, unit, attrs, valid, problem) => {
+		const line = ui.feedback();
+		const current = latency[key];
+		const input = h('input', { ...attrs, value: current ?? '', 'aria-label': title, 'aria-describedby': line.id, 'data-focus-key': 'latency-' + key });
+		input.addEventListener('change', async () => {
+			hush(line);
+			const value = attrs.type === 'number' ? Number(input.value) : input.value.trim();
+			if (!valid(value)) {
+				say(line, problem);
+				input.value = current ?? '';
+				return;
+			}
+			if (value === current) return;
+			try {
+				await save({ [key]: value });
+			} catch (e) {
+				if (e.name !== 'AbortError') say(line, diagnosticMessage(e.message));
+				input.value = current ?? '';
+			}
+		});
+		return kv(title, note, h('span', { class: 'ow-interval' }, input, h('small', { class: 'ow-unit' }, unit), line));
+	};
+	const whole = (min, max) => (v) => Number.isInteger(v) && v >= min && v <= max;
+	const number = (min, max) => ({ type: 'number', min, max, step: 1, inputmode: 'numeric', class: 'ow-hours ow-wide' });
+	const address = (v) => {
+		try {
+			const u = new URL(v);
+			return (u.protocol === 'http:' || u.protocol === 'https:') && !!u.hostname;
+		} catch (_) {
+			return false;
+		}
+	};
+	return [
+		lined(methodRow),
+		entry('interval', t('间隔'), t('指定间隔多长时间后需要重新发起测试。'), t('秒'), number(30, 86400), whole(30, 86400), t('请输入 {min} 到 {max} 之间的整数', { min: 30, max: 86400 })),
+		entry('timeout', tc('setting', '超时'), t('如果测试在超时前未完成，放弃测试。'), t('秒'), number(1, 30), whole(1, 30), t('请输入 {min} 到 {max} 之间的整数', { min: 1, max: 30 })),
+		entry('tolerance', t('公差'), t('只有当新优胜者的分数高于旧优胜者的分数加上公差时，才会进行线路更换。'), 'ms', number(0, 5000), whole(0, 5000), t('请输入 {min} 到 {max} 之间的整数', { min: 0, max: 5000 })),
+		entry('url', t('测试 URL'), t('测速和自动选择节点时请求的地址。'), '', { type: 'url', class: 'ow-mono ow-latency-url', spellcheck: 'false', autocomplete: 'off' }, address, t('请输入 http:// 或 https:// 开头的地址')),
+	];
 }
 
 // Upstreams show a short summary; a dialog edits the ordered list and restores the built-in servers.

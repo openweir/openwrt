@@ -469,6 +469,9 @@
 }
 .ow .ow-group-row {
 	gap: 10px;
+	min-width: 0;
+	color: var(--ow-subtle);
+	font-size: 13px;
 }
 .ow .ow-group-row.is-dragging {
 	opacity: 0.5;

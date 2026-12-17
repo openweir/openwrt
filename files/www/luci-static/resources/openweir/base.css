@@ -1867,7 +1867,7 @@ body:has(.ow-frame) {
 }
 
 /* ---- Capsules, as on macOS: buttons, search fields and segments are as round as they are high --- */
-.ow button:is([class=''], :not([class]), .ow-primary, .ow-sm, .ow-danger, .ow-quiet-danger, .ow-icon-button, .ow-more, .ow-chip),
+.ow button:is([class=''], :not([class]), .ow-primary, .ow-sm, .ow-danger, .ow-quiet-danger, .ow-icon-button, .ow-more),
 .ow a.ow-button,
 .ow .ow-search,
 .ow .ow-segment,

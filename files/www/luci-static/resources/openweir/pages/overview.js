@@ -1,4 +1,4 @@
-import { h, fill, icon, bytes, segment, modeNames, say, hush, attach, diagnosticMessage, probeMethod } from '../dom.js';
+import { h, fill, icon, bytes, segment, modeNames, say, hush, attach, diagnosticMessage } from '../dom.js';
 import { places, region, regionOf } from '../regions.js';
 import { dragged, worldMap } from '../map.js';
 import { installLatest, kernelSummary, watchKernel } from './versions.js';
@@ -50,15 +50,15 @@ const repairs = { rules: [t('重新写入'), t('正在重新写入…')], restar
 export async function overview(ui) {
 	const intent = ui.status.intent,
 		running = ui.status.phase === 'running';
-	const method = probeMethod();
-	const [devices, initialKernel, cat, picks, speeds, live, firstTraffic] = await Promise.all([
+	const [devices, initialKernel, cat, picks, speeds, live, firstTraffic, prefs] = await Promise.all([
 		ui.rpc('devices').catch(() => ({ unavailable: true, items: [] })),
 		ui.kernelStatus(),
 		ui.catalog(),
 		ui.rpc('groups').catch(() => ({})),
-		ui.rpc('latencies', { method }).catch(() => ({})),
+		ui.rpc('latencies').catch(() => ({})),
 		running ? ui.rpc('live_groups').catch(() => ({ items: [] })) : { items: [] },
 		running ? ui.rpc('traffic').catch(() => null) : null,
+		ui.rpc('network_preferences').catch(() => ({})),
 	]);
 	let kernel = initialKernel;
 	const kernelUpdates = new EventTarget();
@@ -69,6 +69,7 @@ export async function overview(ui) {
 	// dropped; one that changes anything redraws both through changed().
 	let signature = '', asked = 0, answered = 0;
 	const net = {
+		method: prefs.latency?.method || 'connect',
 		picks,
 		speeds,
 		live: new Map((live.items || []).map((g) => [g.tag, g.selected])),
@@ -77,7 +78,7 @@ export async function overview(ui) {
 			const n = ++asked;
 			const [s, t, l] = await Promise.all([
 				ui.rpc('groups'),
-				ui.rpc('latencies', { method }),
+				ui.rpc('latencies'),
 				ui.status.phase === 'running' ? ui.rpc('live_groups').catch(() => ({ items: [] })) : { items: [] },
 			]);
 			if (ui.signal.aborted || n < answered) return false;
