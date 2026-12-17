@@ -10,7 +10,7 @@ import (
 
 // Reload closes open connections exactly when routingKey changes.
 func TestSwitchingRoutingRulesResetsConnectionsButRefreshesDoNot(t *testing.T) {
-	i := Intent{Mode: "smart", Source: "s"}
+	i := Intent{Mode: "smart", Source: "s", Policy: Policy{PlanID: SubscriptionPlan}}
 	node := func(server string) subscription.Node {
 		return subscription.Node{ID: "node:" + server, Name: "HK 01", Protocol: "trojan", Server: server, Port: 443}
 	}
@@ -56,6 +56,16 @@ func TestSwitchingRoutingRulesResetsConnectionsButRefreshesDoNot(t *testing.T) {
 		if routingKey(i, p) != routingKey(i, refresh(p)) {
 			t.Errorf("refreshing a subscription on its %s rules closed open connections", name)
 		}
+	}
+
+	// A plan: its rules count, the pool's nodes do not.
+	plan := i
+	plan.Policy.PlanID = DefaultPlan
+	if routingKey(plan, own) == routingKey(i, own) || routingKey(plan, own) == routingKey(plan, template) {
+		t.Error("another plan or a new template's rules kept open connections on the old route")
+	}
+	if routingKey(plan, own) != routingKey(plan, refresh(own)) {
+		t.Error("refreshing the pool closed open connections")
 	}
 }
 

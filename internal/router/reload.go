@@ -29,24 +29,30 @@ type applied struct {
 }
 
 // routingKey covers the choices that decide where a connection goes: the mode, the
-// subscription and the rules it routes by (profileRouting), and the local rules, groups and
-// device routes. A subscription refresh with the same choices keeps it, so open connections
-// survive periodic updates of its nodes, plan and traffic. Group choices are applied by
-// Select, which closes only the connections through that group.
+// subscription, the plan and the rules it routes by, and the device routes. A subscription
+// refresh with the same choices keeps it, so open connections survive periodic updates of its
+// nodes, plan and traffic. Group choices are applied by Select, which closes only the
+// connections through that group.
 func routingKey(i Intent, p subscription.Profile) string {
-	i = i.effective()
+	plan := i.CurrentPlan()
+	routes := profileRouting(p)
+	if plan.ID != SubscriptionPlan {
+		// The template's rules count where the plan follows them.
+		sum, _ := json.Marshal(struct {
+			Rules []subscription.Rule
+			Final string
+		}{p.Rules, p.Final})
+		routes = fmt.Sprintf("plan %x", sha256.Sum256(sum))
+	}
 	b, _ := json.Marshal(struct {
 		Mode, Source, Routing string
+		Pool                  []string
 		DefaultDirect         bool
-		Groups                []LocalGroup
+		Plan                  Plan
 		Devices               []DeviceRule
-		Rules                 []CustomRule
-		Hidden                []string
-		Exits                 *Exits
-		Mesh                  []Mesh
 		Override              string
 		Overrides             map[string]string
-	}{i.Mode, i.Source, profileRouting(p), i.Policy.DefaultDirect, i.Policy.Groups, i.Policy.Devices, i.Policy.Rules, i.Policy.Hidden, i.Policy.Exits, i.Policy.Mesh, i.Policy.Override, i.Policy.Overrides})
+	}{i.Mode, i.Source, routes, i.Pool, i.Policy.DefaultDirect, plan, i.Policy.Devices, i.Policy.Override, i.Policy.Overrides})
 	return string(b)
 }
 

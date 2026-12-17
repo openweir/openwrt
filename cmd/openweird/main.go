@@ -156,6 +156,7 @@ func serve(ctx context.Context) error {
 	s.queueFirstKernel()
 	go s.schedule(jobsCtx)
 	go s.keepChinaLists(jobsCtx)
+	go s.keepRouting(jobsCtx)
 	countCtx, stopCounting := context.WithCancel(ctx)
 	counting := make(chan struct{})
 	go func() { s.usage.Run(countCtx); close(counting) }()
@@ -241,7 +242,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 	case "network_preferences":
 		return router.ReadPreferences(ctx)
 	case "custom_rules":
-		return items(status.Intent.Policy.Rules), nil
+		return items(status.Intent.CurrentPlan().Rules), nil
 	case "latencies":
 		return s.tests.snapshot(status.Intent.Source, r.Method)
 	case "status":
@@ -259,7 +260,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		status.Exit = s.exits.read(s.ctx, exitState(status, s.m), time.Now())
 		return status, nil
 	case "groups":
-		return s.m.GroupState(status.Intent.Source), nil
+		return s.m.GroupState(status.Intent.Scope()), nil
 	case "live_groups":
 		v, e := s.sys.Client().Groups(ctx)
 		return items(v), e
@@ -387,8 +388,12 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			}
 			return nil, nil
 		})
-	case "mode", "source", "policy", "save_rules":
+	case "mode", "source", "policy", "save_rules", "pool":
 		return s.change(ctx, method, r)
+	case "routing":
+		return routingView(status.Intent, r.ID)
+	case "template_check":
+		return s.runJob("routing", "routing/check", s.checkRouting)
 	case "start", "stop", "uninstall":
 		id, e := s.m.Change(r.Revision, func(i *router.Intent) error {
 			i.Enabled = method == "start"
@@ -419,63 +424,29 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		s.tests.stop()
 		return map[string]bool{"cancelled": true}, nil
 	case "select_node":
-		store := router.Sources()
-		p, e := store.Load(r.Source)
-		memberSource := r.Source
+		p, e := router.LoadProfile(status.Intent, router.Sources())
 		if e != nil {
 			return nil, errors.New("source unavailable")
 		}
 		valid := false
 		if r.Group == router.Global || r.Group == router.Local && p.Local {
-			for _, n := range p.Nodes {
-				if n.ID == r.Node {
-					valid = true
-					break
-				}
-			}
+			valid = slices.ContainsFunc(p.Nodes, func(n subscription.Node) bool { return n.ID == r.Node })
 		} else {
-			for _, g := range p.Groups {
-				if g.ID == r.Group && g.Kind == "selector" && slices.Contains(g.Members, r.Node) {
-					valid = true
-					break
-				}
-			}
-		}
-		for _, g := range status.Intent.Policy.Groups {
-			if g.ID == r.Group && (g.Kind == "" || g.Kind == "selector") {
-				for _, ref := range g.Members {
-					if ref.ID == r.Node {
-						valid = true
-						memberSource = ref.Source
-					}
-				}
-			}
+			valid = slices.ContainsFunc(p.Groups, func(g subscription.Group) bool {
+				return g.ID == r.Group && g.Kind == "selector" && slices.Contains(g.Members, r.Node)
+			})
 		}
 		if !valid {
 			return nil, errors.New("unknown selectable member")
 		}
-		if strings.HasPrefix(r.Node, "node:") {
-			if memberSource != r.Source {
-				p, e = store.Load(memberSource)
-				if e != nil {
-					return nil, errors.New("source unavailable")
+		for _, n := range p.Nodes {
+			if n.ID == r.Node {
+				if key := n.CapabilityKey(); key != "" && subscription.CurrentCoreFeatures(ctx).Availability(key) == "unsupported" {
+					return nil, errors.New("mihomo_protocol_unsupported")
 				}
-			}
-			found := false
-			for _, n := range p.Nodes {
-				if n.ID == r.Node {
-					found = true
-					if key := n.CapabilityKey(); key != "" && subscription.CurrentCoreFeatures(ctx).Availability(key) == "unsupported" {
-						return nil, errors.New("mihomo_protocol_unsupported")
-					}
-					break
-				}
-			}
-			if !found {
-				return nil, errors.New("unknown selectable member")
 			}
 		}
-		id, e := s.m.Choose(r.Source, r.Group, r.Node)
+		id, e := s.m.Choose(status.Intent.Scope(), r.Group, r.Node)
 		return revisionTask(id), e
 	case "health_check":
 		if status.Phase != "running" {

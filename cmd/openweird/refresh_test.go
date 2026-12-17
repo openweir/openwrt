@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 // Saved selections reach the refresh apart from the references it must keep, so that a
 // selection of a group the update removes resets instead of blocking it.
 func TestRefreshKeepsReferencesAndPassesSelections(t *testing.T) {
-	i := router.Intent{Source: "s", Choices: map[string]map[string]string{"s": {"group:old": "node:a", router.Global: "node:b"}}}
+	i := router.Intent{Source: "s", Policy: router.Policy{PlanID: router.SubscriptionPlan}, Choices: map[string]map[string]string{"s": {"group:old": "node:a", router.Global: "node:b"}}}
 	i.Policy.Devices = []router.DeviceRule{{Address: "192.168.1.2/32", Target: "group:dev"}}
 	raw, err := protectReferences(json.RawMessage(`{"source":"s"}`), i)
 	if err != nil {

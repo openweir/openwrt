@@ -50,23 +50,17 @@ func TestSourceIdentityModesAndOrderedPolicy(t *testing.T) {
 	i := initial()
 	i.Source = p.Source
 	g := LocalGroup{ID: "local:video", Name: "Video", Members: []NodeRef{{q.Source, q.Nodes[0].ID}}}
-	i.Policy.Groups = []LocalGroup{g}
-	i.Policy.Devices = []DeviceRule{{"192.168.10.2/32", "@direct"}}
 	no := false
-	i.Policy.Rules = []CustomRule{{ID: "off", Enabled: &no, Rule: subscription.Rule{Match: obj{"domain": "off.example"}, Target: "@reject"}}, {ID: "on", Rule: subscription.Rule{Match: obj{"domain": "on.example"}, Target: g.ID}}}
-	i.Choices = map[string]map[string]string{p.Source: {Global: p.Nodes[1].ID, Local: p.Nodes[0].ID}}
-	if ValidatePolicy(i.Policy) != nil {
+	i = usePlan(i, Plan{ID: "mine", Groups: []LocalGroup{g}, Rules: []CustomRule{{ID: "off", Enabled: &no, Rule: subscription.Rule{Match: obj{"domain": "off.example"}, Target: "@reject"}}, {ID: "on", Rule: subscription.Rule{Match: obj{"domain": "on.example"}, Target: g.ID}}}})
+	i.Policy.Devices = []DeviceRule{{"192.168.10.2/32", "@direct"}}
+	i.Choices = map[string]map[string]string{i.Scope(): {Global: p.Nodes[1].ID, Local: p.Nodes[0].ID}}
+	if ValidatePolicy(i.Policy) != nil || !i.ReferencesSource(q.Source) {
 		t.Fatal("valid policy rejected")
 	}
-	if _, e := LoadProfile(i, profiles{p.Source: p}); e == nil {
-		t.Fatal("revoked cross-source reference accepted")
-	}
-	mismatched := i
-	mismatched.Policy.Groups = []LocalGroup{{ID: g.ID, Name: g.Name, Members: []NodeRef{
-		{q.Source, q.Nodes[0].ID}, {p.Source, q.Nodes[0].ID},
-	}}}
-	if _, e := LoadProfile(mismatched, profiles{p.Source: p, q.Source: q}); e == nil {
-		t.Fatal("foreign node accepted as a member of the primary source")
+	// A subscription that cannot be read leaves the pool, and the nodes picked of it the group.
+	revoked, e := LoadProfile(i, profiles{p.Source: p})
+	if e != nil || len(revoked.Nodes) != len(p.Nodes) || !slices.ContainsFunc(revoked.Groups, func(x subscription.Group) bool { return x.ID == g.ID && len(x.Members) == 0 }) {
+		t.Fatal("a revoked subscription's node stayed", e)
 	}
 	merged, e := LoadProfile(i, profiles{p.Source: p, q.Source: q})
 	if e != nil {
@@ -83,15 +77,8 @@ func TestSourceIdentityModesAndOrderedPolicy(t *testing.T) {
 		x := v.(map[string]any)
 		tag := x["name"].(string)
 		tags[tag] = true
-		if tag == Local {
-			for _, id := range x["proxies"].([]any) {
-				if id == q.Nodes[0].ID {
-					t.Fatal("other subscription entered default group")
-				}
-			}
-		}
 	}
-	if tags[Global] || !tags[g.ID] {
+	if tags[Global] || !tags[g.ID] || !tags[proxyGroup] {
 		t.Fatal("wrong smart groups")
 	}
 	i.Mode = "global"
@@ -126,7 +113,7 @@ func TestProbeConfigurationPreservesTargetsAndPolicy(t *testing.T) {
 	p.Rules = []subscription.Rule{{Match: obj{"domain_suffix": "test.invalid"}, Target: group}}
 	i := initial()
 	i.Source = p.Source
-	i.Choices = map[string]map[string]string{p.Source: {group: node.ID}}
+	i.Choices = map[string]map[string]string{i.Scope(): {group: node.ID}}
 	i.Policy.Devices = []DeviceRule{{"192.168.3.4/32", group}}
 
 	network := Network{Method: "tproxy", Resolver: "192.0.2.53", LAN: map[string][]netip.Prefix{"br-lan": {netip.MustParsePrefix("192.168.3.1/24")}}}
@@ -283,7 +270,7 @@ func TestDevicePolicyAndUnsupportedNaive(t *testing.T) {
 	if cfg.Providers[name]["path"] != "./devices/"+name+".txt" || !slices.Contains(cfg.Rules, "RULE-SET,"+name+",REJECT,src") || !slices.Contains(cfg.Rules, "AND,((IN-TYPE,TUN),(NOT,((SRC-IP-CIDR,10.0.0.2/32)))),DIRECT") {
 		t.Fatal(cfg.Rules)
 	}
-	i.Choices = map[string]map[string]string{p.Source: {group.ID: "node:naive"}}
+	i.Choices = map[string]map[string]string{i.Scope(): {group.ID: "node:naive"}}
 	if _, err := Compile(i, p, c, n, strings.Repeat("q", 32)); err == nil {
 		t.Fatal("silent change to saved unsupported member")
 	}
@@ -435,13 +422,13 @@ func TestChinaShortcutKeepsRuledNamesFake(t *testing.T) {
 		// The mainland lists sent to a group (ACL4SSR's 全球直连) are what the shortcut takes over.
 		rule("GEOSITE,CN", hk), rule("GEOSITE,geolocation-cn", hk),
 	}
+	p.Rules = append([]subscription.Rule{
+		{ID: "a", Match: obj{"domain_suffix": []any{"douyin.com", "bilibili.com"}}, Target: hk},
+		{ID: "b", Match: obj{"domain": "z.cn", "port": 443}, Target: subscription.Reject},
+		{ID: "c", Match: obj{"domain": "d.cn"}, Target: subscription.Direct},
+	}, p.Rules...)
 	i := initial()
 	i.Source = p.Source
-	i.Policy.Rules = []CustomRule{
-		{ID: "a", Rule: subscription.Rule{Match: obj{"domain_suffix": []any{"douyin.com", "bilibili.com"}}, Target: hk}},
-		{ID: "b", Rule: subscription.Rule{Match: obj{"domain": "z.cn", "port": 443}, Target: subscription.Reject}},
-		{ID: "c", Rule: subscription.Rule{Match: obj{"domain": "d.cn"}, Target: subscription.Direct}},
-	}
 	n := Network{Method: "tproxy", DNS: true, FakeIP: true, Bypass: BypassMainland, Resolver: "192.0.2.53"}
 	c := configForTest(t, i, p, n)
 	routed := c["rule-providers"].(map[string]any)[routedSet].(map[string]any)
@@ -513,7 +500,6 @@ func TestGooglePlayNamesTakeTheProxy(t *testing.T) {
 	p := baseProfile(t, "p")
 	i := initial()
 	i.Source = p.Source
-	i.Policy.Rules = []CustomRule{{ID: "mine", Rule: subscription.Rule{Match: obj{"domain": "play.googleapis.cn"}, Target: subscription.Direct}}}
 	n := Network{Method: "tproxy", DNS: true, FakeIP: true, Bypass: BypassMainland, Resolver: "192.0.2.53", Foreign: []string{"tls://9.9.9.9"}}
 	cap := kernel.TargetCapabilities{Control: kernel.Controller, TProxy: true}
 	data, err := Compile(i, p, cap, n, strings.Repeat("x", 32))
@@ -536,11 +522,11 @@ func TestGooglePlayNamesTakeTheProxy(t *testing.T) {
 	if set["type"] != "inline" || set["behavior"] != "domain" || !slices.Equal(set["payload"].([]any), []any{"+.googleapis.cn", "+.xn--ngstr-lra8j.com"}) {
 		t.Fatal(set)
 	}
-	// Their QUIC is refused like foreign QUIC, and they take the default route after the
-	// user's rules but ahead of the mainland ones.
+	// Their QUIC is refused like foreign QUIC, and they take the default route ahead of the
+	// mainland rules.
 	quic := slices.Index(cfg.Rules, "AND,((NETWORK,UDP),(DST-PORT,443),(RULE-SET,"+proxiedCNSet+")),REJECT")
-	user, route := slices.Index(cfg.Rules, "DOMAIN,play.googleapis.cn,DIRECT"), slices.Index(cfg.Rules, "RULE-SET,"+proxiedCNSet+","+Local)
-	if quic < 0 || quic > slices.Index(cfg.Rules, quicBlock) || user < 0 || route < user || route > slices.Index(cfg.Rules, "RULE-SET,"+dnsDomesticSet+",DIRECT") {
+	route := slices.Index(cfg.Rules, "RULE-SET,"+proxiedCNSet+","+Local)
+	if quic < 0 || quic > slices.Index(cfg.Rules, quicBlock) || route < 0 || route > slices.Index(cfg.Rules, "RULE-SET,"+dnsDomesticSet+",DIRECT") {
 		t.Fatal(cfg.Rules)
 	}
 	// Global mode proxies everything anyway, and a direct default leaves them to the profile.
@@ -620,7 +606,6 @@ func TestOverseasBypassCarriesTheMainlandHome(t *testing.T) {
 	}
 	i := initial()
 	i.Source = p.Source
-	i.Policy.Rules = []CustomRule{{ID: "mine", Rule: subscription.Rule{Match: obj{"domain_suffix": []any{"example.org"}}, Target: hk}}}
 	n := Network{Method: "tproxy", DNS: true, FakeIP: true, Bypass: BypassOverseas, Resolver: "192.0.2.53"}
 	c := configForTest(t, i, p, n)
 	rules := c["rules"].([]any)
@@ -632,19 +617,17 @@ func TestOverseasBypassCarriesTheMainlandHome(t *testing.T) {
 	has := func(rules []any, text string) bool {
 		return slices.ContainsFunc(rules, func(r any) bool { return strings.Contains(r.(string), text) })
 	}
-	if !has(rules, "example.org") || has(rules, "netflix.com") || has(rules, "GEOIP,CN") {
-		t.Fatal("the custom rule must stay and the profile's rules go:", rules)
+	if has(rules, "netflix.com") || has(rules, "GEOIP,CN") {
+		t.Fatal("the plan's rules must go:", rules)
 	}
 	if !slices.Contains(rules, any(quicMainland)) || slices.Contains(rules, any(quicBlock)) || slices.Contains(rules, any(quicProxied)) {
 		t.Fatal("QUIC to the proxied mainland is not refused alone:", rules)
 	}
-	// Mainland names get fake addresses so their traffic reaches the core, and other names real
-	// ones; names a custom rule sends to a proxy stay fake.
+	// Mainland names get fake addresses so their traffic reaches the core, and other names real ones.
 	dns := c["dns"].(map[string]any)
-	filter := []any{"RULE-SET," + realIPSet + ",real-ip", "RULE-SET," + proxiedCNSet + ",real-ip", "RULE-SET," + routedSet + ",fake-ip", "RULE-SET," + dnsDomesticSet + ",fake-ip", "MATCH,real-ip"}
-	routed := c["rule-providers"].(map[string]any)[routedSet].(map[string]any)
-	if dns["fake-ip-filter-mode"] != "rule" || !slices.Equal(dns["fake-ip-filter"].([]any), filter) || !slices.Equal(routed["payload"].([]any), []any{"+.example.org"}) {
-		t.Fatal(dns["fake-ip-filter"], routed)
+	filter := []any{"RULE-SET," + realIPSet + ",real-ip", "RULE-SET," + proxiedCNSet + ",real-ip", "RULE-SET," + dnsDomesticSet + ",fake-ip", "MATCH,real-ip"}
+	if dns["fake-ip-filter-mode"] != "rule" || !slices.Equal(dns["fake-ip-filter"].([]any), filter) {
+		t.Fatal(dns["fake-ip-filter"])
 	}
 	// Without DNS protection devices resolve real addresses themselves; the rules stay.
 	n.DNS, n.FakeIP = false, false
@@ -732,15 +715,15 @@ func TestLocalGroupPicksItsWay(t *testing.T) {
 	i := initial()
 	i.Source = p.Source
 	refs := []NodeRef{{p.Source, p.Nodes[0].ID}, {p.Source, p.Nodes[1].ID}}
-	i.Policy.Groups = []LocalGroup{
+	i = usePlan(i, Plan{ID: "mine", Groups: []LocalGroup{
 		{ID: "local:hand", Name: "Hand", Members: refs},
 		{ID: "local:order", Name: "Order", Kind: "fallback", Members: refs},
-	}
+	}})
 	if ValidatePolicy(i.Policy) != nil {
 		t.Fatal("valid kinds rejected")
 	}
 	bad := i.Policy
-	bad.Groups = []LocalGroup{{ID: "local:odd", Name: "Odd", Kind: "relay", Members: refs}}
+	bad.Plans = []Plan{{ID: "mine", Groups: []LocalGroup{{ID: "local:odd", Name: "Odd", Kind: "relay", Members: refs}}}}
 	if ValidatePolicy(bad) == nil {
 		t.Fatal("unknown kind accepted")
 	}
@@ -753,7 +736,7 @@ func TestLocalGroupPicksItsWay(t *testing.T) {
 		x := v.(map[string]any)
 		types[x["name"].(string)] = x
 	}
-	if types["local:hand"]["type"] != "select" || types["local:order"]["type"] != "fallback" || types["local:order"]["url"] == nil || types["local:order"]["interval"] != 300 {
+	if types["local:hand"]["type"] != "select" || types["local:order"]["type"] != "fallback" || types["local:order"]["url"] == nil || types["local:order"]["interval"] != 300 || types[autoGroup] == nil {
 		t.Fatal(types["local:hand"], types["local:order"])
 	}
 }
@@ -769,8 +752,8 @@ func TestLostGroupTakesTheProxy(t *testing.T) {
 	i := initial()
 	i.Source = p.Source
 	i.Policy.Devices = []DeviceRule{{"192.168.3.4/32", "group:gone"}}
-	i.Policy.Rules = []CustomRule{{ID: "lost", Rule: subscription.Rule{Match: obj{"domain": "lost.example"}, Target: "group:gone"}}}
-	i.Choices = map[string]map[string]string{p.Source: {proxy: "node:gone"}}
+	p.Rules = append([]subscription.Rule{{ID: "lost", Match: obj{"domain": "lost.example"}, Target: "group:gone"}}, p.Rules...)
+	i.Choices = map[string]map[string]string{i.Scope(): {proxy: "node:gone"}}
 	cfg := configForTest(t, i, p, Network{Method: "tproxy", Resolver: "192.0.2.53"})
 	rules := cfg["rules"].([]any)
 	if !slices.Contains(rules, any("SRC-IP-CIDR,192.168.3.4/32,"+proxy)) || !slices.Contains(rules, any("DOMAIN,lost.example,"+proxy)) {

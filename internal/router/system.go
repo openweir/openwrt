@@ -362,13 +362,9 @@ func (s *System) Start(ctx context.Context, i Intent) (err error) {
 	}
 	defer os.Remove(file)
 	var launch kernel.Launch
-	args := []string{"begin", "--tag", caps.Tag, "--config", file, "--source", i.Source}
-	auth := map[string]bool{i.Source: true}
-	for _, ref := range i.effective().Policy.refs() {
-		if !auth[ref.Source] {
-			auth[ref.Source] = true
-			args = append(args, "--source", ref.Source)
-		}
+	args := []string{"begin", "--tag", caps.Tag, "--config", file}
+	for _, source := range i.sources() {
+		args = append(args, "--source", source)
 	}
 	if e = jsonCmd(ctx, &launch, kernelCLI, args...); e != nil {
 		return e

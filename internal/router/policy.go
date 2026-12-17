@@ -19,10 +19,10 @@ var (
 	overrideMax = 64 << 10
 )
 
+// maxPlanRules is as many rules as a subscription may bring, so that a copy of its routing fits.
+const maxPlanRules = 50000
+
 func ValidatePolicy(p Policy) error {
-	if p.Routing != "" && p.Routing != RoutingSubscription {
-		return errors.New("invalid routing choice")
-	}
 	if len(p.Devices) > 2048 {
 		return errors.New("policy exceeds router limits")
 	}
@@ -31,18 +31,21 @@ func ValidatePolicy(p Policy) error {
 			return errors.New("invalid device route")
 		}
 	}
-	if !planID.MatchString(p.PlanID) || utf8.RuneCountInString(p.PlanName) > 64 || len(p.Plans) > 32 {
+	if len(p.Plans) > 32 {
 		return errors.New("invalid plan")
 	}
-	plans := map[string]bool{p.PlanID: true}
-	for _, other := range p.Plans {
-		if !planID.MatchString(other.ID) || plans[other.ID] || utf8.RuneCountInString(other.Name) > 64 {
+	plans := map[string]bool{SubscriptionPlan: true}
+	for _, plan := range p.Plans {
+		if !planID.MatchString(plan.ID) || plans[plan.ID] || utf8.RuneCountInString(plan.Name) > 64 {
 			return errors.New("invalid plan")
 		}
-		plans[other.ID] = true
-		if e := validatePlan(Policy{Groups: other.Groups, Rules: other.Rules, Hidden: other.Hidden, Exits: other.Exits, Mesh: other.Mesh}); e != nil {
+		plans[plan.ID] = true
+		if e := validatePlan(plan); e != nil {
 			return e
 		}
+	}
+	if p.PlanID != "" && p.PlanID != DefaultPlan && !plans[p.PlanID] {
+		return errors.New("plan unavailable")
 	}
 	if len(p.Override) > overrideMax || len(p.Overrides) > 256 {
 		return errors.New("override too large")
@@ -55,10 +58,8 @@ func ValidatePolicy(p Policy) error {
 			return e
 		}
 	}
-	if _, e := parseOverride(p.Override); e != nil {
-		return e
-	}
-	return validatePlan(p)
+	_, e := parseOverride(p.Override)
+	return e
 }
 
 // validTarget is where a device or rule can send traffic: 直连, 拦截, a group, a region, an exit or a network.
@@ -66,12 +67,13 @@ func validTarget(s string) bool {
 	return s == subscription.Direct || s == subscription.Reject || s == Local || planTarget(s) && len(s) < 100 || strings.HasPrefix(s, "group:") && len(s) < 100
 }
 
-// validatePlan checks what a plan holds: its rules, groups, hidden regions, exits and networks.
-func validatePlan(p Policy) error {
-	if e := validateRefs(p); e != nil {
+// validatePlan checks what a plan holds: its groups, rules, default route, hidden regions, exits
+// and networks.
+func validatePlan(p Plan) error {
+	if e := validateGroups(p.Groups); e != nil {
 		return e
 	}
-	if len(p.Rules) > 2048 || len(p.Hidden) > 64 || len(p.Mesh) > 16 {
+	if len(p.Rules) > maxPlanRules || len(p.Hidden) > 64 || len(p.Mesh) > 16 || p.Final != "" && !validTarget(p.Final) {
 		return errors.New("policy exceeds router limits")
 	}
 	for _, code := range p.Hidden {
@@ -124,13 +126,22 @@ func validatePlan(p Policy) error {
 		}
 		for k := range r.Match {
 			switch k {
-			case "domain", "domain_suffix", "domain_keyword", "ip_cidr", "source_ip_cidr", "network", "port", "port_range", "ip_version":
+			case "domain", "domain_suffix", "domain_keyword", "ip_cidr", "source_ip_cidr", "network", "port", "port_range", "ip_version", "clash", "no_resolve", "src":
 			default:
 				return errors.New("unsupported custom rule condition")
 			}
 		}
-		if _, err := nativeRule(r.Match, coreTarget(r.Target)); err != nil {
+		line, err := nativeRule(r.Match, coreTarget(r.Target))
+		if err != nil {
 			return err
+		}
+		// A rule in Mihomo's words is one the router reads as it reads a subscription's.
+		if _, ok := r.Match["clash"]; ok {
+			if parsed, final, ok := subscription.ParseRule(line); !ok || final != "" || parsed.RuleSet != r.RuleSet {
+				return errors.New("invalid custom rule")
+			}
+		} else if r.RuleSet != "" {
+			return errors.New("invalid custom rule")
 		}
 	}
 	return nil

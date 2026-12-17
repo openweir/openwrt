@@ -79,7 +79,7 @@ type GroupResult struct {
 	Revision uint64 `json:"revision"`
 }
 
-// Choose uses one lane per source/group. The worker always reads the most recent
+// Choose uses one lane per scope/group (Intent.Scope). The worker always reads the most recent
 // durable choice before dispatching and checks it again before acknowledging.
 func (m *Manager) Choose(source, group, node string) (uint64, error) {
 	if len(source) == 0 || len(source) > 256 || len(group) == 0 || len(group) > 200 || len(node) == 0 || len(node) > 200 {
@@ -95,7 +95,7 @@ func (m *Manager) chooseLocked(source, group, node string) (uint64, error) {
 		return 0, ErrNotReady
 	}
 	i := m.state.Intent.clone()
-	if source != i.Source {
+	if source != i.Scope() {
 		return 0, errors.New("source has changed")
 	}
 	if i.Choices[source] == nil {
@@ -141,7 +141,7 @@ func (m *Manager) applyChoice(source, group, key string, generation uint64) {
 			m.mu.Unlock()
 			return
 		}
-		if m.state.Phase != "running" || m.state.Intent.Source != source || !m.state.Intent.Enabled {
+		if m.state.Phase != "running" || m.state.Intent.Scope() != source || !m.state.Intent.Enabled {
 			delete(m.lanes, key)
 			m.mu.Unlock()
 			return

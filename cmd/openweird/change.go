@@ -7,6 +7,7 @@ import (
 	"github.com/openweir/openwrt/internal/router"
 	"github.com/openweir/openwrt/internal/subscription"
 	"maps"
+	"slices"
 )
 
 // Select a usable source on first import or when opening an older installation
@@ -69,12 +70,37 @@ func (s *app) change(ctx context.Context, method string, r request) (any, error)
 		next.Source = r.Source
 	case "policy":
 		next.Policy = r.Policy
+	case "pool":
+		var pool []string
+		if json.Unmarshal(r.Args, &pool) != nil || len(pool) > 32 {
+			return nil, errors.New("invalid pool")
+		}
+		next.Pool = nil
+		for _, id := range pool {
+			if id == next.Source || slices.Contains(next.Pool, id) {
+				continue
+			}
+			if _, e := router.Sources().Load(id); e != nil {
+				return nil, errors.New("source unavailable")
+			}
+			next.Pool = append(next.Pool, id)
+		}
 	case "save_rules":
 		var rules []router.CustomRule
 		if json.Unmarshal(r.Args, &rules) != nil {
 			return nil, errors.New("invalid custom rules")
 		}
-		next.Policy.Rules = rules
+		plan := next.CurrentPlan().Editable()
+		if plan.ID == router.SubscriptionPlan {
+			return nil, errors.New("plan is read only")
+		}
+		plan.Rules = rules
+		next.Policy.Plans = slices.Clone(next.Policy.Plans)
+		if k := slices.IndexFunc(next.Policy.Plans, func(p router.Plan) bool { return p.ID == plan.ID }); k >= 0 {
+			next.Policy.Plans[k] = plan
+		} else {
+			next.Policy.Plans = append(next.Policy.Plans, plan)
+		}
 	default:
 		return nil, errors.New("unknown configuration operation")
 	}
@@ -93,6 +119,7 @@ func (s *app) change(ctx context.Context, method string, r request) (any, error)
 		}
 		revision, e := s.m.Change(&status.Intent.Revision, func(i *router.Intent) error {
 			i.Source = next.Source
+			i.Pool = next.Pool
 			i.Mode = next.Mode
 			i.Policy = next.Policy
 			return nil

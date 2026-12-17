@@ -79,7 +79,7 @@ func parseOverride(text string) (obj, error) {
 // before the custom and subscription rules, or before the final one.
 func applyOverrides(config obj, i Intent, origins []ruleOrigin) error {
 	texts := []string{i.Policy.Override}
-	if i.Policy.Routing == RoutingSubscription {
+	if i.CurrentPlan().ID == SubscriptionPlan {
 		texts = append(texts, i.Policy.Overrides[i.Source])
 	}
 	for _, text := range texts {

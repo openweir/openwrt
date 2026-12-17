@@ -2,6 +2,7 @@ package subscription
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -11,22 +12,17 @@ const (
 	DomesticIPSet     = "@openweir-geoip-cn"
 )
 
-// Only the final policy changes during compilation. Preserve compound matchers
-// intact, including commas within AND, OR and NOT expressions.
-
-func parseMihomoRule(p *Profile, raw string, index int) {
+// ParseRule reads a Mihomo rule line: a rule, or the default route of a MATCH line. Only the
+// target changes during compilation; compound matchers stay whole, commas within AND, OR and NOT
+// included. GEOSITE,CN and GEOIP,CN use the router's mainland lists.
+func ParseRule(raw string) (rule Rule, final string, ok bool) {
 	line := strings.TrimSpace(raw)
-	at := fmt.Sprintf("rule %d", index)
-	danger := rejects(line)
-	reject := func() { p.notice("mihomo_unsupported_rule", at, danger) }
 	if len(line) > maxClashRuleLine || strings.ContainsAny(line, "\r\n\x00") {
-		reject()
-		return
+		return Rule{}, "", false
 	}
 	fields := strings.Split(line, ",")
 	if len(fields) < 2 {
-		reject()
-		return
+		return Rule{}, "", false
 	}
 	last := len(fields) - 1
 	opts, src := false, false
@@ -41,26 +37,19 @@ func parseMihomoRule(p *Profile, raw string, index int) {
 		}
 		last--
 	}
-	if last < 1 {
-		reject()
-		return
-	}
 	kind := strings.ToUpper(strings.TrimSpace(fields[0]))
 	tgt := clashTarget(strings.TrimSpace(fields[last]))
-	if !safeLabel(tgt) || p.Final != "" {
-		reject()
-		return
+	if !safeLabel(tgt) {
+		return Rule{}, "", false
 	}
 	if kind == "MATCH" && last == 1 && !opts && !src {
-		p.Final = tgt
-		return
+		return Rule{}, tgt, true
 	}
-	if last < 2 || !nativeRuleTypes[kind] {
-		reject()
-		return
+	if last < 2 || !nativeRuleTypes[kind] || kind == "RULE-SET" && last != 2 {
+		return Rule{}, "", false
 	}
 	prefix := strings.TrimSpace(strings.Join(fields[:last], ","))
-	rule := Rule{Match: map[string]any{"clash": prefix}, Target: tgt}
+	rule = Rule{Match: map[string]any{"clash": prefix}, Target: tgt}
 	if src {
 		rule.Match["src"] = true
 	}
@@ -75,22 +64,27 @@ func parseMihomoRule(p *Profile, raw string, index int) {
 		rule.Match["clash"] = "RULE-SET," + rule.RuleSet
 	}
 	if kind == "RULE-SET" {
-		if last != 2 {
-			reject()
-			return
-		}
 		rule.RuleSet = strings.TrimSpace(fields[1])
-		found := false
-		for _, s := range p.BinarySets {
-			if s.Tag == rule.RuleSet {
-				found = true
-				break
-			}
-		}
-		if !found {
-			p.notice("rule_provider_reference_unavailable", at+" · "+publicLabel(rule.RuleSet, "rule set"), danger)
-			return
-		}
+	}
+	return rule, "", true
+}
+
+func parseMihomoRule(p *Profile, raw string, index int) {
+	at := fmt.Sprintf("rule %d", index)
+	danger := rejects(strings.TrimSpace(raw))
+	rule, final, ok := ParseRule(raw)
+	if !ok || p.Final != "" {
+		p.notice("mihomo_unsupported_rule", at, danger)
+		return
+	}
+	if final != "" {
+		p.Final = final
+		return
+	}
+	if rule.RuleSet != "" && rule.RuleSet != DomesticIPSet && rule.RuleSet != DomesticDomainSet &&
+		!slices.ContainsFunc(p.BinarySets, func(s BinarySet) bool { return s.Tag == rule.RuleSet }) {
+		p.notice("rule_provider_reference_unavailable", at+" · "+publicLabel(rule.RuleSet, "rule set"), danger)
+		return
 	}
 	p.Rules = append(p.Rules, rule)
 }

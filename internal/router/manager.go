@@ -352,7 +352,7 @@ func (m *Manager) publish(i Intent, actual map[string]string) {
 	m.mu.Lock()
 	if i.Revision == m.state.Intent.Revision {
 		m.groups = map[string]GroupResult{}
-		for group, node := range i.Choices[i.Source] {
+		for group, node := range i.Choices[i.Scope()] {
 			if (group == Global && i.Mode == "global") || (group != Global && i.Mode == "smart") {
 				seen, ok := actual[group]
 				if !ok && strings.HasPrefix(group, "group:") {

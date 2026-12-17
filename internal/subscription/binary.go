@@ -91,6 +91,13 @@ func MaterializeSets(p Profile, dir string) error {
 			return errors.New("invalid_binary_set_config")
 		}
 		used[s.Tag] = true
+		// A set without its data is the template's, which the template's refresh wrote.
+		if s.Data == nil {
+			if st, e := os.Lstat(filepath.Join(dir, s.Filename())); e != nil || !st.Mode().IsRegular() {
+				return errors.New("invalid_cached_rule_file")
+			}
+			continue
+		}
 		data, e := s.contents()
 		if e != nil {
 			return e

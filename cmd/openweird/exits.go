@@ -102,9 +102,10 @@ func memTotal() uint64 {
 
 // exitsView is what the rules page shows of the exits and networks.
 func exitsView(i router.Intent) map[string]any {
+	plan := i.CurrentPlan()
 	var gate *router.VPNGateExit
-	if i.Policy.Exits != nil {
-		gate = i.Policy.Exits.VPNGate
+	if plan.Exits != nil {
+		gate = plan.Exits.VPNGate
 	}
 	mem := memTotal()
 	platform := map[string]supportView{}
@@ -113,7 +114,7 @@ func exitsView(i router.Intent) map[string]any {
 		platform[kind] = supportView{ok, warning}
 	}
 	mesh := map[string]meshView{}
-	for _, m := range i.Policy.Mesh {
+	for _, m := range plan.Mesh {
 		v := meshView{Warning: platform[m.Kind].Warning}
 		if m.Kind == exits.KindZeroTier {
 			v.NodeID, _ = exits.ZeroTierNodeID(filepath.Join(router.MeshDir, m.ID))
@@ -170,7 +171,7 @@ func (s *app) exitWrite(ctx context.Context, status router.Status, r request) (a
 			}
 			s.m.Refresh("")
 			var gate *router.VPNGateExit
-			if x := s.m.Status().Intent.Policy.Exits; x != nil {
+			if x := s.m.Status().Intent.CurrentPlan().Exits; x != nil {
 				gate = x.VPNGate
 			}
 			return json.Marshal(map[string]any{"vpngate": gateState(gate)})
@@ -184,9 +185,11 @@ func (s *app) exitWrite(ctx context.Context, status router.Status, r request) (a
 		}
 		return map[string]bool{"saved": true}, nil
 	case "mesh_remove":
-		for _, m := range status.Intent.Policy.Mesh {
-			if m.ID == args.ID {
-				return nil, errors.New("network still in use")
+		for _, plan := range status.Intent.Policy.Plans {
+			for _, m := range plan.Mesh {
+				if m.ID == args.ID {
+					return nil, errors.New("network still in use")
+				}
 			}
 		}
 		if err := router.RemoveMesh(args.ID); err != nil {
@@ -212,7 +215,7 @@ func refreshVPNGate(ctx context.Context, running bool) error {
 func (s *app) keepVPNGate(ctx context.Context, now time.Time) {
 	st := s.m.Status()
 	i := st.Intent
-	if i.Policy.Routing == router.RoutingSubscription || i.Policy.Exits == nil || i.Policy.Exits.VPNGate == nil || !i.Policy.Exits.VPNGate.Enabled {
+	if x := i.CurrentPlan().Exits; x == nil || x.VPNGate == nil || !x.VPNGate.Enabled {
 		return
 	}
 	if c, ok := router.ReadVPNGate(); ok && now.Sub(c.FetchedAt) < time.Hour {

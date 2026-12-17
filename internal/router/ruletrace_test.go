@@ -153,7 +153,13 @@ func traceFixture(t *testing.T) (Intent, subscription.Profile, kernel.TargetCapa
 	rule := func(clash, set, target string) subscription.Rule {
 		return subscription.Rule{Match: obj{"clash": clash}, RuleSet: set, Target: target}
 	}
+	// The plan's rules carry their IDs: a disabled one is not composed.
+	plan := func(id string, match obj, target string) subscription.Rule {
+		return subscription.Rule{Match: match, Target: target, ID: id}
+	}
 	p.Rules = []subscription.Rule{
+		plan("music", obj{"domain_suffix": "163.com"}, subscription.Direct),
+		plan("udp", obj{"domain_suffix": "netflix.com", "network": "udp"}, subscription.Reject),
 		rule("DOMAIN-SUFFIX,a.example", "", main),
 		rule("DOMAIN-SUFFIX,b.example", "", main),
 		rule("IP-CIDR,203.0.113.0/24", "", subscription.Reject),
@@ -166,12 +172,6 @@ func traceFixture(t *testing.T) (Intent, subscription.Profile, kernel.TargetCapa
 	i.Enabled = true
 	i.Source = p.Source
 	i.Policy.Devices = []DeviceRule{{"192.168.1.5", subscription.Direct}, {"aa:bb:cc:dd:ee:ff", watch}}
-	off := false
-	i.Policy.Rules = []CustomRule{
-		{ID: "off", Enabled: &off, Rule: subscription.Rule{Match: obj{"domain": "music.163.com"}, Target: subscription.Reject}},
-		{ID: "music", Rule: subscription.Rule{Match: obj{"domain_suffix": "163.com"}, Target: subscription.Direct}},
-		{ID: "udp", Rule: subscription.Rule{Match: obj{"domain_suffix": "netflix.com", "network": "udp"}, Target: subscription.Reject}},
-	}
 	return i, p, kernel.TargetCapabilities{Control: kernel.Controller, TProxy: true, TUN: true}, Network{Method: "tproxy", Resolver: "192.0.2.53"}
 }
 
@@ -206,20 +206,20 @@ func TestTraceFollowsTheCompiledOrder(t *testing.T) {
 	devices := "device#1 source,device#2 source,"
 	quic := "builtin,builtin network,"
 	for _, tt := range []struct{ query, want, target string }{
-		// The custom rules come first; the disabled one is not compiled.
-		{"music.163.com", lan + devices + "builtin,builtin,custom#2 match", subscription.Direct},
+		// The plan's rules come in their order.
+		{"music.163.com", lan + devices + "builtin,builtin,custom#1 match", subscription.Direct},
 		// Plain profile rules that came out alike read as one step; the set the profile names wins.
-		{"www.netflix.com", lan + devices + quic + "custom#2,custom#3 network,rule#1=2,rule#3 resolve,rule#4:Streaming match", "group:watch"},
+		{"www.netflix.com", lan + devices + quic + "custom#1,custom#2 network,rule#3=2,rule#5 resolve,rule#6:Streaming match", "group:watch"},
 		// A moved set reads by its tag.
-		{"x.moved.example", lan + devices + quic + "custom#2,custom#3,rule#1=2,rule#3 resolve,rule#4:Streaming,rule#5:openweir-x match", subscription.Direct},
+		{"x.moved.example", lan + devices + quic + "custom#1,custom#2,rule#3=2,rule#5 resolve,rule#6:Streaming,rule#7:openweir-x match", subscription.Direct},
 		// Mainland names the proxy must carry take the default route just ahead of the mainland lists.
-		{"dl.googleapis.cn", lan + devices + "builtin network,builtin,custom#2,custom#3,rule#1=2,rule#3 resolve,rule#4:Streaming,rule#5:openweir-x,builtin:openweir-cn-proxied match", "group:main"},
-		{"www.baidu.com", lan + devices + "builtin,builtin,custom#2,custom#3,rule#1=2,rule#3 resolve,rule#4:Streaming,rule#5:openweir-x,builtin:openweir-cn-proxied,rule#6:openweir-dns-cn match", subscription.Direct},
-		{"example.org", lan + devices + quic + "custom#2,custom#3,rule#1=2,rule#3 resolve,rule#4:Streaming,rule#5:openweir-x,builtin:openweir-cn-proxied,rule#6:openweir-dns-cn,rule#7:openweir-ip-cn resolve,final match", "group:main"},
+		{"dl.googleapis.cn", lan + devices + "builtin network,builtin,custom#1,custom#2,rule#3=2,rule#5 resolve,rule#6:Streaming,rule#7:openweir-x,builtin:openweir-cn-proxied match", "group:main"},
+		{"www.baidu.com", lan + devices + "builtin,builtin,custom#1,custom#2,rule#3=2,rule#5 resolve,rule#6:Streaming,rule#7:openweir-x,builtin:openweir-cn-proxied,rule#8:openweir-dns-cn match", subscription.Direct},
+		{"example.org", lan + devices + quic + "custom#1,custom#2,rule#3=2,rule#5 resolve,rule#6:Streaming,rule#7:openweir-x,builtin:openweir-cn-proxied,rule#8:openweir-dns-cn,rule#9:openweir-ip-cn resolve,final match", "group:main"},
 		// An address: the private ranges are decided, and so is a set of names.
-		{"203.0.113.9", strings.Repeat("lan,", 8) + devices + quic + "custom#2,custom#3,rule#1=2,rule#3 match", subscription.Reject},
+		{"203.0.113.9", strings.Repeat("lan,", 8) + devices + quic + "custom#1,custom#2,rule#3=2,rule#5 match", subscription.Reject},
 		{"10.0.0.1", "lan match", subscription.Direct},
-		{"114.114.114.114", strings.Repeat("lan,", 8) + devices + "builtin,builtin,custom#2,custom#3,rule#1=3,rule#4:Streaming,rule#5:openweir-x,builtin:openweir-cn-proxied,rule#6:openweir-dns-cn,rule#7:openweir-ip-cn match", subscription.Direct},
+		{"114.114.114.114", strings.Repeat("lan,", 8) + devices + "builtin,builtin,custom#1,custom#2,rule#3=3,rule#6:Streaming,rule#7:openweir-x,builtin:openweir-cn-proxied,rule#8:openweir-dns-cn,rule#9:openweir-ip-cn match", subscription.Direct},
 	} {
 		r, err := traceRules(i, p, c, n, tt.query)
 		if err != nil {
@@ -254,7 +254,7 @@ func TestTraceModesAndBypass(t *testing.T) {
 	i, p, c, n := traceFixture(t)
 	// Global mode proxies everything past the private ranges and direct devices.
 	i.Mode = "global"
-	i.Choices = map[string]map[string]string{p.Source: {Global: p.Nodes[0].ID}}
+	i.Choices = map[string]map[string]string{i.Scope(): {Global: p.Nodes[0].ID}}
 	r, err := traceRules(i, p, c, n, "music.163.com")
 	if err != nil || strings.Join(shape(r), ",") != strings.Repeat("lan resolve,", 8)+"device#1 source,builtin,builtin,final match" || r.Target != Global || r.Mode != "global" {
 		t.Fatal(err, shape(r), r.Target)
@@ -268,7 +268,7 @@ func TestTraceModesAndBypass(t *testing.T) {
 	i.Mode = "smart"
 	n.Bypass = BypassOverseas
 	r, err = traceRules(i, p, c, n, "www.baidu.com")
-	if err != nil || strings.Join(shape(r), ",") != strings.Repeat("lan resolve,", 8)+"device#1 source,device#2 source,builtin network,custom#2,custom#3,builtin:openweir-cn-proxied,rule:openweir-dns-cn match" || r.Target != "group:main" {
+	if err != nil || strings.Join(shape(r), ",") != strings.Repeat("lan resolve,", 8)+"device#1 source,device#2 source,builtin network,builtin:openweir-cn-proxied,rule:openweir-dns-cn match" || r.Target != "group:main" {
 		t.Fatal(err, shape(r), r.Target)
 	}
 	if r, _ = traceRules(i, p, c, n, "example.org"); r.Target != subscription.Direct || r.Steps[r.Matched].Kind != "final" {
@@ -279,7 +279,7 @@ func TestTraceModesAndBypass(t *testing.T) {
 func TestTraceKeepsLongProfilesSmall(t *testing.T) {
 	i, p, c, n := traceFixture(t)
 	p.BinarySets = nil
-	p.Rules = nil
+	p.Rules = p.Rules[:2]
 	for k := range 1200 {
 		line := fmt.Sprintf("DOMAIN-SUFFIX,s%d.example", k)
 		if k%2 == 1 {
@@ -300,9 +300,9 @@ func TestTraceKeepsLongProfilesSmall(t *testing.T) {
 	for _, s := range r.Steps {
 		seen += max(s.Count, 1)
 	}
-	// The private ranges, two device routes, two QUIC rules, two custom rules, the profile's
-	// rules, the mainland names the proxy must carry and MATCH.
-	if want := 8 + 2 + 2 + 2 + len(p.Rules) + 1 + 1; seen != want {
+	// The private ranges, two device routes, two QUIC rules, the rules, the mainland names the
+	// proxy must carry and MATCH.
+	if want := 8 + 2 + 2 + len(p.Rules) + 1 + 1; seen != want {
 		t.Fatal(seen, want)
 	}
 }

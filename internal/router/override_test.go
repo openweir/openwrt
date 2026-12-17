@@ -30,7 +30,7 @@ func TestOverridesMergeAroundTheRoutersOwn(t *testing.T) {
 	if ns := dns["nameserver"].([]any); len(ns) != 1 || ns[0] != "https://dns.example/dns-query" || dns["listen"] == nil {
 		t.Fatal(dns)
 	}
-	i.Policy.Routing = RoutingSubscription
+	i.Policy.PlanID = SubscriptionPlan
 	if rules = toStrings(configForTest(t, i, p, n)["rules"]); !slices.Contains(rules, "DOMAIN,own.example,DIRECT") {
 		t.Fatal(rules)
 	}

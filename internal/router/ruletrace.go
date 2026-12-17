@@ -50,7 +50,6 @@ const maxTraceSteps = 500
 // the network, the selected core's capabilities and the active profile. Direct mode is traced as
 // smart, as a preflight checks it.
 func TraceRules(ctx context.Context, i Intent, query string) (RuleTrace, error) {
-	i = i.effective()
 	if _, _, err := subscription.ParseSetQuery(query); err != nil {
 		return RuleTrace{}, err
 	}
@@ -126,10 +125,8 @@ func traceRules(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n
 	for k, line := range config["rules"].([]string) {
 		o := origins[k]
 		kind, payload, target, v := m.line(line)
-		step := RuleStep{Kind: o.kind, Index: o.index, Rule: line, Target: target, Matched: v.matched, Skipped: v.skipped}
+		step := RuleStep{Kind: o.kind, Index: o.index, ID: o.id, Rule: line, Target: target, Matched: v.matched, Skipped: v.skipped}
 		switch {
-		case o.kind == "custom":
-			step.ID = i.Policy.Rules[o.index-1].ID
 		case kind == "RULE-SET" && o.kind != "device":
 			step.Set = sets.tag(payload)
 		case o.kind == "rule" && o.index > 0 && !v.matched:

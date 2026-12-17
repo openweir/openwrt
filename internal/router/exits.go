@@ -103,12 +103,12 @@ func VPNGateServers(v *VPNGateExit) []exits.Server {
 // addExits adds the plan's exits and networks to a configuration: their outbounds, VPN Gate's group,
 // and their names as rule targets. An exit without its device or list, or a network without its key,
 // is left out; rules to it wait.
-func addExits(i Intent, proxies []obj, groups []obj, available, targets map[string]bool, local map[string]bool, fallback string) ([]obj, []obj) {
+func addExits(plan Plan, proxies []obj, groups []obj, available, targets map[string]bool, fallback string) ([]obj, []obj) {
 	dialer := func(via string) string {
 		if via == "" {
 			return ""
 		}
-		if !available[via] && !local[via] {
+		if !available[via] {
 			via = fallback
 		}
 		if via == subscription.Direct || via == subscription.Reject {
@@ -116,7 +116,7 @@ func addExits(i Intent, proxies []obj, groups []obj, available, targets map[stri
 		}
 		return coreTarget(via)
 	}
-	if x := i.Policy.Exits; x != nil {
+	if x := plan.Exits; x != nil {
 		if w := x.WARP; w != nil && w.Enabled {
 			if a, ok := ReadWARP(); ok {
 				if o := exits.Outbound(a, "exit:warp", dialer(w.Via)); o != nil {
@@ -141,7 +141,7 @@ func addExits(i Intent, proxies []obj, groups []obj, available, targets map[stri
 			}
 		}
 	}
-	for _, m := range i.Policy.Mesh {
+	for _, m := range plan.Mesh {
 		n := exits.Network{ID: m.ID, Name: "mesh:" + m.ID, Kind: m.Kind, Hostname: m.Hostname, Dialer: dialer(m.Via), ControlURL: m.ControlURL, Peers: m.Peers}
 		if m.Kind == exits.KindZeroTier {
 			n.NetworkID = m.Network
@@ -163,6 +163,6 @@ func addExits(i Intent, proxies []obj, groups []obj, available, targets map[stri
 // meshKey names the networks the core runs: the core keeps a replaced network's node alive until it
 // is collected, so a change starts the core again instead of reloading it.
 func meshKey(i Intent) string {
-	b, _ := json.Marshal(i.effective().Policy.Mesh)
+	b, _ := json.Marshal(i.CurrentPlan().Mesh)
 	return string(b)
 }

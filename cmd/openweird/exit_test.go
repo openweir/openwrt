@@ -218,7 +218,10 @@ func TestStatusReportsTheExitOfTheWayOut(t *testing.T) {
 		t.Fatal(*st.Exit, used())
 	}
 
-	if _, err := m.Change(nil, func(i *router.Intent) error { i.Enabled, i.Source = true, "sub"; return nil }); err != nil {
+	if _, err := m.Change(nil, func(i *router.Intent) error {
+		i.Enabled, i.Source, i.Policy.PlanID = true, "sub", router.SubscriptionPlan
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if st := until("running", func(st router.Status) bool { return st.Phase == "running" }); st.Exit != nil {

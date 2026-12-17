@@ -63,6 +63,8 @@ type Rule struct {
 	Match   map[string]any `json:"match"`
 	Target  string         `json:"target"`
 	RuleSet string         `json:"rule_set,omitempty"`
+	// ID is the plan's rule a rule of the router's routing is, for the rule tester.
+	ID string `json:"-"`
 }
 
 // SetTags includes both expanded inline entries and binary multi-set matches.

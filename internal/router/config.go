@@ -62,43 +62,28 @@ type CustomRule struct {
 	subscription.Rule
 }
 
-// Policy holds the plan in use (我的方案) in Groups, Rules, Hidden, Exits and Mesh, and the others in
-// Plans. Routing RoutingSubscription (订阅自带) routes by the subscription's own groups and rules alone.
+// Policy holds the routing plans and the plan in use, and the device routes, which every plan keeps.
 type Policy struct {
 	AutoFailover      *bool        `json:"auto_failover,omitempty"` // unset means on
 	DefaultDirect     bool         `json:"default_direct,omitempty"`
 	RecordConnections *bool        `json:"record_connections,omitempty"`
-	Groups            []LocalGroup `json:"groups,omitempty"`
 	Devices           []DeviceRule `json:"devices,omitempty"`
-	Rules             []CustomRule `json:"rules,omitempty"`
-	Hidden            []string     `json:"hidden_regions,omitempty"`
-	Exits             *Exits       `json:"exits,omitempty"`
-	Mesh              []Mesh       `json:"mesh,omitempty"`
-	Routing           string       `json:"routing,omitempty"`
-	PlanID            string       `json:"plan_id,omitempty"`
-	PlanName          string       `json:"plan_name,omitempty"`
-	Plans             []Plan       `json:"plans,omitempty"`
-	// Override (全局覆写) merges into every subscription's configuration; Overrides by source, into
-	// that subscription's when it routes by its own rules.
+	// PlanID is the plan in use: DefaultPlan, SubscriptionPlan or one of Plans.
+	PlanID string `json:"plan_id,omitempty"`
+	Plans  []Plan `json:"plans,omitempty"`
+	// Layout is planLayout once plans hold the routing whole; older releases kept the plan in use
+	// inline, over the subscription's routing (upgradeIntent).
+	Layout int `json:"layout,omitempty"`
+	// Override (全局覆写) merges into every configuration; Overrides by source, into that
+	// subscription's when it routes by its own rules.
 	Override  string            `json:"override,omitempty"`
 	Overrides map[string]string `json:"overrides,omitempty"`
-	// Upgraded marks the custom rules and groups of an older release moved into the first plan, until
-	// the rules page's note about it is dismissed.
+	// Upgraded marks an older release's custom rules and groups moved into a plan of their own,
+	// until the rules page's note about it is dismissed.
 	Upgraded bool `json:"upgraded,omitempty"`
 }
 
-const RoutingSubscription = "subscription"
-
-// Plan is a plan not in use, kept whole.
-type Plan struct {
-	ID     string       `json:"id"`
-	Name   string       `json:"name,omitempty"`
-	Rules  []CustomRule `json:"rules,omitempty"`
-	Groups []LocalGroup `json:"groups,omitempty"`
-	Hidden []string     `json:"hidden_regions,omitempty"`
-	Exits  *Exits       `json:"exits,omitempty"`
-	Mesh   []Mesh       `json:"mesh,omitempty"`
-}
+const planLayout = 2
 
 // Exits are the chained exits: traffic leaves through Via, a group or node, and then WARP or VPN Gate.
 type Exits struct {
@@ -130,22 +115,26 @@ type Mesh struct {
 	Peers      []string `json:"peers,omitempty"`
 }
 
-// effective is the intent as it routes: 订阅自带 leaves out the plan, and devices sent to one of its
-// groups go through the proxy.
-func (i Intent) effective() Intent {
-	if i.Policy.Routing != RoutingSubscription {
-		return i
-	}
-	p := i.Policy
-	p.Groups, p.Rules, p.Hidden, p.Exits, p.Mesh = nil, nil, nil, nil, nil
-	p.Devices = slices.Clone(p.Devices)
-	for j, d := range p.Devices {
-		if planTarget(d.Target) {
-			p.Devices[j].Target = "@proxy"
+// waits reports a target that may be missing for a while: an exit turned off, a network without
+// its key, or a region without nodes the core can use.
+func waits(s string) bool {
+	return strings.HasPrefix(s, "exit:") || strings.HasPrefix(s, "mesh:") || strings.HasPrefix(s, "region:")
+}
+
+// setsLoaded reports whether the core has every rule set a rule names.
+func setsLoaded(r subscription.Rule, providers map[string]obj, coreSet func(string) string) bool {
+	for _, tag := range r.SetTags() {
+		if _, ok := providers[coreSet(tag)]; !ok {
+			return false
 		}
 	}
-	i.Policy = p
-	return i
+	line, _ := r.Match["clash"].(string)
+	for _, m := range ruleSetRef.FindAllStringSubmatch(line, -1) {
+		if _, ok := providers[coreSet(strings.TrimSpace(m[2]))]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // planTarget reports a target only a plan has: its groups, regions, exits and networks.
@@ -453,6 +442,7 @@ type compiled struct {
 type ruleOrigin struct {
 	kind  string
 	index int
+	id    string // the plan's rule
 }
 
 // Compile writes the core configuration. It is JSON, which the core reads as YAML: the YAML
@@ -463,7 +453,6 @@ func Compile(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Ne
 }
 
 func compile(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Network, secret string) (compiled, error) {
-	i = i.effective()
 	var origins []ruleOrigin
 	config, err := build(i, p, c, n, secret, &origins)
 	if err != nil {
@@ -614,12 +603,6 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 	proxies := []obj{}
 	available := map[string]bool{subscription.Direct: true, subscription.Reject: true}
 	targets := maps.Clone(available)
-	foreign := map[string]bool{}
-	for _, ref := range i.Policy.refs() {
-		if ref.Source != i.Source {
-			foreign[ref.ID] = true
-		}
-	}
 	unsupported := map[string]bool{}
 	for _, node := range p.Nodes {
 		if incompatible(node, c) {
@@ -639,9 +622,7 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 		proxy["name"] = node.ID
 		proxies = append(proxies, proxy)
 		available[node.ID] = true
-		if !foreign[node.ID] {
-			nodes = append(nodes, node.ID)
-		}
+		nodes = append(nodes, node.ID)
 	}
 	if len(nodes) == 0 {
 		return nil, errors.New("no compatible general-purpose nodes on this release")
@@ -655,7 +636,8 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 		}
 		usable := []string{}
 		for _, member := range members {
-			if unsupported[member] {
+			// An exit turned off, a network removed or a region without nodes waits.
+			if unsupported[member] || waits(member) && !available[member] {
 				continue
 			}
 			if !available[member] {
@@ -664,7 +646,11 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			usable = append(usable, member)
 		}
 		if len(usable) == 0 {
-			return Issue{"group", id, "no compatible members on this device"}
+			if !planTarget(id) {
+				return Issue{"group", id, "no compatible members on this device"}
+			}
+			// A plan's group without a member the core can use routes nowhere, as in Mihomo.
+			usable = []string{"COMPATIBLE"}
 		}
 		g := obj{"type": native, "name": id}
 		for _, k := range []string{"url", "interval", "tolerance", "lazy", "timeout", "max-failed-times", "expected-status", "strategy", "disable-udp", "hidden", "icon"} {
@@ -678,7 +664,7 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			}
 		}
 		if native == "select" {
-			saved := i.Choices[i.Source][id]
+			saved := i.Choices[i.Scope()][id]
 			if saved == "" {
 				saved = stringOption(opts, "default")
 			}
@@ -711,12 +697,26 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 		}
 		// Chained nodes still connect through their groups.
 		compiled = chainGroups(p, unsupported)
+	} else {
+		// A region whose nodes this core cannot use has no group.
+		compiled = slices.DeleteFunc(slices.Clone(compiled), func(g subscription.Group) bool {
+			return strings.HasPrefix(g.ID, "region:") && !slices.ContainsFunc(g.Members, func(m string) bool { return !unsupported[m] })
+		})
 	}
 	for _, g := range compiled {
 		if available[g.ID] || g.ID == "" {
 			return nil, errors.New("duplicate group identity")
 		}
 		available[g.ID] = true
+	}
+	// A route to a group the profile no longer has goes through its Proxy group, else the default route.
+	fallback := end
+	if k := slices.IndexFunc(compiled, func(g subscription.Group) bool { return g.ID == proxyGroup || g.Name == "Proxy" }); k >= 0 {
+		fallback = compiled[k].ID
+	}
+	if i.Mode == "smart" && !p.Local {
+		withExits, more := addExits(i.CurrentPlan(), config["proxies"].([]obj), groups, available, targets, fallback)
+		config["proxies"], groups = withExits, more
 	}
 	for _, g := range compiled {
 		if err := addGroup(g.ID, g.Kind, g.Members, g.Options); err != nil {
@@ -726,84 +726,8 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 	if end == "" && len(p.Groups) > 0 {
 		end = p.Groups[0].ID
 	}
-	// A route to a group the profile no longer has goes through its Proxy group, else the default route.
-	fallback := end
-	if k := slices.IndexFunc(compiled, func(g subscription.Group) bool { return g.Name == "Proxy" }); k >= 0 {
-		fallback = compiled[k].ID
-	}
-	if i.Mode == "smart" && i.Policy.Routing != RoutingSubscription {
-		probe := obj{"url": "https://www.gstatic.com/generate_204", "interval": "300s"}
-		lazy := obj{"url": "https://www.gstatic.com/generate_204", "interval": "300s", "lazy": true}
-		// A group for each region the subscription's nodes are in, by their names, but those hidden.
-		names := map[string]string{}
-		for _, node := range p.Nodes {
-			names[node.ID] = node.Name
-		}
-		var regionOrder []string
-		byRegion := map[string][]string{}
-		for _, id := range nodes {
-			if code := regionOf(names[id]); code != "" && !slices.Contains(i.Policy.Hidden, code) {
-				if byRegion[code] == nil {
-					regionOrder = append(regionOrder, code)
-				}
-				byRegion[code] = append(byRegion[code], id)
-			}
-		}
-		for _, code := range regionOrder {
-			if err := addGroup("region:"+code, "urltest", byRegion[code], lazy); err != nil {
-				return nil, err
-			}
-		}
-		local := map[string]bool{}
-		for _, g := range i.Policy.Groups {
-			if available[g.ID] || local[g.ID] {
-				return nil, errors.New("duplicate local group identity")
-			}
-			local[g.ID] = true
-		}
-		withExits, more := addExits(i, config["proxies"].([]obj), groups, available, targets, local, fallback)
-		config["proxies"], groups = withExits, more
-		for _, g := range i.Policy.Groups {
-			var members []string
-			for _, ref := range g.Members {
-				if available[ref.ID] || unsupported[ref.ID] {
-					members = append(members, ref.ID)
-				}
-			}
-			if g.Filter != "" {
-				re, err := regexp.Compile(g.Filter)
-				if err != nil {
-					return nil, errors.New("invalid group name filter")
-				}
-				for _, id := range nodes {
-					if re.MatchString(names[id]) && !slices.Contains(members, id) {
-						members = append(members, id)
-					}
-				}
-			}
-			// Members that are not nodes count where they exist: a hidden region or an exit turned
-			// off leaves the group without them.
-			for _, o := range g.Others {
-				if available[o] || local[o] {
-					members = append(members, o)
-				}
-			}
-			for _, m := range members {
-				if local[m] {
-					available[m] = true
-				}
-			}
-			kind, opts := g.Kind, obj(nil)
-			if kind == "" {
-				kind = "selector"
-			}
-			if kind != "selector" {
-				opts = probe
-			}
-			if err := addGroup(g.ID, kind, members, opts); err != nil {
-				return nil, err
-			}
-		}
+	if !targets[end] && targets[fallback] {
+		end = fallback
 	}
 	config["proxy-groups"] = groups
 	var rules []string
@@ -811,7 +735,7 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 		rules = append(rules, lines...)
 		if origins != nil {
 			for range lines {
-				*origins = append(*origins, ruleOrigin{kind, index})
+				*origins = append(*origins, ruleOrigin{kind: kind, index: index})
 			}
 		}
 	}
@@ -950,17 +874,11 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			}
 			if err == nil {
 				emit(kind, index, line)
+				if r.ID != "" && origins != nil {
+					(*origins)[len(*origins)-1].id = r.ID
+				}
 			}
 			return err
-		}
-		for position, r := range i.Policy.Rules {
-			// A rule to an exit turned off, a network removed or a region without nodes waits.
-			if r.Enabled != nil && !*r.Enabled || planTarget(r.Target) && !targets[r.Target] {
-				continue
-			}
-			if err := addRule(r.Rule, "custom", position+1); err != nil {
-				return nil, err
-			}
 		}
 		// Mainland names the proxy must carry take the default route like foreign names, just
 		// ahead of the first profile rule that would send them out as mainland names, or of the
@@ -991,10 +909,19 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			emit("rule", 0, "RULE-SET,"+dnsDomesticSet+",DIRECT", "RULE-SET,"+domesticIPSet+",DIRECT")
 		default:
 			for position, r := range p.Rules {
+				// A rule to an exit turned off, a network removed, or by a rule set the router does
+				// not have yet, waits.
+				if waits(r.Target) && !targets[r.Target] || !setsLoaded(r, providers, coreSet) {
+					continue
+				}
 				if mainlandRule(r) {
 					placePlay()
 				}
-				if err := addRule(r, "rule", position+1); err != nil {
+				kind := "rule"
+				if r.ID != "" {
+					kind = "custom"
+				}
+				if err := addRule(r, kind, position+1); err != nil {
 					return nil, err
 				}
 			}

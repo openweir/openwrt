@@ -34,21 +34,17 @@ func protectReferences(raw json.RawMessage, i router.Intent) (json.RawMessage, e
 	if choices := i.Choices[source]; len(choices) > 0 {
 		args["choices"], _ = json.Marshal(choices)
 	}
-	for _, g := range i.Policy.Groups {
+	plan := i.CurrentPlan()
+	for _, g := range plan.Groups {
 		for _, r := range g.Members {
 			if r.Source == source {
 				protect(r.ID)
 			}
 		}
 	}
-	if i.Source == source {
+	if i.Source == source && plan.ID == router.SubscriptionPlan {
 		for _, d := range i.Policy.Devices {
 			protect(d.Target)
-		}
-		for _, r := range i.Policy.Rules {
-			if r.Enabled == nil || *r.Enabled {
-				protect(r.Target)
-			}
 		}
 	}
 	values := make([]string, 0, len(ids))

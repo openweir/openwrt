@@ -154,10 +154,11 @@ func (m *Manager) acceptFailover(ctx context.Context, c failoverControl, source 
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if ctx.Err() != nil || m.state.Phase != "running" || !m.state.Intent.Enabled || !m.state.Intent.Policy.Failover() || m.state.Intent.Source != source || m.reviewToken() != token || m.groups[source+"\x00"+g.Tag].State == "pending" {
+	scope := m.state.Intent.Scope()
+	if ctx.Err() != nil || m.state.Phase != "running" || !m.state.Intent.Enabled || !m.state.Intent.Policy.Failover() || m.state.Intent.Source != source || m.reviewToken() != token || m.groups[scope+"\x00"+g.Tag].State == "pending" {
 		return
 	}
-	if _, e := m.chooseLocked(source, g.Tag, target); e == nil {
+	if _, e := m.chooseLocked(scope, g.Tag, target); e == nil {
 		m.log("core", "info", "node_failover_requested")
 	}
 }

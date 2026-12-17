@@ -73,7 +73,8 @@ func runningTest(t *testing.T, f fakeService, limit time.Duration) (*Manager, fu
 	t.Helper()
 	i := initial()
 	i.Enabled = true
-	i.Source = "primary"
+	// The selections these tests make are of the subscription's own groups.
+	i.Source, i.Policy.PlanID = "primary", SubscriptionPlan
 	m := New(&fakeStore{i: i}, f, Timing{limit, 100 * time.Millisecond, 5 * time.Millisecond, time.Second})
 	ctx, end := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -464,7 +465,7 @@ func TestFailedReloadFallsBackToRestart(t *testing.T) {
 // nor keeps a later hot switch from being acknowledged.
 func TestSelectionOfARemovedGroupDoesNotHoldBackOthers(t *testing.T) {
 	i := initial()
-	i.Enabled, i.Source = true, "primary"
+	i.Enabled, i.Source, i.Policy.PlanID = true, "primary", SubscriptionPlan
 	i.Choices = map[string]map[string]string{"primary": {"group:gone": "node:a"}}
 	m := New(&fakeStore{i: i}, fakeService{selectNode: func(context.Context, string, string) error { return nil }}, Timing{time.Second, 100 * time.Millisecond, 5 * time.Millisecond, time.Second})
 	ctx, end := context.WithCancel(context.Background())

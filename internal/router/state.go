@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/openweir/openwrt/internal/atomicfile"
 )
@@ -15,22 +16,26 @@ var ErrNotReady = errors.New("state not ready")
 var ErrSchema = errors.New("unsupported state schema")
 
 type Intent struct {
-	Schema   int                          `json:"schema_version"`
-	Revision uint64                       `json:"revision"`
-	Enabled  bool                         `json:"enabled"`
-	Mode     string                       `json:"mode"`
-	Source   string                       `json:"source,omitempty"`
-	Policy   Policy                       `json:"policy,omitempty"`
-	Choices  map[string]map[string]string `json:"choices,omitempty"`
-	SavedAt  int64                        `json:"saved_at,omitempty"`
+	Schema   int    `json:"schema_version"`
+	Revision uint64 `json:"revision"`
+	Enabled  bool   `json:"enabled"`
+	Mode     string `json:"mode"`
+	Source   string `json:"source,omitempty"`
+	// Pool are the other subscriptions whose nodes route along with the primary's.
+	Pool    []string                     `json:"pool,omitempty"`
+	Policy  Policy                       `json:"policy,omitempty"`
+	Choices map[string]map[string]string `json:"choices,omitempty"`
+	SavedAt int64                        `json:"saved_at,omitempty"`
+
+	legacy *legacyPolicy // an older release's plans, until upgradeIntent moves them
 }
 
-// DefaultPlan is the plan every router starts with, and older releases' custom rules and groups move into.
-const DefaultPlan = "daily"
-
-func initial() Intent { return Intent{Schema: 1, Mode: "smart", Policy: Policy{PlanID: DefaultPlan}} }
+func initial() Intent {
+	return Intent{Schema: 1, Mode: "smart", Policy: Policy{PlanID: DefaultPlan, Layout: planLayout}}
+}
 func (s Intent) clone() Intent {
 	r := s
+	r.Pool = slices.Clone(s.Pool)
 	r.Choices = make(map[string]map[string]string, len(s.Choices))
 	for src, groups := range s.Choices {
 		x := make(map[string]string, len(groups))
@@ -45,7 +50,16 @@ func validMode(mode string) bool { return mode == "smart" || mode == "global" ||
 
 type Disk struct{ Path string }
 
+// Load reads the saved intent, an older release's moved into plans of their own.
 func (s Disk) Load() (Intent, error) {
+	v, e := s.load()
+	if e == nil && v.legacy != nil {
+		v = upgradeIntent(v, Sources(), readRouting())
+	}
+	return v, e
+}
+
+func (s Disk) load() (Intent, error) {
 	b, e := os.ReadFile(s.Path)
 	if e == nil {
 		if v, err := decodeIntent(b); !errors.Is(err, ErrNotReady) {
@@ -83,8 +97,14 @@ func decodeIntent(b []byte) (Intent, error) {
 	if e := json.Unmarshal(b, &v); e != nil || !validMode(v.Mode) {
 		return Intent{}, ErrNotReady
 	}
-	if v.Policy.PlanID == "" {
-		v.Policy.PlanID, v.Policy.Upgraded = DefaultPlan, true
+	if v.Policy.Layout < planLayout {
+		var old struct {
+			Policy legacyPolicy `json:"policy"`
+		}
+		if e := json.Unmarshal(b, &old); e != nil {
+			return Intent{}, ErrNotReady
+		}
+		v.legacy = &old.Policy
 	}
 	return v, nil
 }

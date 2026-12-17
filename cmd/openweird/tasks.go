@@ -70,7 +70,7 @@ func (s *app) task(id string) (any, error) {
 		}
 		stage := "replaced"
 		problem := ""
-		for _, r := range s.m.GroupState(st.Intent.Source) {
+		for _, r := range s.m.GroupState(st.Intent.Scope()) {
 			if r.Revision == rev {
 				stage = r.State
 				problem = r.Error

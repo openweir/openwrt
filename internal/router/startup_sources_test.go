@@ -33,7 +33,7 @@ func TestStartupRechecksReferencedSources(t *testing.T) {
 	saveStartupProfile(t, store, other)
 	i := initial()
 	i.Source = p.Source
-	i.Policy.Groups = []LocalGroup{{ID: "local:group", Members: []NodeRef{{Source: other.Source, ID: other.Nodes[0].ID}}}}
+	i = usePlan(i, Plan{ID: "mine", Groups: []LocalGroup{{ID: "local:group", Name: "Group", Members: []NodeRef{{Source: other.Source, ID: other.Nodes[0].ID}}}}})
 	snapshot := store.SnapshotReader()
 	loaded, err := LoadProfile(i, snapshot)
 	if err != nil {
@@ -72,7 +72,8 @@ func TestStartupRechecksReferencedSources(t *testing.T) {
 	if err := store.Revoke(other.Source); err != nil {
 		t.Fatal(err)
 	}
-	if err := check(); err == nil || compiles != 2 {
+	// The pool loses a revoked subscription's nodes: the configuration is not the one checked.
+	if err := check(); err == nil || compiles != 3 {
 		t.Fatal("revoked foreign source accepted")
 	}
 }
