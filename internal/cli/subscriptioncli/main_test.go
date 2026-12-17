@@ -198,8 +198,6 @@ func TestAccountActions(t *testing.T) {
 			fmt.Fprint(w, `{"name":"Platform"}`)
 		case "GET /api/v1/app/auth-settings/providers":
 			fmt.Fprint(w, `[{"type":"email_password"},{"type":"email_otp","options":{"otpLength":6}}]`)
-		case "GET /api/v1/app/captcha":
-			http.NotFound(w, r)
 		case "POST /api/auth/email-otp/send-verification-otp":
 			fmt.Fprint(w, `{"success":true}`)
 		case "POST /api/auth/sign-in/email":

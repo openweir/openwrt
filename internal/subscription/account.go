@@ -94,8 +94,8 @@ func addMonths(t time.Time, n int) time.Time {
 	return time.Date(year, month, min(t.Day(), last), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
 }
 
-// SignInMethods is how the router can sign in to a provider. Its own clients pass the sign_in
-// captcha, so only a captcha on sending codes rules a method out.
+// SignInMethods is how the router can sign in to a provider. Its own clients pass the captcha for
+// signing in and for a sign-in code, so the provider's captcha settings rule nothing out.
 type SignInMethods struct {
 	Password  bool `json:"password"`
 	Code      bool `json:"code"`
@@ -139,27 +139,11 @@ func (f Fetcher) Methods(ctx context.Context, origin string) (SignInMethods, err
 			}
 		}
 	}
-	r, e = f.request(ctx, http.MethodGet, origin+"/api/v1/app/captcha", nil, "", "", true, 128<<10)
-	if e != nil {
-		return SignInMethods{}, e
-	}
-	var captcha struct{ Scenes []string }
-	if r.status != http.StatusNotFound {
-		if e = statusErr(r); e != nil {
-			return SignInMethods{}, e
-		}
-		if json.Unmarshal(r.body, &captcha) != nil {
-			return SignInMethods{}, errInvalidSignInMethods
-		}
-	}
 	m.Username = enabled["username"]
 	m.Password = enabled["email_password"] || enabled["username"]
-	m.Code = enabled["email_otp"] && !slices.Contains(captcha.Scenes, "send_code")
-	switch {
-	case m.Password || m.Code:
+	m.Code = enabled["email_otp"]
+	if m.Password || m.Code {
 		return m, nil
-	case enabled["email_otp"]:
-		return SignInMethods{}, errCaptchaRequired
 	}
 	return SignInMethods{}, errSignInUnsupported
 }

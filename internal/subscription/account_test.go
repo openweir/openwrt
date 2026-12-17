@@ -65,32 +65,22 @@ func signedAccount(t *testing.T, store *Store, a Account) map[int]string {
 	return ids
 }
 
-func TestSignInMethodsFollowProvidersAndCaptcha(t *testing.T) {
+func TestSignInMethodsFollowProviders(t *testing.T) {
 	for _, tc := range []struct {
-		name, providers, captcha string
-		want                     SignInMethods
-		err                      string
+		name, providers string
+		want            SignInMethods
+		err             string
 	}{
-		{"all", `[{"type":"email_password","options":{"allowSignUp":true}},{"type":"username"},{"type":"email_otp","options":{"otpLength":8}},{"type":"github"}]`, "",
+		{"all", `[{"type":"email_password","options":{"allowSignUp":true}},{"type":"username"},{"type":"email_otp","options":{"otpLength":8}},{"type":"github"}]`,
 			SignInMethods{Password: true, Code: true, Username: true, OTPLength: 8}, ""},
-		// The router's own sign-in passes the sign_in captcha; sending a code does not.
-		{"captcha", `[{"type":"email_password"},{"type":"email_otp"}]`, `{"scenes":["sign_in","send_code"]}`,
-			SignInMethods{Password: true, OTPLength: 6}, ""},
-		{"code behind captcha", `[{"type":"email_otp"},{"type":"passkey"}]`, `{"scenes":["send_code"]}`, SignInMethods{}, "provider_captcha_required"},
-		{"web only", `[{"type":"github"},{"type":"magic_link"}]`, "", SignInMethods{}, "provider_sign_in_unsupported"},
-		{"odd code length", `[{"type":"email_otp","options":{"otpLength":0}}]`, "", SignInMethods{}, "invalid_sign_in_methods"},
-		{"no list", `{"items":[]}`, "", SignInMethods{}, "invalid_sign_in_methods"},
+		{"code only", `[{"type":"email_otp"},{"type":"passkey"}]`, SignInMethods{Code: true, OTPLength: 6}, ""},
+		{"web only", `[{"type":"github"},{"type":"magic_link"}]`, SignInMethods{}, "provider_sign_in_unsupported"},
+		{"odd code length", `[{"type":"email_otp","options":{"otpLength":0}}]`, SignInMethods{}, "invalid_sign_in_methods"},
+		{"no list", `{"items":[]}`, SignInMethods{}, "invalid_sign_in_methods"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host := platformHost(t, map[string]http.HandlerFunc{
 				"GET /api/v1/app/auth-settings/providers": func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.providers) },
-				"GET /api/v1/app/captcha": func(w http.ResponseWriter, r *http.Request) {
-					if tc.captcha == "" {
-						answer(w, 404, `{"code":"NOT_FOUND"}`)
-						return
-					}
-					fmt.Fprint(w, tc.captcha)
-				},
 			})
 			got, err := Fetcher{Client: host.Client()}.Methods(t.Context(), host.URL)
 			if tc.err != "" {
