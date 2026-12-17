@@ -67,6 +67,7 @@ var errRouting = errors.New("routing_unavailable")
 type planEntry struct {
 	ID       string `json:"id"`
 	Name     string `json:"name,omitempty"`
+	Icon     string `json:"icon,omitempty"`
 	Edited   bool   `json:"edited,omitempty"`
 	ReadOnly bool   `json:"read_only,omitempty"`
 	Template int64  `json:"template,omitempty"`
@@ -75,7 +76,7 @@ type planEntry struct {
 }
 
 func entryOf(p router.Plan) planEntry {
-	e := planEntry{ID: p.ID, Name: p.Name, Edited: p.Edited, Template: p.Template}
+	e := planEntry{ID: p.ID, Name: p.Name, Icon: p.Icon, Edited: p.Edited, Template: p.Template}
 	p = p.Editable()
 	e.Rules, e.Groups = len(p.Rules), len(p.RoutedGroups())
 	return e

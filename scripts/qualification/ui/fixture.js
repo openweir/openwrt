@@ -387,7 +387,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 				const entryOf = (p) => {
 					const e = planOf(p.id);
 					const groups = e.groups.length + ['local:Proxy', 'local:Auto'].filter((id) => !e.groups.some((g) => g.id === id)).length;
-					return { id: p.id, ...(p.name ? { name: p.name } : {}), ...(p.edited ? { edited: true } : {}), ...(p.template ? { template: p.template } : {}), rules: e.rules.length, groups };
+					return { id: p.id, ...(p.name ? { name: p.name } : {}), ...(p.icon ? { icon: p.icon } : {}), ...(p.edited ? { edited: true } : {}), ...(p.template ? { template: p.template } : {}), rules: e.rules.length, groups };
 				};
 				const plans = [entryOf(stored('default') || { id: 'default' })];
 				if (saved.source || current === 'subscription') plans.push({ id: 'subscription', read_only: true, rules: ownRules.length, groups: groups.length });

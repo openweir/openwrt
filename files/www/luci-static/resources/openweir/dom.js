@@ -73,6 +73,13 @@ const icons = {
 	external: 'M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6',
 	pencil: 'M4 20h4L19 9l-4-4L4 16z M13 7l4 4',
 	layers: 'M12 3l9 5-9 5-9-5z M3 13l9 5 9-5',
+	pin: 'M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z M12 12.5a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5z',
+	briefcase: 'M4 8h16v11H4z M9 8V5.5h6V8 M4 13h16',
+	plane: 'M21 3L3 10.5l7 2.5 2.5 7z M10 13l11-10',
+	game: 'M7.5 8.5h9a4.5 4.5 0 0 1 4.4 5.4l-.4 1.9a2.6 2.6 0 0 1-4.5 1.2L14 15h-4l-2 2a2.6 2.6 0 0 1-4.5-1.2l-.4-1.9a4.5 4.5 0 0 1 4.4-5.4z M8 11v3 M6.5 12.5h3 M15.5 12h.01 M17.5 13.5h.01',
+	film: 'M4 5h16v14H4z M10 9l5 3-5 3z',
+	book: 'M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5z M5 20.5A2.5 2.5 0 0 0 7.5 23H19v-5',
+	list: 'M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01',
 };
 export function icon(name, size = 16, stroke = 1.8) {
 	const svg = document.createElementNS(svgNS, 'svg');

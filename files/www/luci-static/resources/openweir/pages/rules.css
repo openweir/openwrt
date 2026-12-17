@@ -36,8 +36,59 @@
 .ow button.ow-plan-row:hover {
 	background: var(--ow-recessed);
 }
-.ow button.ow-plan-row[aria-current='true'] {
-	background: var(--ow-brand-tint);
+.ow .ow-plan-item {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+.ow .ow-plan-item > .ow-plan-row {
+	flex: 1;
+	min-width: 0;
+	gap: 10px;
+}
+.ow .ow-plan-check {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 16px;
+	color: var(--ow-brand);
+}
+.ow .ow-plan-icon {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: var(--ow-plan-icon);
+	height: var(--ow-plan-icon);
+	border-radius: calc(var(--ow-plan-icon) * 0.24);
+	color: #fff;
+}
+.ow .ow-plan-icon[data-tint='blue'] { background: var(--ow-tile-blue); }
+.ow .ow-plan-icon[data-tint='green'] { background: var(--ow-tile-green); }
+.ow .ow-plan-icon[data-tint='orange'] { background: var(--ow-tile-orange); }
+.ow .ow-plan-icon[data-tint='red'] { background: var(--ow-tile-red); }
+.ow .ow-plan-icon[data-tint='gray'] { background: var(--ow-tile-gray); }
+.ow .ow-plan-icon[data-tint='indigo'] { background: var(--ow-tile-indigo); }
+.ow .ow-plan-icon[data-tint='cyan'] { background: var(--ow-tile-cyan); }
+.ow .ow-plan-icon[data-tint='pink'] { background: var(--ow-tile-pink); }
+.ow .ow-plan-icon[data-tint='purple'] { background: var(--ow-tile-purple); }
+.ow .ow-plan-icons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.ow button.ow-plan-icon-pick {
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	border-radius: 12px;
+	background: none;
+	box-shadow: inset 0 0 0 2px transparent;
+}
+.ow button.ow-plan-icon-pick[aria-checked='true'] {
+	box-shadow: inset 0 0 0 2px var(--ow-brand);
+}
+.ow .ow-list-head > .ow-plan-add {
+	color: var(--ow-brand);
 }
 .ow .ow-plan-text {
 	display: grid;
@@ -63,9 +114,6 @@
 .ow .ow-plan-note {
 	padding: 0 4px;
 	font-size: 12px;
-}
-.ow .ow-plan-side > .ow-actions {
-	flex-wrap: wrap;
 }
 .ow .ow-plan-main {
 	display: grid;
@@ -101,39 +149,9 @@
 	justify-self: start;
 }
 
-/* 规则: the tester, a search and a target filter in one row; the rules under them. */
+/* 规则: one search that also tests; the rules under it, and 其他流量 on its own. */
 .ow .ow-rules-tab {
 	gap: 10px;
-}
-.ow .ow-rule-tools {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-}
-.ow .ow-rule-tester {
-	display: flex;
-	flex: 1 1 320px;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-}
-.ow .ow-rule-tools > .ow-search {
-	flex: 0 1 200px;
-}
-.ow .ow-rule-tools > select {
-	flex: 0 0 auto;
-	width: 160px;
-	height: 30px;
-	font-size: 13px;
-}
-.ow .ow-hit-banner {
-	align-items: center;
-	gap: 8px;
-}
-.ow .ow-hit-banner > .ow-banner-text {
-	flex: 1;
-	min-width: 0;
 }
 .ow .ow-list-head {
 	display: flex;
@@ -162,7 +180,7 @@
 }
 .ow .ow-rule-row {
 	display: grid;
-	grid-template-columns: 24px minmax(0, 1fr) minmax(120px, 200px) 28px;
+	grid-template-columns: minmax(0, 1fr) minmax(100px, 200px) 14px 28px;
 	align-items: center;
 	gap: 10px;
 	min-height: 52px;
@@ -195,8 +213,92 @@
 	color: var(--ow-subtle);
 	font-size: 12px;
 }
-.ow .ow-rule-row[draggable='true'] .ow-rule-grip {
+.ow .ow-rule-row[draggable='true'] {
 	cursor: grab;
+}
+.ow .ow-rule-chevron {
+	display: grid;
+	place-items: center;
+	color: var(--ow-subtle);
+}
+.ow .ow-rule-target {
+	justify-items: end;
+	text-align: right;
+}
+.ow .ow-rule-row .ow-rule-target {
+	color: var(--ow-subtle);
+}
+.ow .ow-rule-row.is-hit .ow-rule-target {
+	color: var(--ow-link);
+}
+.ow .ow-rule-final .ow-rule-name > .ow-icon {
+	align-self: center;
+	color: var(--ow-subtle);
+}
+.ow .ow-rule-search {
+	width: 100%;
+}
+.ow .ow-rule-result:empty {
+	display: none;
+}
+.ow button.ow-rule-hit {
+	display: grid;
+	grid-template-columns: 16px minmax(0, 1fr) auto 14px;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	min-height: 52px;
+	color: var(--ow-text);
+}
+.ow button.ow-rule-hit > .ow-icon:first-child {
+	color: var(--ow-brand);
+}
+.ow button.ow-rule-hit > strong,
+.ow button.ow-rule-hit .ow-rule-name > strong {
+	color: var(--ow-strong);
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ow button.ow-rule-hit .ow-rule-name {
+	display: grid;
+	gap: 2px;
+}
+.ow .ow-rule-other {
+	margin-top: 2px;
+}
+.ow .ow-target-list {
+	display: grid;
+	gap: 10px;
+	max-height: 320px;
+	overflow: auto;
+}
+.ow .ow-target-group {
+	display: grid;
+	gap: 2px;
+}
+.ow .ow-target-group > h3 {
+	color: var(--ow-subtle);
+	font-size: 12px;
+	font-weight: 600;
+}
+.ow label.ow-target {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+	padding: 0 6px;
+	border-radius: 6px;
+	color: var(--ow-text);
+	font-size: 14px;
+	cursor: pointer;
+}
+.ow label.ow-target:hover {
+	background: var(--ow-recessed);
+}
+.ow label.ow-target:has(input:disabled) {
+	cursor: default;
 }
 .ow button.ow-rule-open,
 .ow span.ow-rule-open {
@@ -597,24 +699,14 @@
 	}
 }
 @container (max-width: 700px) {
-	.ow .ow-rule-tools {
-		flex-wrap: wrap;
-	}
-	.ow .ow-rule-tester {
-		flex-basis: 100%;
-	}
-	.ow .ow-rule-tools > .ow-search {
-		flex: 1 1 auto;
-	}
 	.ow .ow-rule-row {
-		grid-template-columns: 20px minmax(0, 1fr) 28px;
+		grid-template-columns: minmax(0, 1fr) 14px 28px;
 	}
-	.ow .ow-rule-target {
-		grid-column: 2;
+	.ow .ow-rule-row > .ow-rule-target {
+		grid-column: 1;
 		grid-row: 2;
-	}
-	.ow .ow-rules-tab > .ow-list-head > small {
-		display: none;
+		justify-items: start;
+		text-align: left;
 	}
 	.ow .ow-set-facts {
 		grid-template-columns: minmax(0, 1fr);

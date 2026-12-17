@@ -1098,18 +1098,18 @@ async function checkInPlace(browser, base) {
 		// A rule saved after a node was picked elsewhere names the revision now current.
 		await page.evaluate(() => { window.model.saved.revision += 3; });
 		await go(page, '规则');
-		// Tab out of a menu goes on from its button: the plan's ⋯ to the rule test after it.
-		await page.locator('.ow-plan-head').getByRole('button', { name: '方案的更多操作' }).focus();
+		// Tab out of a menu goes on from its button: the default plan's ⋯ to the plan after it.
+		await page.locator('.ow-plan-side').getByRole('button', { name: '「默认方案」的更多操作' }).focus();
 		await page.keyboard.press('Enter');
 		await page.getByRole('menu').waitFor();
 		await page.keyboard.press('Tab');
 		await page.getByRole('menu').waitFor({ state: 'detached' });
-		assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), '测试分流', 'Tab leaves a menu for what follows its button');
+		assert.ok(await page.evaluate(() => document.activeElement.classList.contains('ow-plan-row')), 'Tab leaves a menu for what follows its button');
 		await page.evaluate(() => { window.model.saved.revision += 1; });
-		await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).click();
-		const adding = page.getByRole('dialog', { name: '添加规则' });
+		await page.locator('.ow-page-head').getByRole('button', { name: '新建规则' }).click();
+		const adding = page.getByRole('dialog', { name: '新建规则' });
 		await adding.getByLabel('匹配内容').fill('example.org');
-		await adding.getByRole('button', { name: '添加', exact: true }).click();
+		await adding.getByRole('button', { name: '保存', exact: true }).click();
 		await adding.waitFor({ state: 'detached' });
 		await page.waitForFunction(() => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).rules.some((r) => [r.match?.domain_suffix].flat().includes('example.org')));
 		assert.deepEqual(errors, []);
@@ -1121,10 +1121,10 @@ async function checkInPlace(browser, base) {
 	try {
 		await setup.goto(base + '/#rules');
 		await setup.locator('.ow-rule-row').first().waitFor();
-		await choose(setup, rowMore(setup.locator('.ow-rule-row').first()), '删除…');
+		await choose(setup, setup.locator('.ow-plan-side').getByRole('button', { name: '「日常」的更多操作' }), '删除方案…');
 		const asked = setup.locator('dialog[open]');
 		const described = await asked.getAttribute('aria-describedby');
-		assert.ok(described && /无法找回/.test(await setup.locator('#' + described).textContent()), 'a question is described by what it does');
+		assert.ok(described && /无法恢复/.test(await setup.locator('#' + described).textContent()), 'a question is described by what it does');
 		await setup.keyboard.press('Escape');
 		await setup.goto(base + '/?empty');
 		const flow = setup.getByRole('dialog', { name: '启用全屋代理' });
@@ -1211,48 +1211,65 @@ async function checkRedesign(browser, base) {
 			[{ domain: ['www.baidu.com'], source_ip_cidr: ['192.168.1.31/32'] }, '@reject', 8]);
 		await page.keyboard.press('Escape');
 		await drawer.waitFor({ state: 'hidden' });
-		// The tester names the rule that matched and where it leads; 定位 marks it in the list. A rule
-		// for one device is passed over, as a lookup has no device.
+		// The search tests a website: it names the rule that matched and where it leads, and marks
+		// the rule in the list. A rule for one device is passed over, as a lookup has no device.
 		await go(page, '规则');
-		const test = page.getByRole('searchbox', { name: '测试分流' });
-		await test.fill('www.baidu.com');
-		await test.press('Enter');
-		const hit = page.locator('.ow-hit-banner');
-		await hit.getByText('www.baidu.com 匹配第 7 条「大陆域名」→ 直连', { exact: true }).waitFor();
-		await test.fill('stream.example');
-		await page.getByRole('button', { name: '测试', exact: true }).click();
-		await hit.getByText('stream.example 匹配第 5 条「Streaming」→ 流媒体', { exact: true }).waitFor();
-		await hit.getByRole('button', { name: '定位' }).click();
+		const search = page.getByRole('searchbox', { name: '搜索规则，或输入网址测试分流' });
+		await search.fill('www.baidu.com');
+		const hit = page.locator('.ow-rule-result');
+		await hit.getByText('www.baidu.com 命中第 7 条「大陆域名」', { exact: true }).waitFor();
+		await hit.locator('.ow-rule-target').getByText('直连', { exact: true }).waitFor();
+		await search.fill('stream.example');
+		await hit.getByText('stream.example 命中第 5 条「Streaming」', { exact: true }).waitFor();
 		await page.locator('.ow-rule-row.is-hit').getByText('Streaming', { exact: true }).waitFor();
 		await page.screenshot({ path: path.join(output, 'hit-test-1280.png') });
-		// Adding a rule: what it matches is checked as it is typed, the preview shows the rules it
-		// writes, and the new rule goes first.
-		await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).click();
-		const adding = page.getByRole('dialog', { name: '添加规则' });
+		// A website no rule matches goes to 其他流量; a rule for it, filled in, goes first.
+		await search.fill('unlisted.example');
+		await hit.getByText('unlisted.example 走「其他流量」', { exact: true }).waitFor();
+		await hit.getByRole('button', { name: /^为 unlisted\.example 新建规则/ }).click();
+		const prefilled = page.getByRole('dialog', { name: '新建规则' });
+		assert.equal(await prefilled.getByLabel('匹配内容').inputValue(), 'unlisted.example');
+		await prefilled.getByRole('button', { name: '保存', exact: true }).click();
+		await prefilled.waitFor({ state: 'detached' });
+		assert.deepEqual((await planRules(page))[0].match, { domain_suffix: ['unlisted.example'] });
+		await search.fill('');
+		// A new rule: what it matches is checked as it is typed, the preview shows the rules it
+		// writes, and it goes last, just before 其他流量.
+		await page.locator('.ow-page-head').getByRole('button', { name: '新建规则' }).click();
+		const adding = page.getByRole('dialog', { name: '新建规则' });
 		await placed(adding, viewport, 480);
 		await adding.getByLabel('匹配内容').fill('a b.com');
 		await adding.getByText('「a b.com」不是有效的域名；多个值用逗号分开').waitFor();
-		assert.ok(await adding.getByRole('button', { name: '添加', exact: true }).isDisabled());
+		assert.ok(await adding.getByRole('button', { name: '保存', exact: true }).isDisabled());
 		// A comma for a dot makes a bare top-level domain, which would match every site under it.
 		await adding.getByLabel('匹配内容').fill('openai,com');
 		await adding.getByText(/^「openai」不是完整的域名/).waitFor();
-		assert.ok(await adding.getByRole('button', { name: '添加', exact: true }).isDisabled());
+		assert.ok(await adding.getByRole('button', { name: '保存', exact: true }).isDisabled());
 		await adding.getByLabel('匹配内容').fill('openai.com, chatgpt.com');
-		await adding.getByRole('combobox', { name: '去向' }).selectOption({ label: '流媒体' });
+		await adding.getByRole('combobox', { name: '去往' }).selectOption({ label: '流媒体' });
 		await adding.locator('.ow-preview').getByText('DOMAIN-SUFFIX openai.com → 流媒体\nDOMAIN-SUFFIX chatgpt.com → 流媒体').waitFor();
-		await adding.getByRole('button', { name: '添加', exact: true }).click();
+		await adding.getByRole('button', { name: '保存', exact: true }).click();
 		await adding.waitFor({ state: 'detached' });
-		assert.deepEqual((await planRules(page))[0].match, { domain_suffix: ['openai.com', 'chatgpt.com'] });
-		// A rule's ⋯ turns it off, and deleting asks, in red, as it cannot be had back.
-		const ruleRow = () => page.locator('.ow-rule-table .ow-rule-row').first();
-		await choose(page, rowMore(ruleRow()), '停用');
-		await page.waitForFunction(() => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).rules[0].enabled === false);
-		await ruleRow().getByText('已停用').waitFor();
-		await choose(page, rowMore(ruleRow()), '删除…');
-		const sure = page.getByRole('dialog', { name: '删除规则「openai.com、chatgpt.com」？' });
-		assert.ok(await sure.getByRole('button', { name: '删除', exact: true }).evaluate((el) => el.classList.contains('ow-danger')), 'deleting is red');
-		await sure.getByRole('button', { name: '删除', exact: true }).click();
-		await page.waitForFunction(() => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).rules.length === 8);
+		assert.deepEqual((await planRules(page)).at(-1).match, { domain_suffix: ['openai.com', 'chatgpt.com'] });
+		// A rule's ⋯ copies it, and deletes it at once with 撤销 for five seconds.
+		const lastRule = () => page.locator('.ow-rule-table:not(.ow-rule-other) .ow-rule-row').last();
+		const count = (await planRules(page)).length;
+		const counted = (n) => page.waitForFunction((n) => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).rules.length === n, n);
+		await choose(page, rowMore(lastRule()), '复制规则');
+		await counted(count + 1);
+		await choose(page, rowMore(lastRule()), '删除');
+		await counted(count);
+		await page.locator('.ow-toast').filter({ hasText: '已删除「openai.com、chatgpt.com」' }).getByRole('button', { name: '撤销' }).click();
+		await counted(count + 1);
+		await choose(page, rowMore(lastRule()), '删除');
+		await counted(count);
+		// A rule's details say where it is and change where it goes at once.
+		await page.locator('.ow-rule-table .ow-rule-row').first().locator('.ow-rule-open').click();
+		const detail = page.locator('dialog[open]');
+		await detail.getByText('第 1 条', { exact: true }).waitFor();
+		await detail.getByRole('radio', { name: '流媒体', exact: true }).check();
+		await page.waitForFunction(() => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).rules[0].target === 'local:watch');
+		await detail.getByRole('button', { name: '完成' }).click();
 		// A batch of tests counts up in the panel's head, over a bar, and can be cancelled.
 		await go(page, '首页');
 		const panel = page.getByRole('complementary', { name: '策略组与节点' });
@@ -1685,82 +1702,95 @@ async function checkPlans(browser, base) {
 	const daily = () => page.evaluate(() => window.model.saved.policy.plans.find((p) => p.id === 'daily'));
 	try {
 		await page.goto(base + '/#rules');
-		const side = page.getByRole('complementary', { name: '分流方案' });
+		const side = page.getByRole('complementary', { name: '方案' });
 		const head = page.locator('.ow-plan-head');
-		const more = head.getByRole('button', { name: '方案的更多操作' });
+		const planItem = (name) => side.locator('.ow-plan-item').filter({ has: page.locator('.ow-plan-text > strong', { hasText: new RegExp('^' + name + '$') }) });
+		const planMore = (name) => planItem(name).getByRole('button', { name: '「' + name + '」的更多操作' });
+		const inUse = () => side.locator('.ow-plan-row[aria-current="true"] .ow-plan-text > strong').textContent();
 		await head.getByRole('heading', { name: '日常' }).waitFor();
-		assert.deepEqual(await side.locator('.ow-plan-row strong').allTextContents(), ['默认', '示例服务商 · 标准套餐', '日常'], 'the default, the subscription\'s, then the user\'s');
-		await side.locator('.ow-plan-row[aria-current="true"]').getByText('使用中').waitFor();
+		assert.deepEqual(await side.locator('.ow-plan-row strong').allTextContents(), ['默认方案', '示例服务商 · 标准套餐', '日常'], 'the default, the subscription\'s, then the user\'s');
+		assert.equal(await inUse(), '日常', 'the plan in use is checked');
+		assert.deepEqual(await side.locator('.ow-plan-icon').evaluateAll((els) => els.map((el) => el.dataset.tint)), ['indigo', 'blue', 'gray'],
+			'the default plan\'s shield, the subscription\'s link, a list for a plan with no icon');
 		await side.getByText('默认方案基于 2026-12-15 的分流模板').waitFor();
 		// Once after the upgrade: the old rules became a plan, which is in use.
 		const note = page.locator('.ow-banner').filter({ hasText: '原来的规则已经放进方案「日常」' });
 		await note.getByRole('button', { name: '知道了' }).click();
 		await note.waitFor({ state: 'detached' });
 		assert.equal((await policy()).upgraded, undefined, 'the note shows once');
-		// The rule editor's ways out sit under their heads.
-		await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).click();
-		const adding = page.getByRole('dialog', { name: '添加规则' });
-		const heads = await adding.getByRole('combobox', { name: '去向' }).locator('optgroup').evaluateAll((els) => els.map((el) => el.label));
+		// The new rule form's ways out sit under their heads.
+		await page.locator('.ow-page-head').getByRole('button', { name: '新建规则' }).click();
+		const adding = page.getByRole('dialog', { name: '新建规则' });
+		const heads = await adding.getByRole('combobox', { name: '去往' }).locator('optgroup').evaluateAll((els) => els.map((el) => el.label));
 		assert.deepEqual(heads, ['策略组', '地区', '链式出口'], 'targets under their heads');
 		await page.keyboard.press('Escape');
-		// 检查模板更新 says when the template is the newest.
-		await side.getByRole('button', { name: '检查模板更新' }).click();
+		// 检查模板更新, in the default plan's menu, says when the template is the newest.
+		await choose(page, planMore('默认方案'), '检查模板更新');
 		await side.getByText('分流模板已是最新（2026-12-15）').waitFor();
-		// The default plan follows the template until it is changed; 恢复默认 brings it back.
-		await side.getByRole('button', { name: /^默认/ }).click();
-		await head.getByRole('heading', { name: '默认' }).waitFor();
+		// Choosing a plan uses it. The default plan follows the template until it is changed; 恢复默认
+		// brings it back.
+		await planItem('默认方案').locator('.ow-plan-row').click();
+		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'default');
+		await head.getByRole('heading', { name: '默认方案' }).waitFor();
+		assert.equal(await inUse(), '默认方案');
 		await head.getByText(/跟随分流模板/).waitFor();
-		await page.locator('.ow-rule-table').getByRole('button', { name: /^OpenAI 规则集/ }).waitFor();
-		await page.getByRole('combobox', { name: '其他流量的去向' }).selectOption({ label: 'Proxy' });
+		await page.locator('.ow-rule-table').first().getByRole('button', { name: /^OpenAI 规则集/ }).waitFor();
+		await page.locator('.ow-rule-final .ow-rule-open').click();
+		const fallback = page.getByRole('dialog', { name: '其他流量' });
+		await fallback.getByRole('radio', { name: 'Proxy', exact: true }).check();
 		await page.waitForFunction(() => {
 			const d = window.model.saved.policy.plans.find((p) => p.id === 'default');
 			return d?.edited && d.final === 'local:Proxy' && d.rules.length === 8;
 		});
+		await fallback.getByRole('button', { name: '完成' }).click();
 		await head.getByText(/已修改，不再跟随分流模板/).waitFor();
-		await choose(page, more, '恢复默认…');
+		await choose(page, planMore('默认方案'), '恢复默认…');
 		await page.getByRole('dialog', { name: '恢复默认方案？' }).getByRole('button', { name: '恢复默认' }).click();
 		await page.waitForFunction(() => !window.model.saved.policy.plans.find((p) => p.id === 'default')?.edited);
-		await head.getByRole('button', { name: '使用「默认」' }).click();
-		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'default');
-		await side.locator('.ow-plan-row').filter({ hasText: '默认' }).getByText('使用中').waitFor();
-		// The subscription's own routing is only listed; a copy of it is a plan to change.
-		await side.getByRole('button', { name: /^示例服务商/ }).click();
+		// The subscription's own routing is only listed; 复制 makes it a plan to change.
+		await planItem('示例服务商 · 标准套餐').locator('.ow-plan-row').click();
+		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'subscription');
 		await head.getByText('只读', { exact: true }).waitFor();
 		await head.getByText(/来自订阅「示例服务商 · 标准套餐」，随订阅更新。要修改，请复制一份。/).waitFor();
-		assert.equal(await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).count(), 0, 'no rule is added to the subscription\'s own');
-		await page.locator('.ow-rule-table').getByText('RULE-SET Streaming', { exact: true }).waitFor();
-		await choose(page, more, '复制方案…');
+		assert.equal(await page.locator('.ow-page-head').getByRole('button', { name: '新建规则' }).count(), 0, 'no rule is added to the subscription\'s own');
+		await page.locator('.ow-rule-table').first().getByText('Streaming', { exact: true }).waitFor();
+		await page.locator('.ow-page-head').getByRole('button', { name: '复制', exact: true }).click();
 		const copying = page.getByRole('dialog', { name: '复制方案' });
 		await copying.getByLabel('名称').fill('订阅副本');
+		await copying.getByRole('radio', { name: '飞机' }).click();
 		await copying.getByRole('checkbox', { name: '创建后改用这套方案' }).uncheck();
 		await copying.getByRole('button', { name: '复制', exact: true }).click();
 		await copying.waitFor({ state: 'detached' });
 		let saved = await policy();
 		const copy = saved.plans.find((p) => p.name === '订阅副本');
-		assert.deepEqual([saved.plan_id, copy.rules.length, copy.final], ['default', 4, 'local:watch'], 'the copy waits, with the subscription\'s rules');
+		assert.deepEqual([saved.plan_id, copy.rules.length, copy.final, copy.icon], ['subscription', 4, 'local:watch', 'plane'], 'the copy waits, with the subscription\'s rules and its icon');
 		await head.getByRole('heading', { name: '订阅副本' }).waitFor();
-		// A new plan from the template, used at once; renamed; deleted, which goes back to the default.
-		await side.getByRole('button', { name: '新建方案…' }).click();
+		assert.equal(await planItem('订阅副本').locator('.ow-plan-icon').getAttribute('data-tint'), 'cyan');
+		// A new plan from the template, used at once, with an icon no plan has; renamed with another
+		// icon; deleted, which goes back to the default.
+		await side.getByRole('button', { name: '新建方案' }).click();
 		const naming = page.getByRole('dialog', { name: '新建方案' });
 		assert.equal(await naming.getByLabel('名称').inputValue(), '新方案');
+		assert.equal(await naming.locator('[role="radio"][aria-checked="true"]').getAttribute('aria-label'), '定位针');
 		assert.ok(await naming.getByRole('checkbox', { name: '创建后改用这套方案' }).isChecked());
 		await naming.getByRole('button', { name: '创建' }).click();
 		await naming.waitFor({ state: 'detached' });
 		saved = await policy();
 		const fresh = saved.plans.find((p) => p.id === saved.plan_id);
-		assert.ok(fresh.id.startsWith('plan-') && fresh.name === '新方案' && fresh.rules.length === 8, 'the new plan starts from the template and is in use');
-		await choose(page, more, '重命名…');
-		const renaming = page.getByRole('dialog', { name: '重命名方案' });
+		assert.ok(fresh.id.startsWith('plan-') && fresh.name === '新方案' && fresh.icon === 'pin' && fresh.rules.length === 8, 'the new plan starts from the template and is in use');
+		await choose(page, planMore('新方案'), '重命名和图标…');
+		const renaming = page.getByRole('dialog', { name: '重命名和图标' });
 		await renaming.getByLabel('名称').fill('游戏');
+		await renaming.getByRole('radio', { name: '手柄' }).click();
 		await renaming.getByRole('button', { name: '重命名' }).click();
 		await head.getByRole('heading', { name: '游戏' }).waitFor();
-		await choose(page, more, '删除方案…');
+		assert.equal((await policy()).plans.find((p) => p.name === '游戏').icon, 'game');
+		await choose(page, planMore('游戏'), '删除方案…');
 		const removing = page.getByRole('dialog', { name: '删除「游戏」？' });
 		await removing.getByText(/这是正在使用的方案，删除后改用默认方案/).waitFor();
 		await removing.getByRole('button', { name: '删除', exact: true }).click();
 		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'default' && !window.model.saved.policy.plans.some((p) => p.name === '游戏'));
-		await side.getByRole('button', { name: /^日常/ }).click();
-		await head.getByRole('button', { name: '使用「日常」' }).click();
+		await planItem('日常').locator('.ow-plan-row').click();
 		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'daily');
 		// 策略组: the basics and the services, the regions, the networks and chained exits.
 		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: /^策略组/ }).click();
@@ -1818,8 +1848,8 @@ async function checkPlans(browser, base) {
 		await go(page, '首页');
 		await go(page, '规则');
 		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: /^规则/ }).click();
-		await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).click();
-		const heads2 = await page.getByRole('dialog', { name: '添加规则' }).getByRole('combobox', { name: '去向' }).locator('optgroup').evaluateAll((els) => els.map((el) => el.label));
+		await page.locator('.ow-page-head').getByRole('button', { name: '新建规则' }).click();
+		const heads2 = await page.getByRole('dialog', { name: '新建规则' }).getByRole('combobox', { name: '去往' }).locator('optgroup').evaluateAll((els) => els.map((el) => el.label));
 		assert.deepEqual(heads2, ['策略组', '地区', '组网', '链式出口']);
 		await page.keyboard.press('Escape');
 		assert.deepEqual(errors, []);
@@ -2511,10 +2541,10 @@ try {
 				await page.keyboard.press('Escape');
 			}
 			if (name === '规则') {
-				// The plan's rules in order and 其他流量 last: a long match ends in an ellipsis inside the
-				// list, with the whole of it as its title, and each rule's ⋯ ends its row.
-				const table = page.locator('.ow-rule-table');
-				await table.waitFor();
+				// The plan's rules in order and 其他流量 last, on its own: a long match ends in an ellipsis
+				// inside the list, with the whole of it as its title, and each rule's ⋯ ends its row.
+				const table = page.locator('.ow-rules-tab');
+				await table.locator('.ow-rule-table').first().waitFor();
 				const ruleRows = await table.locator('.ow-rule-row').evaluateAll((rows) => rows.map((row) => {
 					const open = row.querySelector('.ow-rule-open'),
 						name = open.querySelector('strong'),
@@ -2529,20 +2559,22 @@ try {
 				assert.equal(ruleRows.length, 8, 'the plan\'s seven rules, then 其他流量');
 				assert.ok(ruleRows[1].cut && ruleRows.every((row) => !row.overflow && row.inside), 'a long match ends in an ellipsis inside the list');
 				assert.ok(ruleRows.slice(0, 7).every((row) => row.more) && !ruleRows[7].more, 'each rule has its ⋯; 其他流量 has none');
-				// A move that fails to save says so on the line under its rule, which describes the ⋯.
+				// A move, Alt and an arrow, that fails to save says so on the line under its rule, which
+				// describes the ⋯.
 				await page.evaluate(() => { window.model.controls.fail = { policy: 'configuration revision changed' }; });
 				const first = page.locator('.ow-rule-table .ow-rule-row').first();
 				const more = rowMore(first);
-				await choose(page, more, '下移');
+				await first.locator('.ow-rule-open').focus();
+				await page.keyboard.press('Alt+ArrowDown');
 				const moveLine = first.locator('.ow-feedback');
 				await moveLine.filter({ hasText: '配置已被其他操作修改，请刷新后重试' }).waitFor();
 				assert.equal(await moveLine.getAttribute('role'), 'status');
 				assert.equal(await more.getAttribute('aria-describedby'), await moveLine.getAttribute('id'));
 				assert.ok(await page.locator('.ow-alert').isHidden(), 'no alert above the page');
 				await page.evaluate(() => { delete window.model.controls.fail; });
-				// The menu's 上移 is off for the first rule.
+				// A rule's menu: 编辑, 去往, 复制规则 and 删除.
 				await more.click();
-				assert.equal(await page.getByRole('menuitem', { name: '上移' }).getAttribute('aria-disabled'), 'true');
+				assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allTextContents(), ['编辑…', '去往…', '复制规则', '删除']);
 				await page.keyboard.press('Escape');
 				// A rule set's row counts its hits; the mainland list shows by its Chinese name.
 				const setRule = (title) => page.locator('.ow-rule-table .ow-rule-row').filter({ has: page.locator('.ow-rule-name > strong', { hasText: new RegExp('^' + title + '$') }) });
@@ -2551,7 +2583,10 @@ try {
 				assert.equal(await table.getByText(/openweir/).count(), 0, 'no rule set shows by an internal name');
 				// A mainland list's details look a name up in the list by its tag, list the rules that
 				// use it by its Chinese name, and lead to the connections the core reports for it.
-				await choose(page, rowMore(setRule('大陆域名')), '规则集详情…');
+				await setRule('大陆域名').locator('.ow-rule-open').click();
+				const ruleDetail = page.locator('dialog[open]');
+				await ruleDetail.getByText('第 6 条', { exact: true }).waitFor();
+				await ruleDetail.getByRole('button', { name: '规则集详情…' }).click();
 				const chinaDetail = page.getByRole('dialog', { name: '大陆域名' });
 				assert.match(await chinaDetail.locator('.ow-set-facts').innerText(), /来源\s*内置，每周自动更新\s*命中\s*2 次/);
 				await chinaDetail.getByRole('searchbox', { name: '检查是否命中' }).fill('www.baidu.com');

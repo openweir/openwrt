@@ -49,6 +49,15 @@
 	--ow-glass: rgb(246 247 249 / 0.72);
 	--ow-glass-ring: 0 0 0 1px rgb(0 0 0 / 0.07), 0 8px 24px rgb(0 0 0 / 0.08);
 	--ow-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b6e78' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+	--ow-tile-blue: #007aff;
+	--ow-tile-green: #34c759;
+	--ow-tile-orange: #ff9500;
+	--ow-tile-red: #ff3b30;
+	--ow-tile-gray: #8e8e93;
+	--ow-tile-indigo: #5856d6;
+	--ow-tile-cyan: #32ade6;
+	--ow-tile-pink: #ff2d55;
+	--ow-tile-purple: #af52de;
 	--ow-top: 48px;
 	/* What LuCI's header and footer leave of the screen, which app.js measures. */
 	--ow-height: calc(100vh - var(--ow-top));
@@ -68,6 +77,15 @@
 	container-type: inline-size;
 }
 .ow[data-scheme='dark'] {
+	--ow-tile-blue: #0a84ff;
+	--ow-tile-green: #30d158;
+	--ow-tile-orange: #ff9f0a;
+	--ow-tile-red: #ff453a;
+	--ow-tile-gray: #8e8e93;
+	--ow-tile-indigo: #5e5ce6;
+	--ow-tile-cyan: #64d2ff;
+	--ow-tile-pink: #ff375f;
+	--ow-tile-purple: #bf5af2;
 	--ow-focus: #51a2ff;
 	--ow-base: rgb(255 255 255 / 0.04);
 	--ow-recessed: rgb(255 255 255 / 0.06);
@@ -1394,6 +1412,12 @@ body:has(.ow-frame) {
 	border-radius: 50%;
 	background: var(--ow-success);
 	color: #fff;
+}
+.ow .ow-toast > button.ow-toast-undo {
+	width: auto;
+	padding: 0 6px;
+	color: var(--ow-link);
+	font-weight: 600;
 }
 .ow .ow-toast > div {
 	display: grid;

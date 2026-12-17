@@ -13,6 +13,7 @@ import (
 
 var (
 	planID      = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
+	iconName    = regexp.MustCompile("^[a-z0-9-]{1,32}$")
 	meshID      = regexp.MustCompile("^[a-z0-9-]{1,32}$")
 	regionCode  = regexp.MustCompile("^[A-Z]{2}$")
 	hostLabel   = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -44,7 +45,7 @@ func ValidatePolicy(p Policy) error {
 		if total += len(plan.Rules); total > maxTotalRules {
 			return errors.New("policy exceeds router limits")
 		}
-		if !planID.MatchString(plan.ID) || plans[plan.ID] || utf8.RuneCountInString(plan.Name) > 64 {
+		if !planID.MatchString(plan.ID) || plans[plan.ID] || utf8.RuneCountInString(plan.Name) > 64 || plan.Icon != "" && !iconName.MatchString(plan.Icon) {
 			return errors.New("invalid plan")
 		}
 		plans[plan.ID] = true

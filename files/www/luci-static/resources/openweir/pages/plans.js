@@ -37,10 +37,22 @@ function withBuiltins(groups = []) {
 	return [...groups, ...builtins.filter((b) => !groups.some((g) => g.id === b.id))];
 }
 export function planTitle(u, id, entry) {
-	if (id === DEFAULT) return t('默认');
+	if (id === DEFAULT) return t('默认方案');
 	if (id === SUBSCRIPTION) return (u.sources || []).find((s) => s.source === u.status.intent?.source)?.name || t('订阅自带');
 	return entry?.name || id;
 }
+// A plan's icon, as the apps draw it: the default plan's shield, the subscription's link, the user's
+// own, or a list where a plan has none.
+export const planIcons = { pin: ['pin', 'red'], briefcase: ['briefcase', 'blue'], house: ['home', 'orange'], plane: ['plane', 'cyan'],
+	game: ['game', 'purple'], film: ['film', 'pink'], book: ['book', 'green'], globe: ['globe', 'indigo'] };
+const iconNames = { pin: t('定位针'), briefcase: t('公文包'), house: t('房子'), plane: t('飞机'), game: t('手柄'), film: t('影片'), book: t('书'), globe: t('地球') };
+export function planIcon(id, entry, size = 24) {
+	const [name, tint] = id === DEFAULT ? ['shield', 'indigo'] : id === SUBSCRIPTION ? ['link', 'blue'] : planIcons[entry?.icon] || ['list', 'gray'];
+	return h('span', { class: 'ow-plan-icon', 'data-tint': tint, style: `--ow-plan-icon: ${size}px` }, icon(name, Math.round(size * 0.62), 2.2));
+}
+// The icon a new plan suggests: the first one no other plan has.
+const freeIcon = (plans) => Object.keys(planIcons).find((id) => !plans.some((p) => p.icon === id)) || 'pin';
+
 // The plans in the order the list shows them: the default, the subscription's, then the user's.
 export const planOrder = (plans) => [...plans.filter((p) => p.id === DEFAULT), ...plans.filter((p) => p.id === SUBSCRIPTION), ...plans.filter((p) => p.id !== DEFAULT && p.id !== SUBSCRIPTION)];
 
@@ -89,23 +101,19 @@ export async function checkTemplate(u) {
 	await u.refresh();
 }
 
-// The ⋯ of the plan the page shows: use it; new, copy, rename; restore the default; check the
-// template; delete.
-export function planMenu(u, v) {
-	const id = v.id, user = id !== DEFAULT && id !== SUBSCRIPTION;
-	const current = v.current === id;
-	return u.menu(t('方案的更多操作'), () => [
-		[current ? t('正在使用') : t('使用「{name}」', { name: planTitle(u, id, v.entry) }), () => usePlan(u, id), { disabled: current }],
-		'-',
-		[t('新建方案…'), () => nameDialog(u, v, 'new')],
-		[t('复制方案…'), () => nameDialog(u, v, 'duplicate'), (v.plan.rules || []).length > maxRules ? { disabled: true, note: t('规则超过 {n} 条，不能复制', { n: maxRules }) } : {}],
-		[t('重命名…'), () => nameDialog(u, v, 'rename'), { disabled: !user }],
-		[t('恢复默认…'), () => resetPlan(u), { disabled: id !== DEFAULT || !v.entry.edited }],
-		'-',
-		[t('检查模板更新'), () => checkTemplate(u), { disabled: u.memory.template === 'checking' }],
-		'-',
-		[t('删除方案…'), () => removePlan(u, v), { danger: user, disabled: !user }],
-	], { trigger: h('button', { type: 'button', class: 'ow-icon-button ow-sm', 'aria-label': t('方案的更多操作'), 'data-focus-key': 'plan-menu' }, icon('more', 16)) });
+// A plan's menu in the list, as its right-click or ⋯ opens it: copy; rename and its icon; check the
+// template and restore the default; delete. What acts on a plan reads it first.
+export function planMenu(u, v, entry) {
+	const id = entry.id, user = id !== DEFAULT && id !== SUBSCRIPTION;
+	const read = async () => (id === v.id ? v : loadView(u, id));
+	return u.menu(t('「{name}」的更多操作', { name: planTitle(u, id, entry) }), () => [
+		[t('复制方案…'), async () => nameDialog(u, await read(), 'duplicate'), entry.rules > maxRules ? { disabled: true, note: t('规则超过 {n} 条，不能复制', { n: maxRules }) } : {}],
+		user && [t('重命名和图标…'), async () => nameDialog(u, await read(), 'rename')],
+		id === DEFAULT && [t('检查模板更新'), () => checkTemplate(u), { disabled: u.memory.template === 'checking' }],
+		id === DEFAULT && entry.edited && [t('恢复默认…'), () => resetPlan(u), { danger: true }],
+		user && '-',
+		user && [t('删除方案…'), async () => removePlan(u, await read()), { danger: true }],
+	]);
 }
 // A blank plan: every node in Proxy, by hand, the fastest or by region, and the rest through it.
 const blank = () => ({ groups: [{ id: PROXY, name: 'Proxy', kind: 'selector', others: [AUTO, 'region:*', '@direct'], all: true, members: [] },
@@ -118,8 +126,30 @@ export function nameDialog(u, v, mode) {
 	const input = h('input', { required: true, maxlength: 64, placeholder: t('比如：工作、出差'),
 		value: mode === 'rename' ? shown : mode === 'duplicate' ? t('{name} 副本', { name: shown }) : t('新方案') });
 	let base = 'template';
+	let chosen = mode === 'rename' && planIcons[v.entry.icon] ? v.entry.icon : freeIcon(v.plans);
 	const use = h('input', { type: 'checkbox', checked: true });
-	const fields = [field(t('名称'), input)];
+	const icons = h('div', { class: 'ow-plan-icons', role: 'radiogroup', 'aria-label': t('图标') }, ...Object.keys(planIcons).map((id) => {
+		const b = h('button', { type: 'button', role: 'radio', class: 'ow-plan-icon-pick', 'aria-checked': String(id === chosen), 'aria-label': iconNames[id], tabIndex: id === chosen ? 0 : -1 },
+			planIcon('', { icon: id }, 32));
+		b.addEventListener('click', () => {
+			chosen = id;
+			for (const x of icons.children) {
+				x.setAttribute('aria-checked', String(x === b));
+				x.tabIndex = x === b ? 0 : -1;
+			}
+		});
+		return b;
+	}));
+	icons.addEventListener('keydown', (e) => {
+		const all = [...icons.children], at = all.indexOf(document.activeElement);
+		const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+		if (at < 0 || !step) return;
+		e.preventDefault();
+		const next = all[(at + step + all.length) % all.length];
+		next.click();
+		next.focus();
+	});
+	const fields = [field(t('名称'), input), h('div', { class: 'ow-field' }, h('span', {}, t('图标')), icons)];
 	if (mode === 'new') fields.push(h('div', { class: 'ow-field' }, h('span', {}, t('基于')),
 		segment(u, t('基于'), [['template', t('内置分流模板')], ['blank', t('空白方案')]], base, (x) => { base = x; }, { full: true }),
 		h('small', {}, t('空白方案只有 Proxy、Auto 和按地区自动生成的组'))));
@@ -130,9 +160,9 @@ export function nameDialog(u, v, mode) {
 		if (!input.reportValidity()) return;
 		if (taken.has(name)) throw Error(t('已有同名的方案'));
 		if (mode === 'rename') {
-			await u.savePolicy((now) => ({ ...now, plans: (now.plans || []).map((p) => (p.id === v.id ? { ...p, name } : p)) }));
+			await u.savePolicy((now) => ({ ...now, plans: (now.plans || []).map((p) => (p.id === v.id ? { ...p, name, icon: chosen } : p)) }));
 		} else {
-			const plan = { ...(mode === 'duplicate' ? copyOf(v.plan) : base === 'template' ? copyOf(v.template_plan) : blank()), id: newID('plan-'), name };
+			const plan = { ...(mode === 'duplicate' ? copyOf(v.plan) : base === 'template' ? copyOf(v.template_plan) : blank()), id: newID('plan-'), name, icon: chosen };
 			await u.savePolicy((now) => ({ ...now, plans: [...(now.plans || []), plan], plan_id: use.checked ? plan.id : now.plan_id }));
 			u.memory.plan = plan.id;
 		}
@@ -145,7 +175,7 @@ export function nameDialog(u, v, mode) {
 		e.preventDefault();
 		save.click();
 	});
-	const d = u.dialog(mode === 'rename' ? t('重命名方案') : mode === 'duplicate' ? t('复制方案') : t('新建方案'), body,
+	const d = u.dialog(mode === 'rename' ? t('重命名和图标') : mode === 'duplicate' ? t('复制方案') : t('新建方案'), body,
 		{ description: mode === 'duplicate' ? t('复制「{name}」的规则、策略组、链式出口和组网', { name: shown }) : '' });
 	input.select();
 }
@@ -237,6 +267,31 @@ const moved = (list, from, to) => {
 	return next;
 };
 
+// The rules that send traffic to a group, as the rules tab's search finds them by its name.
+function showRules(u, name) {
+	u.memory.ruleQuery = name;
+	u.memory.rulesTab = 'rules';
+	history.replaceState(history.state, '', '#rules/rules');
+	return u.refresh();
+}
+// Deleting a group no rule or group uses takes effect at once; 撤销 puts it back for five seconds.
+async function deleteGroup(u, v, g) {
+	const at = (v.plan.groups || []).indexOf(g);
+	await savePlan(u, v, (p) => {
+		p.groups = p.groups.filter((x) => x.id !== g.id);
+	});
+	await u.refresh();
+	u.toast(t('已删除「{name}」', { name: g.name }), '', { seconds: 5, undo: async () => {
+		const now = await loadView(u, v.id);
+		await savePlan(u, now, (p) => {
+			const next = p.groups.slice();
+			next.splice(Math.min(at, next.length), 0, g);
+			p.groups = next;
+		});
+		await u.refresh();
+	} });
+}
+
 // 策略组: the plan's groups, Proxy and Auto first, then the regions made from the node names; the
 // plan's networks and chained exits beside them. The subscription's own groups are only listed.
 export function groupsTab(u, v, exits) {
@@ -254,20 +309,26 @@ export function groupsTab(u, v, exits) {
 			const g = groups.find((x) => x.id === id);
 			const index = groups.indexOf(g);
 			const uses = usesOf(v, id);
+			const ruled = (v.plan.rules || []).filter((r) => r.target === id).length;
 			const more = u.menu(t('「{name}」的更多操作', { name: g.name }), () => [
 				[t('编辑…'), () => groupDialog(u, v, id)],
+				[t('被 {n} 条规则使用', { n: ruled }), () => showRules(u, g.name), { disabled: !ruled }],
 				'-',
 				[t('上移'), () => saveGroups(moved(groups, index, groups.indexOf(groups.find((x) => x.id === ids[at - 1])))), { disabled: at === 0 }],
 				[t('下移'), () => saveGroups(moved(groups, index, groups.indexOf(groups.find((x) => x.id === ids[at + 1])))), { disabled: at === ids.length - 1 }],
 				'-',
-				[uses ? t('删除（{n} 处在用）', { n: uses }) : t('删除…'), () => u.confirm(t('删除策略组「{name}」？', { name: g.name }), t('删除后无法找回。'), t('删除'),
-					() => saveGroups(groups.filter((x) => x.id !== id))), { danger: !uses, disabled: !!uses || id === PROXY, note: uses ? t('先改掉在用它的规则和策略组') : '' }],
+				[uses ? t('删除（{n} 处在用）', { n: uses }) : t('删除'), () => deleteGroup(u, v, g), { danger: !uses, disabled: !!uses || id === PROXY, note: uses ? t('先改掉在用它的规则和策略组') : '' }],
 			]);
 			more.dataset.focusKey = 'group-more:' + id;
 			const open = h('button', { type: 'button', class: 'ow-group-open-text' }, h('strong', {}, g.name), h('small', {}, groupLine(v, g)));
 			open.addEventListener('click', () => groupDialog(u, v, id));
-			return h('div', { class: 'ow-group-item ow-group-row', draggable: 'true', 'data-index': String(index) },
+			const row = h('div', { class: 'ow-group-item ow-group-row', draggable: 'true', 'data-index': String(index) },
 				h('span', { class: 'ow-rule-grip', 'aria-hidden': 'true' }, icon('grip', 16)), open, more);
+			row.addEventListener('contextmenu', (e) => {
+				e.preventDefault();
+				more.click();
+			});
+			return row;
 		});
 		const list = sortable(u, h('div', { class: 'ow-card ow-group-card' }, ...rows), (from, to) => saveGroups(moved(groups, from, to)));
 		return h('section', { class: 'ow-group-section', 'aria-label': title },

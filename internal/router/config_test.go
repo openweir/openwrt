@@ -728,6 +728,14 @@ func TestLocalGroupPicksItsWay(t *testing.T) {
 	if ValidatePolicy(bad) == nil {
 		t.Fatal("unknown kind accepted")
 	}
+	bad.Plans = []Plan{{ID: "mine", Icon: "plane"}}
+	if ValidatePolicy(bad) != nil {
+		t.Fatal("plan icon rejected")
+	}
+	bad.Plans = []Plan{{ID: "mine", Icon: "Plane!"}}
+	if ValidatePolicy(bad) == nil {
+		t.Fatal("malformed plan icon accepted")
+	}
 	merged, e := LoadProfile(i, profiles{p.Source: p})
 	if e != nil {
 		t.Fatal(e)

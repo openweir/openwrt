@@ -201,16 +201,26 @@ export function mount(root, invoke) {
 			alert.hidden = true;
 		}, linger);
 	};
-	// A light toast for an outcome that needs no place on the page.
-	function toast(title, text = '') {
+	// A light toast for an outcome that needs no place on the page; with undo, a deletion's, its
+	// 撤销 for as long as it shows.
+	function toast(title, text = '', { undo = null, seconds = 2 } = {}) {
 		if (disconnected) return;
 		const close = h('button', { type: 'button', 'aria-label': t('关闭') }, icon('x', 14, 2));
+		const back = undo && h('button', { type: 'button', class: 'ow-link ow-toast-undo' }, t('撤销'));
 		const item = h('div', { class: 'ow-toast' }, h('span', { class: 'ow-toast-icon' }, icon('check', 14, 2.4)),
-			h('div', {}, h('strong', {}, title), text && h('span', {}, text)), close);
+			h('div', {}, h('strong', {}, title), text && h('span', {}, text)), back, close);
 		const remove = () => item.remove();
 		close.addEventListener('click', remove);
+		back?.addEventListener('click', async () => {
+			remove();
+			try {
+				await undo();
+			} catch (e) {
+				if (e.name !== 'AbortError') notify(e.message);
+			}
+		});
 		toasts.append(item);
-		setTimeout(remove, 2000);
+		setTimeout(remove, seconds * 1000);
 	}
 	// What a keyed line shows outlives a re-render of its page, such as the overview's after the
 	// service changed phase, for as long as the alert would show it: the line registered under the
