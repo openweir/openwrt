@@ -946,7 +946,7 @@ export async function rowKit(u, sources) {
             used = plan ? (Number(plan.upload) || 0) + (Number(plan.download) || 0) : 0,
             share = plan?.total > 0 ? Math.min(1, used / plan.total) : 0;
         const updated = when(s.updated_at);
-        const interval = s.kind === 'file' ? '' : s.manual ? t('自动更新已关闭') : Number.isInteger(prefs.update_hours) && prefs.update_hours > 0 ? t('每 {n} 小时自动更新', { n: prefs.update_hours }) : '';
+        const interval = s.kind === 'file' ? '' : Number.isInteger(prefs.update_hours) && prefs.update_hours > 0 ? t('每 {n} 小时自动更新', { n: prefs.update_hours }) : '';
         const failure = s.last_failure && failureMessage(s.last_failure, s.last_provider, s.last_tls);
         const agentLabel = s.kind === 'external' && (s.custom_agent ? t('自定义 UA') : '');
         const facts = [
@@ -1023,7 +1023,6 @@ export async function rowKit(u, sources) {
             !isCurrent && current && [t('和当前订阅一起用'), () => toggleUsed(u, s), { on: together, disabled: !together && (!s.ready || !!s.login_required || !!s.suspended || importing) }],
             s.kind !== 'platform' && [t('编辑…'), () => editSource(u, s), { disabled: importing }],
             s.kind !== 'file' && !pending && (!s.last_failure || renewal) && !s.login_required && [t('立即更新'), runUpdate, { disabled: importing }],
-            s.kind !== 'file' && [t('自动更新'), () => autoUpdate(u, s), { on: !s.manual }],
             s.kind === 'external' && [t('复制订阅链接'), () => copyLink(u, s, rowLine)],
             [t('编辑覆写…'), () => overrideDialog(u, s)],
             s.kind !== 'platform' && '-',
@@ -1130,11 +1129,6 @@ export async function subscriptions(u) {
     };
     else if (u.memory.signin?.open) u.afterRender = () => signIn();
     return body;
-}
-// 自动更新 in a subscription's ⋯: off, it waits for 更新.
-async function autoUpdate(u, s) {
-    await write(u, 'preferences', { source: s.source, preferences: { keep_user_agent: true, user_agent: '', allow_local_fallback: !!s.local_fallback, manual: !s.manual } });
-    await u.refresh();
 }
 // 复制订阅链接: the link carries the provider's credential, so it is read only when asked for.
 async function copyLink(u, s, line) {

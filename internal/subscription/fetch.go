@@ -40,7 +40,8 @@ type Source struct {
 	// Pasted marks a file of share links pasted on the page (导入节点), and Links keeps them, for more.
 	Pasted bool   `json:"pasted,omitempty"`
 	Links  string `json:"links,omitempty"`
-	// Manual turns its automatic updates off (自动更新).
+	// Manual is the switch of a source's own automatic updates from earlier versions; the
+	// schedule follows the router's update_hours alone.
 	Manual bool `json:"manual,omitempty"`
 }
 

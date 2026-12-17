@@ -68,6 +68,19 @@ func TestScheduledRefreshWaitsForFirstManualImport(t *testing.T) {
 	}
 }
 
+// Automatic updates follow the router's schedule alone: a source switched off on its own by an
+// earlier version is due again with the rest.
+func TestScheduledRefreshIgnoresAnEarlierSwitchOfItsOwn(t *testing.T) {
+	now := time.Now().UTC()
+	st := subscription.Status{Kind: "external", Ready: true, Manual: true, UpdatedAt: now.Add(-7 * time.Hour).Format(time.RFC3339)}
+	if !dueForRefresh(st, now, time.Time{}, 6*time.Hour) {
+		t.Fatal("a source switched off on its own was skipped")
+	}
+	if dueForRefresh(st, now, time.Time{}, 0) {
+		t.Fatal("refreshed with automatic updates off")
+	}
+}
+
 // A ready source without an update date, as an update interrupted before its status file left
 // one in an earlier version, is due with automatic updates on, after the usual spacing, so that
 // the refresh dates it again.

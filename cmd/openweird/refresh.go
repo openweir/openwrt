@@ -202,7 +202,7 @@ func transientFailure(code string) bool {
 }
 
 func dueForRefresh(src subscription.Status, now, attempt time.Time, interval time.Duration) bool {
-	if src.Kind == "file" || src.Manual || src.LoginRequired || src.Revoked || src.Suspended || now.Sub(attempt) < 15*time.Minute {
+	if src.Kind == "file" || src.LoginRequired || src.Revoked || src.Suspended || now.Sub(attempt) < 15*time.Minute {
 		return false
 	}
 	// The record's start date also covers manual attempts and daemon restarts. A date after
