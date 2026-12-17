@@ -19,18 +19,64 @@ concurrency:
 # Every job has a timeout of two to three times its usual length, or more where a retried
 # download needs room for its attempts, so a hang fails in minutes instead of GitHub's six hours.
 jobs:
+  # On main, semantic-release's dry run names the next release from the conventional commits since
+  # the newest release tag, or nothing. The GitHub Release job publishes it once every check has
+  # passed. The dry run checks that it may push, so only this job can write.
+  version:
+    name: Next release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      NODE_VERSION: '26.15.0'
+      SEMANTIC_RELEASE: >-
+        semantic-release@26.0.2
+        @semantic-release/exec@8.0.0
+        conventional-changelog-conventionalcommits@10.4.1
+      RELEASERC: |
+        {
+          "branches": ["main"],
+          "tagFormat": "v${version}",
+          "plugins": [
+            ["@semantic-release/commit-analyzer", {"preset": "conventionalcommits", "releaseRules": [
+              {"breaking": true, "release": "major"}, {"type": "revert", "release": false}, {"revert": true, "release": false}]}],
+            ["@semantic-release/exec", {"verifyReleaseCmd": "echo tag=${nextRelease.gitTag} >> \"$GITHUB_OUTPUT\""}]
+          ]
+        }
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - id: next
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          read -r -a packages <<< "$SEMANTIC_RELEASE"
+          npm install --ignore-scripts --no-save --no-package-lock --no-fund --no-audit --prefix "$RUNNER_TEMP/semantic-release" "${packages[@]}"
+          printf '%s' "$RELEASERC" > .releaserc.json
+          "$RUNNER_TEMP/semantic-release/node_modules/.bin/semantic-release" --dry-run
+
   test:
     name: Tests (openweird, scripts, core on loopback)
     runs-on: ubuntu-24.04
+    needs: version
     timeout-minutes: 30
     outputs:
-      release_tag: ${{ steps.release-version.outputs.tag }}
+      release_tag: ${{ needs.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.ref == 'refs/heads/main' && '0' || '1' }}
           persist-credentials: false
 
       - name: Validate the release tag
@@ -39,26 +85,12 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: sh scripts/release/validate-tag.sh "$RELEASE_TAG"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: scripts/release/package-lock.json
-
-      - name: Determine the next release from commit messages
-        id: release-version
-        if: github.ref == 'refs/heads/main'
-        run: |
-          npm --prefix scripts/release ci --ignore-scripts
-          tag="$(node scripts/release/version.mjs)"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
       # Packages of a release carry its version. Any other build is one patch above the latest
       # release, so its install test upgrades from that release.
       - name: Package version
         id: version
         env:
-          RELEASE_TAG: ${{ steps.release-version.outputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
           case "$RELEASE_TAG" in
             v[0-9]*) version="${RELEASE_TAG#v}" ;;
