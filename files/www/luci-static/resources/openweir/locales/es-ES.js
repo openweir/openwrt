@@ -1049,6 +1049,8 @@ export default {
 	"同时使用多个订阅": "Usar varias suscripciones",
 	"在订阅上启用或停用，至少保留一个": "Activa o desactiva cada suscripción; al menos una queda activa",
 	"同时启用多个订阅，节点按地区合并": "Usa varias suscripciones a la vez, con sus nodos combinados por región",
+	"节点按延迟排序": "Ordenar nodos por latencia",
+	"延迟低的在前": "Menor latencia primero",
 	"至少保留一个": "Al menos una queda activa",
 	"信息": "Información",
 	"警告": "Aviso",

@@ -1049,6 +1049,8 @@ export default {
 	"同时使用多个订阅": "Use several subscriptions",
 	"在订阅上启用或停用，至少保留一个": "Turn each subscription on or off; at least one stays on",
 	"同时启用多个订阅，节点按地区合并": "Use several subscriptions at once, their nodes merged by region",
+	"节点按延迟排序": "Sort nodes by latency",
+	"延迟低的在前": "Lowest latency first",
 	"至少保留一个": "At least one stays on",
 	"信息": "Info",
 	"警告": "Warning",

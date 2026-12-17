@@ -1680,14 +1680,12 @@ async function checkSubscriptions(browser, base) {
 		await more.getByRole('button', { name: '导入 1 个节点' }).click();
 		await more.waitFor({ state: 'detached' });
 		await page.waitForFunction(() => window.model.sources.find((s) => s.pasted).links.split('\n').length === 3);
-		// 自动更新 is a switch in the row's ⋯; off, the row says so.
+		// Automatic updates follow the router's own schedule: a row has no switch of its own.
 		const external = sourceRow(page, '外部订阅');
+		await external.getByText(/每 6 小时自动更新/).waitFor();
 		await rowMore(external).click();
-		const auto = page.getByRole('menuitemcheckbox', { name: '自动更新' });
-		assert.equal(await auto.getAttribute('aria-checked'), 'true');
-		await auto.click();
-		await page.waitForFunction(() => window.model.sources[1].manual === true);
-		await external.getByText(/自动更新已关闭/).waitFor();
+		assert.equal(await page.getByRole('menuitemcheckbox', { name: '自动更新' }).count(), 0);
+		await page.keyboard.press('Escape');
 		// 复制订阅链接 copies the link, read only when asked for.
 		await choose(page, rowMore(external), '复制订阅链接');
 		await page.waitForFunction(async () => (await navigator.clipboard.readText()) === 'https://fixture.invalid/current');
@@ -1914,7 +1912,7 @@ async function checkPlans(browser, base) {
 	} finally { await page.close(); }
 }
 // 订阅 › 同时使用多个订阅: on, each usable subscription has its switch and the ones in use say 已启用;
-// one always stays; off, only the first stays in use.
+// one always stays; off, only the first stays in use. 节点按延迟排序 beside it saves on its own.
 async function checkCombine(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	const errors = [];
@@ -1941,6 +1939,28 @@ async function checkCombine(browser, base) {
 		assert.equal(await offline.getByRole('switch', { name: '启用' }).getAttribute('aria-disabled'), 'true', 'the last one in use stays');
 		await page.getByRole('switch', { name: '同时使用多个订阅' }).click();
 		await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="同时使用多个订阅"]')?.getAttribute('aria-checked') === 'false');
+		// 节点按延迟排序 sits beside it, on by default, and is saved on the router alone.
+		const sorted = page.getByRole('switch', { name: '节点按延迟排序' });
+		assert.equal(await sorted.getAttribute('aria-checked'), 'true');
+		await page.getByText('延迟低的在前', { exact: true }).waitFor();
+		await sorted.click();
+		await page.waitForFunction(() => window.model.controls.network?.sort_by_latency === false);
+		assert.deepEqual(Object.keys(await page.evaluate(() => window.model.controls.network)), ['sort_by_latency']);
+		await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="节点按延迟排序"]')?.getAttribute('aria-checked') === 'false');
+		await page.getByRole('switch', { name: '节点按延迟排序' }).click();
+		await page.waitForFunction(() => window.model.controls.network?.sort_by_latency === true);
+		// 订阅自动更新, the one in 设置: off, no subscription tells of an interval.
+		const auto = page.getByRole('switch', { name: '订阅自动更新' });
+		assert.equal(await auto.getAttribute('aria-checked'), 'true');
+		await page.getByText('每 6 小时自动更新', { exact: true }).first().waitFor();
+		await auto.click();
+		await page.waitForFunction(() => window.model.controls.network?.auto_update === false);
+		assert.deepEqual(Object.keys(await page.evaluate(() => window.model.controls.network)), ['auto_update']);
+		await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="订阅自动更新"]')?.getAttribute('aria-checked') === 'false');
+		await page.getByText('只在手动更新时获取', { exact: true }).waitFor();
+		assert.equal(await page.getByText(/每 \d+ 小时自动更新/).count(), 0);
+		await page.getByRole('switch', { name: '订阅自动更新' }).click();
+		await page.waitForFunction(() => window.model.controls.network?.auto_update === true);
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
@@ -1965,6 +1985,8 @@ async function checkBackup(browser, base) {
 		assert.match(file.suggestedFilename(), /^openweir-backup-\d{4}-\d{2}-\d{2}\.json$/);
 		const backup = JSON.parse(await fs.readFile(await file.path(), 'utf8'));
 		assert.equal(backup.format, 'openweir-backup');
+		assert.equal(backup.settings.auto_update, true);
+		assert.ok(backup.subscriptions.every((x) => !('manual' in x)), 'no switch of a subscription\'s own');
 		assert.equal(backup.policy.plans.find((p) => p.id === 'daily').rules.length, 7);
 		assert.ok(backup.subscriptions.every((x) => x.kind === 'external' && !('token' in x)), 'no sign-in in the backup');
 		// A file that is not a backup is named so, and 恢复 waits.
@@ -1977,6 +1999,9 @@ async function checkBackup(browser, base) {
 		// A backup merges: what the router lacks is added, the newer change wins.
 		backup.subscriptions.push({ id: 'src-old', kind: 'external', name: '新订阅', url: 'https://sub.example.org/new' });
 		backup.policy.plans = [{ id: 'plan-b', name: '备份方案' }];
+		// A backup from before 订阅自动更新 was one switch: off, as each subscription's own was.
+		delete backup.settings.auto_update;
+		for (const x of backup.subscriptions) x.manual = true;
 		const [again] = await Promise.all([page.waitForEvent('filechooser'), restoring.getByRole('button', { name: '更换' }).click()]);
 		await again.setFiles({ name: 'openweir-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
 		await restoring.getByText(/4 份订阅、2 套方案/).waitFor();
@@ -1993,6 +2018,7 @@ async function checkBackup(browser, base) {
 		await page.locator('.ow-toast').filter({ hasText: '已从文件恢复' }).waitFor();
 		assert.equal(await page.evaluate(() => window.model.sources.find((s) => s.name === '新订阅')?.kind), 'external', 'a subscription the router lacked is added');
 		assert.ok((await page.evaluate(() => window.model.saved.policy.plans || [])).some((x) => x.id === 'plan-b'), 'a plan the router lacked is added');
+		assert.equal((await page.evaluate(() => window.model.rpc('network_preferences'))).auto_update, false, 'an older backup keeps its subscriptions still');
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
@@ -2188,8 +2214,10 @@ try {
 		await page.getByRole('switch', { name: '订阅自动更新', checked: true }).click();
 		await page.getByRole('switch', { name: '订阅自动更新', checked: false }).waitFor();
 		assert.equal(await hours.count(), 0);
+		assert.equal((await page.evaluate(() => window.model.rpc('network_preferences'))).auto_update, false);
 		await page.getByRole('switch', { name: '订阅自动更新', checked: false }).click();
 		await page.getByRole('spinbutton', { name: '更新间隔（小时）' }).waitFor();
+		assert.equal((await page.evaluate(() => window.model.rpc('network_preferences'))).auto_update, true);
 		assert.equal((await page.evaluate(() => window.model.rpc('network_preferences'))).update_hours, 8);
 		await hours.fill('6');
 		await hours.blur();
@@ -2265,8 +2293,8 @@ try {
 		assert.equal(await power.getAttribute('aria-disabled'), null);
 		assert.ok(await focused(), 'the focus stays on the button once disconnected');
 		assert.equal((await hero.boundingBox()).height, fixed);
-		// Disconnected, the card names the router's own address.
-		await page.locator('.ow-map-line').filter({ hasText: '本机 IP 198.51.100.23 · 全屋流量直连' }).waitFor();
+		// Disconnected, the card names the router's own address and, with no city known, its region.
+		await page.locator('.ow-map-line').filter({ hasText: '本机 IP 198.51.100.23 · 中国 · 全屋流量直连' }).waitFor();
 		// Connecting reads 连接中… with 取消 until the core runs. Pressed from the keyboard, the button
 		// keeps the focus through every redraw.
 		await page.evaluate(() => { window.model.controls.holdStart = true; });
@@ -2767,7 +2795,7 @@ try {
 	await checkPlans(browser, base);
 	await checkCombine(browser, base);
 	await checkBackup(browser, base);
-	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, pasted nodes, overrides, closing and sorting connections, plans, exits, networks, several subscriptions together, backups and diagnostics passed');
+	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, pasted nodes, overrides, closing and sorting connections, plans, exits, networks, several subscriptions together, sorting nodes by latency, backups and diagnostics passed');
 	await checkRealStates(browser, base);
 	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in seven router states: the home fits without scrolling, and no page shows null, undefined or NaN passed');
 } finally {

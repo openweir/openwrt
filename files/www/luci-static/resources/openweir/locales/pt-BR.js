@@ -1049,6 +1049,8 @@ export default {
 	"同时使用多个订阅": "Usar várias assinaturas",
 	"在订阅上启用或停用，至少保留一个": "Ative ou desative cada assinatura; pelo menos uma fica ativa",
 	"同时启用多个订阅，节点按地区合并": "Use várias assinaturas ao mesmo tempo, com os nós reunidos por região",
+	"节点按延迟排序": "Ordenar nós por latência",
+	"延迟低的在前": "Menor latência primeiro",
 	"至少保留一个": "Pelo menos uma fica ativa",
 	"信息": "Info",
 	"警告": "Aviso",

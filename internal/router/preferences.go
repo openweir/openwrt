@@ -21,13 +21,14 @@ const (
 )
 
 type Preferences struct {
-	Latency      LatencySettings `json:"latency"`
-	UpdateHours  int             `json:"update_hours"`
-	Enabled      bool            `json:"enabled"`
-	Method       string          `json:"method"`
-	DNS          bool            `json:"dns"`
-	FailOpen     *bool           `json:"fail_open,omitempty"`
-	RegionBypass *string         `json:"region_bypass,omitempty"`
+	Latency       LatencySettings `json:"latency"`
+	UpdateHours   int             `json:"update_hours"`
+	Enabled       bool            `json:"enabled"`
+	Method        string          `json:"method"`
+	DNS           bool            `json:"dns"`
+	FailOpen      *bool           `json:"fail_open,omitempty"`
+	SortByLatency *bool           `json:"sort_by_latency,omitempty"`
+	RegionBypass  *string         `json:"region_bypass,omitempty"`
 	// BypassCN is the mainland switch of pages from before region_bypass (SettleRegion).
 	BypassCN    *bool    `json:"bypass_cn,omitempty"`
 	DNSDomestic []string `json:"dns_domestic,omitempty"`
@@ -102,7 +103,7 @@ func (p Preferences) AsStored(ctx context.Context) Preferences {
 func (p Preferences) Clone() Preferences {
 	c := p
 	c.DNSDomestic, c.DNSForeign, c.Networks = slices.Clone(p.DNSDomestic), slices.Clone(p.DNSForeign), slices.Clone(p.Networks)
-	for _, f := range []**bool{&c.FailOpen, &c.BypassCN} {
+	for _, f := range []**bool{&c.FailOpen, &c.SortByLatency, &c.BypassCN} {
 		if *f != nil {
 			v := **f
 			*f = &v
@@ -155,6 +156,8 @@ func ReadPreferences(ctx context.Context) (Preferences, error) {
 	p.UpdateHours, _ = strconv.Atoi(uci(ctx, "update_hours"))
 	failOpen := uci(ctx, "fail_open") != "0"
 	p.FailOpen = &failOpen
+	sorted := uci(ctx, "sort_by_latency") != "0"
+	p.SortByLatency = &sorted
 	// Narrows what the firewall hands to the core, so it stays off unless chosen. The mainland
 	// switch is read back for a page from before region_bypass.
 	region := savedRegion(ctx)
@@ -182,6 +185,9 @@ func SavePreferences(ctx context.Context, p Preferences) error {
 	var b strings.Builder
 	if p.FailOpen != nil {
 		b.WriteString("set openweir.main.fail_open='" + bit(*p.FailOpen) + "'\n")
+	}
+	if p.SortByLatency != nil {
+		b.WriteString("set openweir.main.sort_by_latency='" + bit(*p.SortByLatency) + "'\n")
 	}
 	if p.RegionBypass != nil {
 		b.WriteString("set openweir.main.region_bypass='" + *p.RegionBypass + "'\ndelete openweir.main.bypass_cn\n")

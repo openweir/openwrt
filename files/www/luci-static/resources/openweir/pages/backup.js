@@ -5,7 +5,7 @@ import { write, sourceURL, importSource, importLater, ids } from './sources.js';
 const FORMAT = 'openweir-backup';
 const VERSION = 1;
 // What of the network settings a backup carries; the LAN networks and the capture method stay the router's.
-const settingKeys = ['dns', 'dns_domestic', 'dns_foreign', 'region_bypass', 'fail_open', 'update_hours', 'enabled'];
+const settingKeys = ['dns', 'dns_domestic', 'dns_foreign', 'region_bypass', 'fail_open', 'sort_by_latency', 'update_hours', 'enabled'];
 const policyKeys = ['default_direct', 'auto_failover', 'record_connections', 'devices', 'plan_id', 'plans', 'layout', 'override', 'overrides'];
 // What an older release's backup held of its plans, beside them.
 const legacyKeys = ['routing', 'plan_name', 'rules', 'groups', 'hidden_regions', 'exits', 'mesh'];

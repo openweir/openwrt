@@ -207,6 +207,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 		region_bypass: 'off',
 		bypass_cn: false,
 		ipv6: false,
+		sort_by_latency: true,
 		update_hours: 6,
 		enabled: false,
 		networks: ['lan'],

@@ -837,7 +837,21 @@ function combineSwitch(u) {
     b.setAttribute('aria-checked', String(on));
     b.setAttribute('aria-label', t('同时使用多个订阅'));
     b.dataset.focusKey = 'combine';
-    return u.h('div', { class: 'ow-list ow-combine' }, kv(t('同时使用多个订阅'), on ? t('在订阅上启用或停用，至少保留一个') : t('同时启用多个订阅，节点按地区合并'), b));
+    return kv(t('同时使用多个订阅'), on ? t('在订阅上启用或停用，至少保留一个') : t('同时启用多个订阅，节点按地区合并'), b);
+}
+// 节点按延迟排序: a region's nodes on the home page, fastest first and unmeasured last, as the apps list them.
+function sortSwitch(u, prefs) {
+    const on = prefs.sort_by_latency !== false;
+    const b = u.button('', async () => {
+        await u.run('save_network', { args: { sort_by_latency: !on } });
+        await u.refresh();
+    }, 'ow-switch');
+    b.setAttribute('role', 'switch');
+    b.setAttribute('aria-checked', String(on));
+    b.setAttribute('aria-label', t('节点按延迟排序'));
+    b.dataset.focusKey = 'sort-latency';
+    const row = kv(t('节点按延迟排序'), t('延迟低的在前'), b);
+    return [row, u.feedback(row, 'sort-latency')];
 }
 // The rows of subscriptions the 订阅 and 账号 pages share: each row's state, line and actions, and
 // 全部更新 over the rows given.
@@ -1047,7 +1061,7 @@ export async function rowKit(u, sources) {
     }
     // A provider's plans sit under the account; the plan's own name is what follows the provider's.
     const planName = (s) => (s.kind === 'platform' && s.name?.includes(' · ') ? s.name.slice(s.name.indexOf(' · ') + 3) : s.name || untitled);
-    return { sourceRow, updateMany, updateAll, allBanner, planName, canRefresh };
+    return { sourceRow, updateMany, updateAll, allBanner, planName, canRefresh, prefs };
 }
 // 订阅: each provider account with its subscriptions, then links, files and pasted nodes, each under
 // its head, and the overrides.
@@ -1103,7 +1117,7 @@ export async function subscriptions(u) {
         kit.allBanner,
         u.feedback(toolbar, 'update-all'),
         slot,
-        live.length > 1 && combineSwitch(u),
+        live.length > 0 && u.h('div', { class: 'ow-list ow-combine' }, live.length > 1 && combineSwitch(u), ...sortSwitch(u, kit.prefs)),
         empty || u.h('div', { class: 'ow-source-groups' }, ...groups),
     );
     // #subscriptions/link opens the link import, as the sign-in's 「从链接导入…」 does;

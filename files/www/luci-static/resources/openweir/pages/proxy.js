@@ -105,6 +105,12 @@ export function groupPanel(ui, cat, net, changed) {
 		}
 		return best;
 	};
+	// 节点按延迟排序: fastest first, what has no latency yet last.
+	const byLatency = (ids) => {
+		if (!net.sorted) return ids;
+		const ms = (id) => sample(route(id).at(-1))?.latency?.delay_ms || Infinity;
+		return [...ids].sort((a, b) => ms(a) - ms(b) || 0);
+	};
 	const canMeasure = () => direct || ui.status.phase === 'running';
 	const measurable = (id) => {
 		const end = route(id).at(-1);
@@ -253,6 +259,7 @@ export function groupPanel(ui, cat, net, changed) {
 		for (const r of rows.values()) {
 			r.own = r.nodes.length > 0;
 			if (!r.own) r.nodes = [...data.get(r.via).members];
+			r.nodes = byLatency(r.nodes);
 		}
 		let regions = [...rows.values()];
 		regions = [...regions.filter((r) => r.code !== OTHER), ...regions.filter((r) => r.code === OTHER)];
@@ -434,7 +441,7 @@ export function groupPanel(ui, cat, net, changed) {
 	// Global mode lists the nodes on their own: what is chosen here carries all traffic.
 	function globalBlock() {
 		const g = { id: '@global', name: t('全局'), kind: 'selector', members: nodes.map((n) => n.id) };
-		const ids = g.members.filter((id) => matches(label(id) + ' ' + (place(id)?.name || '') + ' ' + (data.get(id)?.protocol || '')));
+		const ids = byLatency(g.members.filter((id) => matches(label(id) + ' ' + (place(id)?.name || '') + ' ' + (data.get(id)?.protocol || ''))));
 		if (!ids.length) return null;
 		const r = { own: true, nodes: ids };
 		const block = h('section', { class: 'ow-group is-open ow-global', 'aria-label': g.name }, failure(g) || '', ...ids.map((id) => nodeRow(g, r, id)));
