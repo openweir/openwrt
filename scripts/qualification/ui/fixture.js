@@ -241,6 +241,8 @@ export function fixture(empty = false, preparing = false, state = '') {
 	const scopeOf = (id) => (id === 'subscription' ? saved.source : 'plan:' + id);
 	// The plan's groups over the nodes, then a group for each region the nodes are in, 其他 (ZZ) last (compose).
 	const regionCodes = { 香港: 'HK', 日本: 'JP', 美国: 'US', 新加坡: 'SG' };
+	// Region group names as the router composes them with LuCI following the browser (router regions.go).
+	const regionNames = { HK: '香港', JP: '日本', US: '美国', SG: '新加坡', ZZ: '其他地区' };
 	const allNodes = nodes;
 	// Each selector also holds, after its own, the nodes of its members that pick by themselves among
 	// one region's nodes and nothing else (router regions.go spreadRegions).
@@ -266,6 +268,17 @@ export function fixture(empty = false, preparing = false, state = '') {
 			(by[code] ||= []).push(n.id);
 		}
 		if (by.ZZ) regions.push('ZZ');
+		const taken = new Set([...nodes.map((n) => n.name), ...all.map((g) => g.name)]);
+		const regionName = (code) => {
+			let name = regionNames[code];
+			if (taken.has(name)) {
+				const coded = name + ' (' + code + ')';
+				name = coded;
+				for (let i = 2; taken.has(name); i++) name = coded + ' ' + i;
+			}
+			taken.add(name);
+			return name;
+		};
 		return spread([...all.map((g) => {
 			const members = [];
 			const add = (x) => members.includes(x) || members.push(x);
@@ -281,7 +294,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 				for (const n of nodes) if ((g.all || match.test(n.name)) && !(exclude && exclude.test(n.name))) add(n.id);
 			}
 			return { id: g.id, name: g.name, kind: g.kind || 'selector', members, ...(g.hidden ? { hidden: true } : {}) };
-		}), ...regions.map((c) => ({ id: 'region:' + c, name: c, kind: 'urltest', members: by[c] }))], nodes);
+		}), ...regions.map((c) => ({ id: 'region:' + c, name: regionName(c), kind: 'urltest', members: by[c] }))], nodes);
 	};
 	const methodOf = (r) => r.method === 'url' ? 'connect' : r.method || prefs.latency.method;
 	const fastest = (group, region) => {

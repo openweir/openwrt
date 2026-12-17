@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/subscription"
 )
 
@@ -76,14 +77,7 @@ func TestRegionGroups(t *testing.T) {
 	}
 	for _, tc := range table.Regions {
 		t.Run(tc.Name, func(t *testing.T) {
-			var links []string
-			for i, name := range tc.Nodes {
-				links = append(links, fmt.Sprintf("http://127.0.0.1:%d#%s", 3210+i, name))
-			}
-			p, err := subscription.Parse("alpha", []byte(strings.Join(links, "\n")))
-			if err != nil || len(p.Nodes) != len(tc.Nodes) {
-				t.Fatal(err, p.Nodes)
-			}
+			p := parseNodes(t, tc.Nodes)
 			names := map[string]string{}
 			for _, n := range p.Nodes {
 				names[n.ID] = n.Name
@@ -104,7 +98,7 @@ func TestRegionGroups(t *testing.T) {
 			if !maps.EqualFunc(got, tc.Want, slices.Equal[[]string]) {
 				t.Errorf("region groups = %v, want %v", got, tc.Want)
 			}
-			if i := slices.Index(order, otherRegion); i >= 0 && i != len(order)-1 {
+			if i := slices.Index(order, exitplace.Other); i >= 0 && i != len(order)-1 {
 				t.Errorf("其他 is not the last region group: %v", order)
 			}
 			var offered []string
@@ -157,5 +151,59 @@ func TestSelectorsHoldTheNodesOfTheirRegionGroups(t *testing.T) {
 	}
 	if !slices.Equal(composed.Groups[1].Members, p.Groups[1].Members) || !slices.Equal(composed.Groups[2].Members, p.Groups[2].Members) {
 		t.Fatalf("groups = %v", composed.Groups)
+	}
+}
+
+// parseNodes is a subscription of http nodes with these names.
+func parseNodes(t *testing.T, names []string) subscription.Profile {
+	t.Helper()
+	var y strings.Builder
+	y.WriteString("proxies:\n")
+	for i, name := range names {
+		fmt.Fprintf(&y, "  - {name: %q, type: http, server: n%d.example, port: 80}\n", name, i)
+	}
+	p, err := subscription.Parse("alpha", []byte(y.String()))
+	if err != nil || len(p.Nodes) != len(names) {
+		t.Fatal(err, p.Nodes)
+	}
+	return p
+}
+
+func TestRegionNames(t *testing.T) {
+	raw, err := os.ReadFile("testdata/region-members.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Names []struct {
+			Name   string            `json:"name"`
+			Locale string            `json:"locale"`
+			Groups []string          `json:"groups"`
+			Nodes  []string          `json:"nodes"`
+			Want   map[string]string `json:"want"`
+		} `json:"names"`
+	}
+	if err := json.Unmarshal(raw, &table); err != nil {
+		t.Fatal(err)
+	}
+	defer func(saved func() string) { groupLocale = saved }(groupLocale)
+	for _, tc := range table.Names {
+		t.Run(tc.Name, func(t *testing.T) {
+			groupLocale = func() string { return tc.Locale }
+			plan := Plan{ID: "mine"}
+			for i, name := range tc.Groups {
+				plan.Groups = append(plan.Groups, LocalGroup{ID: fmt.Sprintf("local:g%d", i), Name: name, Kind: "selector", Members: []NodeRef{}})
+			}
+			composed := compose(usePlan(Intent{}, plan), parseNodes(t, tc.Nodes), nil, subscription.Routing{})
+			got := map[string]string{}
+			for _, g := range composed.Groups {
+				if code, ok := strings.CutPrefix(g.ID, "region:"); ok {
+					got[code] = g.Name
+				}
+			}
+			if !maps.Equal(got, tc.Want) {
+				t.Errorf("region groups = %v, want %v", got, tc.Want)
+			}
+		})
 	}
 }

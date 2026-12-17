@@ -85,5 +85,45 @@
       "nodes": ["香港 01", "日本 02"],
       "want": {"HK": ["香港 01"], "JP": ["日本 02"]}
     }
+  ],
+  "names_comment": "Region group names: the region's name in the locale the configuration is composed in, with no flag. When a node or another group already has that name, the region's code follows it in parentheses, as 日本 (JP), then a number while that is taken too, as 日本 (JP) 2. groups are the names of the plan's own groups; want maps a region to its group's name.",
+  "names": [
+    {
+      "name": "a region group has the region's name in the locale",
+      "locale": "zh-CN",
+      "nodes": ["香港 01", "美国 02", "Mars 1"],
+      "want": {"HK": "香港", "US": "美国", "ZZ": "其他地区"}
+    },
+    {
+      "name": "in English",
+      "locale": "en-US",
+      "nodes": ["香港 01", "Mars 1"],
+      "want": {"HK": "Hong Kong", "ZZ": "Other regions"}
+    },
+    {
+      "name": "in traditional Chinese",
+      "locale": "zh-TW",
+      "nodes": ["美国 01", "Mars 1"],
+      "want": {"US": "美國", "ZZ": "其他地區"}
+    },
+    {
+      "name": "a node with the region's name makes the group add the code",
+      "locale": "zh-CN",
+      "nodes": ["日本", "香港 01"],
+      "want": {"JP": "日本 (JP)", "HK": "香港"}
+    },
+    {
+      "name": "then a number",
+      "locale": "zh-CN",
+      "nodes": ["日本", "日本 (JP)"],
+      "want": {"JP": "日本 (JP) 2"}
+    },
+    {
+      "name": "a group with the region's name keeps it",
+      "locale": "zh-CN",
+      "groups": ["香港"],
+      "nodes": ["香港 01"],
+      "want": {"HK": "香港 (HK)"}
+    }
   ]
 }
