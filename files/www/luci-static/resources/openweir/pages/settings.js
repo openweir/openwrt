@@ -1,6 +1,7 @@
 import { h, icon, kv, segment, day, say, hush, diagnosticMessage } from '../dom.js';
 import { kernelStorage, kernelSummary, kernelVersion, watchKernel } from './versions.js';
 import { backupDialog, restoreDialog, exportDiagnostics } from './backup.js';
+import { autoUpdate } from './sources.js';
 import { firewallName, firewallDetails, environmentNeeds, environmentRows, environmentReady } from './environment.js';
 import { t, tc } from '../i18n.js';
 
@@ -82,8 +83,8 @@ export async function settings(ui) {
 		lined(kv(t('诊断信息'), t('日志、配置和运行环境打包成一个文件，去掉密钥和订阅链接'), exporter), 'diagnostics'),
 	);
 	const updateGroup = group(tc('section', '更新'),
-		lined(kv(t('订阅自动更新'), prefs.update_hours > 0 ? updateInterval(ui, prefs.update_hours, saveP) : t('只在手动更新时获取'),
-			toggle(ui, t('订阅自动更新'), prefs.update_hours > 0, (on) => saveP({ update_hours: on ? ui.memory.updateHours || 6 : 0 })))),
+		lined(kv(t('订阅自动更新'), prefs.auto_update === true ? updateInterval(ui, prefs.update_hours > 0 ? prefs.update_hours : 6, saveP) : t('只在手动更新时获取'),
+			toggle(ui, t('订阅自动更新'), prefs.auto_update === true, (on) => saveP(autoUpdate(prefs, on))))),
 		kvOf(t('OpenWeir 插件'), ...pluginUpdate(ui)),
 		kvOf(...kernelSummary(ui, kernel, kernelUpdates)),
 		kvOf(t('内核存储位置'), ...kernelStorage(ui, kernel, kernelUpdates, segment)),
@@ -279,7 +280,6 @@ function pluginUpdate(ui) {
 // Hours between automatic subscription refreshes, typed by the user (1–720), in the row's note. A
 // value out of range or a failed save is reported on the line under it.
 function updateInterval(ui, hours, saveP) {
-	ui.memory.updateHours = hours;
 	const line = ui.feedback();
 	const input = h('input', {
 		type: 'number', min: 1, max: 720, step: 1, inputmode: 'numeric', value: hours,
@@ -295,7 +295,6 @@ function updateInterval(ui, hours, saveP) {
 		}
 		if (value === hours) return;
 		try {
-			ui.memory.updateHours = value;
 			await saveP({ update_hours: value });
 		} catch (e) {
 			if (e.name !== 'AbortError') say(line, diagnosticMessage(e.message));

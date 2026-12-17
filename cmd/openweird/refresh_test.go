@@ -81,6 +81,24 @@ func TestScheduledRefreshIgnoresAnEarlierSwitchOfItsOwn(t *testing.T) {
 	}
 }
 
+// 订阅自动更新 decides whether anything updates on its own; update_hours only how often.
+func TestScheduledRefreshFollowsTheAutoUpdateSwitch(t *testing.T) {
+	on, off := true, false
+	for _, c := range []struct {
+		prefs router.Preferences
+		want  time.Duration
+	}{
+		{router.Preferences{UpdateHours: 6, AutoUpdate: &on}, 6 * time.Hour},
+		{router.Preferences{UpdateHours: 24, AutoUpdate: &on}, 24 * time.Hour},
+		{router.Preferences{UpdateHours: 6, AutoUpdate: &off}, 0},
+		{router.Preferences{UpdateHours: 6}, 0},
+	} {
+		if got := refreshInterval(c.prefs); got != c.want {
+			t.Fatalf("%+v: %v, want %v", c.prefs, got, c.want)
+		}
+	}
+}
+
 // A ready source without an update date, as an update interrupted before its status file left
 // one in an earlier version, is due with automatic updates on, after the usual spacing, so that
 // the refresh dates it again.

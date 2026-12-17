@@ -839,6 +839,21 @@ function combineSwitch(u) {
     b.dataset.focusKey = 'combine';
     return kv(t('同时使用多个订阅'), on ? t('在订阅上启用或停用，至少保留一个') : t('同时启用多个订阅，节点按地区合并'), b);
 }
+// 订阅自动更新, as in 设置: every subscription on the router's one interval.
+export const autoUpdate = (prefs, on) => (on && !(prefs.update_hours > 0) ? { auto_update: true, update_hours: 6 } : { auto_update: on });
+function autoSwitch(u, prefs) {
+    const on = prefs.auto_update === true;
+    const b = u.button('', async () => {
+        await u.run('save_network', { args: autoUpdate(prefs, !on) });
+        await u.refresh();
+    }, 'ow-switch');
+    b.setAttribute('role', 'switch');
+    b.setAttribute('aria-checked', String(on));
+    b.setAttribute('aria-label', t('订阅自动更新'));
+    b.dataset.focusKey = 'auto-update';
+    const row = kv(t('订阅自动更新'), on ? t('每 {n} 小时自动更新', { n: prefs.update_hours }) : t('只在手动更新时获取'), b);
+    return [row, u.feedback(row, 'auto-update')];
+}
 // 节点按延迟排序: a region's nodes on the home page, fastest first and unmeasured last, as the apps list them.
 function sortSwitch(u, prefs) {
     const on = prefs.sort_by_latency !== false;
@@ -946,7 +961,7 @@ export async function rowKit(u, sources) {
             used = plan ? (Number(plan.upload) || 0) + (Number(plan.download) || 0) : 0,
             share = plan?.total > 0 ? Math.min(1, used / plan.total) : 0;
         const updated = when(s.updated_at);
-        const interval = s.kind === 'file' ? '' : Number.isInteger(prefs.update_hours) && prefs.update_hours > 0 ? t('每 {n} 小时自动更新', { n: prefs.update_hours }) : '';
+        const interval = s.kind === 'file' || prefs.auto_update !== true ? '' : Number.isInteger(prefs.update_hours) && prefs.update_hours > 0 ? t('每 {n} 小时自动更新', { n: prefs.update_hours }) : '';
         const failure = s.last_failure && failureMessage(s.last_failure, s.last_provider, s.last_tls);
         const agentLabel = s.kind === 'external' && (s.custom_agent ? t('自定义 UA') : '');
         const facts = [
@@ -1116,7 +1131,7 @@ export async function subscriptions(u) {
         kit.allBanner,
         u.feedback(toolbar, 'update-all'),
         slot,
-        live.length > 0 && u.h('div', { class: 'ow-list ow-combine' }, live.length > 1 && combineSwitch(u), ...sortSwitch(u, kit.prefs)),
+        live.length > 0 && u.h('div', { class: 'ow-list ow-combine' }, live.length > 1 && combineSwitch(u), ...autoSwitch(u, kit.prefs), ...sortSwitch(u, kit.prefs)),
         empty || u.h('div', { class: 'ow-source-groups' }, ...groups),
     );
     // #subscriptions/link opens the link import, as the sign-in's 「从链接导入…」 does;

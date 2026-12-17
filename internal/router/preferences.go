@@ -26,6 +26,7 @@ type Preferences struct {
 	Enabled       bool            `json:"enabled"`
 	Method        string          `json:"method"`
 	DNS           bool            `json:"dns"`
+	AutoUpdate    *bool           `json:"auto_update,omitempty"`
 	FailOpen      *bool           `json:"fail_open,omitempty"`
 	SortByLatency *bool           `json:"sort_by_latency,omitempty"`
 	RegionBypass  *string         `json:"region_bypass,omitempty"`
@@ -103,7 +104,7 @@ func (p Preferences) AsStored(ctx context.Context) Preferences {
 func (p Preferences) Clone() Preferences {
 	c := p
 	c.DNSDomestic, c.DNSForeign, c.Networks = slices.Clone(p.DNSDomestic), slices.Clone(p.DNSForeign), slices.Clone(p.Networks)
-	for _, f := range []**bool{&c.FailOpen, &c.SortByLatency, &c.BypassCN} {
+	for _, f := range []**bool{&c.AutoUpdate, &c.FailOpen, &c.SortByLatency, &c.BypassCN} {
 		if *f != nil {
 			v := **f
 			*f = &v
@@ -154,6 +155,8 @@ func sameBit(a, b *bool) bool { return a == nil || b == nil || *a == *b }
 func ReadPreferences(ctx context.Context) (Preferences, error) {
 	p := Preferences{Latency: ReadLatency(ctx), Enabled: uci(ctx, "enabled") == "1", Method: uci(ctx, "method"), DNS: uci(ctx, "dns") == "1", Networks: strings.Fields(uci(ctx, "network"))}
 	p.UpdateHours, _ = strconv.Atoi(uci(ctx, "update_hours"))
+	auto := uci(ctx, "auto_update") == "1"
+	p.AutoUpdate = &auto
 	failOpen := uci(ctx, "fail_open") != "0"
 	p.FailOpen = &failOpen
 	sorted := uci(ctx, "sort_by_latency") != "0"
@@ -171,18 +174,10 @@ func SavePreferences(ctx context.Context, p Preferences) error {
 	if e := p.Validate(); e != nil {
 		return e
 	}
-	tmp, e := os.MkdirTemp(RunDir, "uci-")
-	if e != nil {
-		return e
-	}
-	defer os.RemoveAll(tmp)
-	bit := func(v bool) string {
-		if v {
-			return "1"
-		}
-		return "0"
-	}
 	var b strings.Builder
+	if p.AutoUpdate != nil {
+		b.WriteString("set openweir.main.auto_update='" + bit(*p.AutoUpdate) + "'\n")
+	}
 	if p.FailOpen != nil {
 		b.WriteString("set openweir.main.fail_open='" + bit(*p.FailOpen) + "'\n")
 	}
@@ -222,14 +217,30 @@ func SavePreferences(ctx context.Context, p Preferences) error {
 		b.WriteString("add_list openweir.main.network='" + v + "'\n")
 	}
 	b.WriteString("commit openweir\n")
-	// -t stages changes in this job's directory and commits to /etc/config.
-	// -P enables UCI's no-commit mode and would discard the update on cleanup.
-	cmd := exec.CommandContext(ctx, "uci", "-q", "-t", tmp, "batch")
-	cmd.Stdin = strings.NewReader(b.String())
-	if cmd.Run() != nil {
+	if uciBatch(ctx, b.String()) != nil {
 		return errors.New("could not save network preferences")
 	}
 	return nil
+}
+
+func bit(v bool) string {
+	if v {
+		return "1"
+	}
+	return "0"
+}
+
+func uciBatch(ctx context.Context, script string) error {
+	tmp, e := os.MkdirTemp(RunDir, "uci-")
+	if e != nil {
+		return e
+	}
+	defer os.RemoveAll(tmp)
+	// -t stages changes in this job's directory and commits to /etc/config.
+	// -P enables UCI's no-commit mode and would discard the update on cleanup.
+	cmd := exec.CommandContext(ctx, "uci", "-q", "-t", tmp, "batch")
+	cmd.Stdin = strings.NewReader(script)
+	return cmd.Run()
 }
 
 var upstreamPattern = regexp.MustCompile(`^((https|tls|quic)://[A-Za-z0-9.:\[\]_-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?|[0-9.]+|[0-9A-Fa-f:]+)$`)

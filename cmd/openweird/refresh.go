@@ -201,6 +201,14 @@ func transientFailure(code string) bool {
 	return false
 }
 
+// refreshInterval is how often every subscription updates on its own: never while 订阅自动更新 is off.
+func refreshInterval(p router.Preferences) time.Duration {
+	if p.AutoUpdate == nil || !*p.AutoUpdate {
+		return 0
+	}
+	return time.Duration(p.UpdateHours) * time.Hour
+}
+
 func dueForRefresh(src subscription.Status, now, attempt time.Time, interval time.Duration) bool {
 	if src.Kind == "file" || src.LoginRequired || src.Revoked || src.Suspended || now.Sub(attempt) < 15*time.Minute {
 		return false
@@ -274,7 +282,7 @@ func (s *app) schedule(ctx context.Context) {
 		var interval time.Duration
 		if periodic {
 			if p, err := router.ReadPreferences(ctx); err == nil {
-				interval = time.Duration(p.UpdateHours) * time.Hour
+				interval = refreshInterval(p)
 			}
 		}
 		list, err := router.Sources().List()

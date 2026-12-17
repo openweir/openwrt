@@ -384,6 +384,7 @@ const diagnosticText = {
     kernel_bootstrap_marker_invalid: t('首次内核准备标记无效，已忽略'),
     kernel_bootstrap_queue_failed: t('首次内核准备未能加入任务队列'),
     rule_provider_cleanup_failed: t('清理未使用的规则集失败'),
+    auto_update_settle_failed: t('未能沿用原来的订阅自动更新设置，请到设置里确认'),
     // Why an update a refresh downloaded was not applied (task stage held).
     confirmation_required: t('订阅有变更待确认，请到订阅页查看并确认'),
     update_blocked: t('订阅的新版本无法使用，已保留上次配置，可到订阅页查看原因'),

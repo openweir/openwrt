@@ -5,7 +5,7 @@ import { write, sourceURL, importSource, importLater, ids } from './sources.js';
 const FORMAT = 'openweir-backup';
 const VERSION = 1;
 // What of the network settings a backup carries; the LAN networks and the capture method stay the router's.
-const settingKeys = ['dns', 'dns_domestic', 'dns_foreign', 'region_bypass', 'fail_open', 'sort_by_latency', 'update_hours', 'enabled'];
+const settingKeys = ['dns', 'dns_domestic', 'dns_foreign', 'region_bypass', 'fail_open', 'sort_by_latency', 'auto_update', 'update_hours', 'enabled'];
 const policyKeys = ['default_direct', 'auto_failover', 'record_connections', 'devices', 'plan_id', 'plans', 'layout', 'override', 'overrides'];
 // What an older release's backup held of its plans, beside them.
 const legacyKeys = ['routing', 'plan_name', 'rules', 'groups', 'hidden_regions', 'exits', 'mesh'];
@@ -20,7 +20,7 @@ async function gather(ui) {
 	const [prefs, status] = await Promise.all([ui.rpc('network_preferences'), ui.rpc('status')]);
 	const subscriptions = [];
 	for (const s of (ui.sources || []).filter((x) => !x.revoked)) {
-		if (s.kind === 'external') subscriptions.push({ id: s.source, kind: 'external', name: s.name, url: (await sourceURL(ui, s.source)).url, manual: !!s.manual || undefined });
+		if (s.kind === 'external') subscriptions.push({ id: s.source, kind: 'external', name: s.name, url: (await sourceURL(ui, s.source)).url });
 		else if (s.kind === 'file' && s.pasted) subscriptions.push({ id: s.source, kind: 'file', pasted: true, name: s.name, links: (await sourceURL(ui, s.source)).url });
 	}
 	return {
@@ -49,7 +49,7 @@ export function backupDialog(ui) {
 	const d = ui.dialog(t('导出到文件'), h('div', { class: 'ow-stack' },
 		h('div', { class: 'ow-list ow-backup-list' },
 			item(t('插件设置'), t('DNS、区域绕过、故障与恢复、设备的去向')),
-			item(t('订阅'), t('{n} 份外部订阅，和服务商订阅的覆写与自动更新', { n: links })),
+			item(t('订阅'), t('{n} 份外部订阅，和服务商订阅的覆写', { n: links })),
 			item(t('我的方案'), t('{n} 套：规则、策略组、链式出口和组网', { n: plansOf(p) })),
 			item(t('覆写'), p.override ? t('全局覆写和 {n} 份订阅的覆写', { n: overrides }) : t('{n} 份订阅的覆写', { n: overrides }))),
 		h('p', { class: 'ow-hint' }, t('不含服务商的登录凭据、组网密钥和 WARP 账户；恢复后重新登录、重新填写。保存为 {file}', { file })),
@@ -67,6 +67,10 @@ function readBackup(text, size) {
 	}
 	if (data?.format !== FORMAT || typeof data.version !== 'number') return { error: t('这不是 OpenWeir 的备份文件') };
 	if (data.version > VERSION) return { error: t('这份备份来自更新版本的插件，先更新插件再恢复') };
+	// A backup from before 订阅自动更新 was one switch: it starts on when one of the backup's
+	// subscriptions updated on its own.
+	if (data.settings && data.settings.auto_update === undefined)
+		data.settings.auto_update = data.settings.update_hours > 0 && (data.subscriptions || []).some((x) => x.kind === 'external' && !x.manual);
 	return { data };
 }
 
@@ -170,7 +174,7 @@ async function apply(ui, backup, mode) {
 		if (!key || urls.has(key)) continue;
 		const id = 'src-' + ids();
 		await write(ui, 'configure', { config: x.kind === 'external'
-			? { id, kind: 'external', name: x.name || '', url: x.url, ...(x.manual ? { manual: true } : {}) }
+			? { id, kind: 'external', name: x.name || '', url: x.url }
 			: { id, kind: 'file', pasted: true, name: x.name || t('我的节点'), links: x.links } });
 		added.push({ id, old: x.id, content: x.kind === 'external' ? '' : x.links });
 	}

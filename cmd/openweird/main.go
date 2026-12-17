@@ -157,6 +157,9 @@ func serve(ctx context.Context) error {
 		}
 	}
 	sources := router.Sources()
+	if list, err := sources.List(); err != nil || router.SettleAutoUpdate(ctx, list) != nil {
+		sys.Records().Log("subscription", "warn", "auto_update_settle_failed")
+	}
 	if err := sources.CollectSets(router.Root + "/rulesets"); err != nil {
 		sys.Records().Log("subscription", "warn", "rule_provider_cleanup_failed")
 	}

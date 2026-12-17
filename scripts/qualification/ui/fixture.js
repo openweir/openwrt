@@ -208,6 +208,8 @@ export function fixture(empty = false, preparing = false, state = '') {
 		bypass_cn: false,
 		ipv6: false,
 		sort_by_latency: true,
+		// A router whose subscriptions updated on their own before 订阅自动更新 was one switch.
+		auto_update: true,
 		update_hours: 6,
 		enabled: false,
 		networks: ['lan'],
