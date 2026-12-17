@@ -31,6 +31,7 @@ const MixedPort = 19763
 const DNSPort = 19764
 
 type Network struct {
+	Latency  LatencySettings
 	Family6  bool
 	DNS      bool
 	Method   string
@@ -648,6 +649,16 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 	}
 	config["proxies"] = proxies
 	groups := []obj{}
+	latency := n.Latency
+	if latency == (LatencySettings{}) {
+		latency = DefaultLatency()
+	}
+	overrides := map[string]map[string]any{}
+	if plan := i.CurrentPlan(); plan.ID != SubscriptionPlan && !plan.followsTemplate() {
+		for _, group := range plan.Groups {
+			overrides[group.ID] = group.Options
+		}
+	}
 	addGroup := func(id, kind string, members []string, opts obj) error {
 		native := map[string]string{"selector": "select", "urltest": "url-test", "fallback": "fallback", "loadbalance": "load-balance", "load-balance": "load-balance"}[kind]
 		if native == "" {
@@ -672,9 +683,20 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			usable = []string{"COMPATIBLE"}
 		}
 		g := obj{"type": native, "name": id}
-		for _, k := range []string{"url", "interval", "tolerance", "lazy", "timeout", "max-failed-times", "expected-status", "strategy", "disable-udp", "hidden", "icon"} {
+		for _, k := range []string{"lazy", "max-failed-times", "expected-status", "strategy", "disable-udp", "hidden", "icon"} {
 			if v, ok := opts[k]; ok {
 				g[k] = v
+			}
+		}
+		if native != "select" {
+			g["url"], g["interval"], g["timeout"] = latency.URL, latency.Interval, latency.Timeout*1000
+			if native == "url-test" {
+				g["tolerance"] = latency.Tolerance
+			}
+			for _, key := range []string{"url", "interval", "timeout", "tolerance"} {
+				if v, ok := overrides[id][key]; ok && (key != "tolerance" || native == "url-test") {
+					g[key] = v
+				}
 			}
 		}
 		if raw, ok := g["interval"].(string); ok {

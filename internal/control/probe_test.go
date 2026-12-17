@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -31,12 +32,12 @@ func TestMeasureUsesDirectResponseAndSeparatesControlFailures(t *testing.T) {
 		nodeFailed bool
 	}{{200, false}, {503, true}, {504, true}, {401, false}, {404, false}, {500, false}} {
 		client := serveController(t, func(r *http.Request) (int, string) {
-			if r.Method != "GET" || r.URL.EscapedPath() != "/proxies/HK%2F01/delay" || r.URL.Query().Get("url") == "" || r.URL.Query().Get("timeout") == "" {
+			if r.Method != "GET" || r.URL.EscapedPath() != "/proxies/HK%2F01/delay" || r.URL.Query().Get("url") != "https://example.org/a?x=1&y=2" || r.URL.Query().Get("timeout") != "7000" {
 				t.Fatal(r.URL)
 			}
 			return test.code, `{"delay":18}`
 		})
-		s, e := client.Measure(context.Background(), "HK/01")
+		s, e := client.Measure(context.Background(), "HK/01", "https://example.org/a?x=1&y=2", 7*time.Second)
 		if test.code == 200 && (e != nil || s.Delay != 18 || s.Measured == 0) || test.code != 200 && (e == nil || errors.Is(e, ErrProbeFailed) != test.nodeFailed) {
 			t.Fatal(test, s, e)
 		}

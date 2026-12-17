@@ -49,6 +49,7 @@ type request struct {
 	Query     string          `json:"query,omitempty"`
 	Revision  *uint64         `json:"revision,omitempty"`
 	Source    string          `json:"source,omitempty"`
+	Region    string          `json:"region,omitempty"`
 	Group     string          `json:"group,omitempty"`
 	Node      string          `json:"node,omitempty"`
 	Mode      string          `json:"mode,omitempty"`
@@ -132,6 +133,7 @@ func serve(ctx context.Context) error {
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	defer stopJobs()
 	s := &app{clockEvents: make(chan struct{}, 1), m: m, sys: sys, usage: router.NewUsage(), ctx: jobsCtx, stopJobs: stopJobs, busy: map[string]bool{}, jobs: map[string]job{}, exits: exitCache{lookup: lookupExit}}
+	m.AfterLoad = s.followRegions
 	s.journalError = s.loadJobs()
 	// The capture method follows the firewall; store it before the first takeover.
 	router.EnsureMethod(ctx)
@@ -244,6 +246,9 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 	case "custom_rules":
 		return items(status.Intent.CurrentPlan().Editable().Rules), nil
 	case "latencies":
+		if r.Method == "" {
+			r.Method = router.ReadLatency(ctx).Method
+		}
 		return s.tests.snapshot(status.Intent.Source, r.Method)
 	case "status":
 		status.Version = subscription.PackageVersion()
@@ -430,10 +435,17 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 	case "cancel_tests":
 		s.tests.stop()
 		return map[string]bool{"cancelled": true}, nil
-	case "select_node":
+	case "select_node", "select_region":
 		p, e := router.LoadProfile(status.Intent, router.Sources())
 		if e != nil {
 			return nil, errors.New("source unavailable")
+		}
+		if method == "select_region" {
+			if r.Source == "" || r.Source != status.Intent.Source {
+				return nil, errors.New("source has changed")
+			}
+			id, e := s.m.ChooseRegion(status.Intent, r.Group, r.Region, selectableProfile(ctx, p), s.delays(ctx, r.Source))
+			return revisionTask(id), e
 		}
 		valid := false
 		if r.Group == router.Global || r.Group == router.Local && p.Local {

@@ -100,3 +100,37 @@ func TestChoiceRetryStopsWithCore(t *testing.T) {
 		}
 	})
 }
+
+func TestFollowRetriesAndSwitches(t *testing.T) {
+	p := placedProfile(t)
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		m, end := runningTest(t, fakeService{selectNode: func(context.Context, string, string) error {
+			if calls.Add(1) == 1 {
+				return errors.New("busy")
+			}
+			return nil
+		}}, time.Second)
+		defer end()
+		synctest.Wait()
+		if _, err := m.ChooseRegion(m.Status().Intent, Local, "HK", p, nil); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if g := m.GroupState("primary")[Local]; g.State != "pending" || g.Follow != "HK" {
+			t.Fatal(g)
+		}
+		time.Sleep(250 * time.Millisecond)
+		synctest.Wait()
+		if g := m.GroupState("primary")[Local]; g.Applied != p.Nodes[0].ID || g.Follow != "HK" {
+			t.Fatal(g)
+		}
+		if err := m.FollowRegions(m.Status().Intent, p, map[string]uint64{p.Nodes[2].ID: 8}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if g := m.GroupState("primary")[Local]; g.Applied != p.Nodes[2].ID || g.Follow != "HK" || calls.Load() != 3 {
+			t.Fatal(g)
+		}
+	})
+}

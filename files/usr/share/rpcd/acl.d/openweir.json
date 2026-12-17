@@ -48,6 +48,7 @@
           "pool",
           "template_check",
           "select_node",
+          "select_region",
           "clear",
           "close_connections",
           "exit_write",

@@ -243,8 +243,11 @@ func sideRouter(lan map[string][]netip.Prefix, route []byte) bool {
 	return managed
 }
 func networkOptions(ctx context.Context) (Network, error) {
-	n := Network{Method: uci(ctx, "method"), DNS: uci(ctx, "dns") == "1", Family6: ipv6Uplink(ctx),
+	n := Network{Latency: ReadLatency(ctx), Method: uci(ctx, "method"), DNS: uci(ctx, "dns") == "1", Family6: ipv6Uplink(ctx),
 		Domestic: upstreams(uci(ctx, "dns_domestic"), DomesticDNS), Foreign: upstreams(uci(ctx, "dns_foreign"), ForeignDNS)}
+	if e := n.Latency.Validate(); e != nil {
+		return n, e
+	}
 	fw4 := fw4Active(ctx)
 	n.FakeIP = n.DNS && fw4
 	n.FailOpen = uci(ctx, "fail_open") != "0"

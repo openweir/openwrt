@@ -171,7 +171,7 @@ func TestRejectSelectableInImportedPolicyGroup(t *testing.T) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Groups) != 2 || !slices.Equal(cfg.Groups[0].Proxies, []string{"REJECT", p.Nodes[0].ID, "DIRECT"}) || cfg.Groups[1].Type != "url-test" || cfg.Groups[1].Interval != 3600 {
+	if len(cfg.Groups) != 2 || !slices.Equal(cfg.Groups[0].Proxies, []string{"REJECT", p.Nodes[0].ID, "DIRECT"}) || cfg.Groups[1].Type != "url-test" || cfg.Groups[1].Interval != 600 {
 		t.Fatal("lost native group selection or interval", cfg.Groups)
 	}
 }
@@ -736,7 +736,7 @@ func TestLocalGroupPicksItsWay(t *testing.T) {
 		x := v.(map[string]any)
 		types[x["name"].(string)] = x
 	}
-	if types["local:hand"]["type"] != "select" || types["local:order"]["type"] != "fallback" || types["local:order"]["url"] == nil || types["local:order"]["interval"] != 300 || types[autoGroup] == nil {
+	if types["local:hand"]["type"] != "select" || types["local:order"]["type"] != "fallback" || types["local:order"]["url"] == nil || types["local:order"]["interval"] != 600 || types[autoGroup] == nil {
 		t.Fatal(types["local:hand"], types["local:order"])
 	}
 }

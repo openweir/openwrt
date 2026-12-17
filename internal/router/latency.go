@@ -1,0 +1,50 @@
+package router
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"strconv"
+)
+
+type LatencySettings struct {
+	Method    string `json:"method"`
+	Interval  int    `json:"interval"`
+	Timeout   int    `json:"timeout"`
+	Tolerance int    `json:"tolerance"`
+	URL       string `json:"url"`
+}
+
+func DefaultLatency() LatencySettings {
+	return LatencySettings{"connect", 600, 3, 0, "http://www.gstatic.com/generate_204"}
+}
+
+func ReadLatency(ctx context.Context) LatencySettings {
+	l := DefaultLatency()
+	if v := uci(ctx, "latency_method"); v != "" && v != "url" {
+		l.Method = v
+	}
+	if v := uci(ctx, "latency_url"); v != "" {
+		l.URL = v
+	}
+	for key, p := range map[string]*int{"interval": &l.Interval, "timeout": &l.Timeout, "tolerance": &l.Tolerance} {
+		if v := uci(ctx, "latency_"+key); v != "" {
+			n, e := strconv.Atoi(v)
+			if e != nil {
+				n = -1
+			}
+			*p = n
+		}
+	}
+	return l
+}
+
+func (l LatencySettings) Validate() error {
+	u, e := url.Parse(l.URL)
+	if e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		l.Interval < 30 || l.Interval > 86400 || l.Timeout < 1 || l.Timeout > 30 || l.Tolerance < 0 || l.Tolerance > 5000 ||
+		(l.Method != "connect" && l.Method != "tcp" && l.Method != "icmp" && l.Method != "url") {
+		return errors.New("invalid network preferences")
+	}
+	return nil
+}

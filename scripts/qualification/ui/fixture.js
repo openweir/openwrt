@@ -104,7 +104,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 	const kernel = { target: 'arm64', selected: preparing ? '' : 'openweir-v0.1.3', trust_ready: false };
 	if (preparing) kernel.bootstrap = {id:'initial', action:'kernel/bootstrap', stage:'running'};
 	const installs = [];
-	const probes = { url: {}, tcp: {} };
+	const probes = { connect: {}, tcp: {}, icmp: {} };
 	const controls = { holdProbe: false, longRefresh: false, phase: null, loginPlans: 1, failRefresh: false,
 		// Each device's traffic since the viewer's midnight, up and down; whether fw4 offloads in hardware.
 		deviceTraffic: { '02:00:00:01:00:01': [0.3 * 2 ** 30, 6.5 * 2 ** 30], '02:00:00:01:00:02': [0, 0] },
@@ -201,6 +201,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 	};
 	let prefs = {
 		method: 'tproxy',
+		latency: { method: 'connect', interval: 600, timeout: 3, tolerance: 0, url: 'http://www.gstatic.com/generate_204' },
 		dns: true,
 		// The helper reads the region back with the mainland switch of earlier pages.
 		region_bypass: 'off',
@@ -266,6 +267,38 @@ export function fixture(empty = false, preparing = false, state = '') {
 			}
 			return { id: g.id, name: g.name, kind: g.kind || 'selector', members, ...(g.hidden ? { hidden: true } : {}) };
 		}), ...regions.map((c) => ({ id: 'region:' + c, name: c, kind: 'urltest', members: by[c] }))];
+	};
+	const methodOf = (r) => r.method === 'url' ? 'connect' : r.method || prefs.latency.method;
+	const fastest = (group, region) => {
+		const members = composed(planOf(currentPlan())).find(g => g.id === group && g.kind === 'selector')?.members;
+		const delay = n => probes[prefs.latency.method][n.id]?.latency?.delay_ms ?? Infinity;
+		return nodes.filter(n => (group === '@global' || members?.includes(n.id)) && (regionCodes[n.name.split(' ')[0]] || 'ZZ') === region)
+			.sort((a, b) => delay(a) - delay(b))[0]?.id;
+	};
+	const choose = (group, node, follow) => {
+		const scope = scopeOf(currentPlan());
+		(saved.choices[scope] ||= {})[group] = node;
+		(saved.follow ||= {})[scope] ||= {};
+		if (follow) saved.follow[scope][group] = follow;
+		else delete saved.follow[scope][group];
+		const running = phase() === 'running';
+		choices[group] = { saved: node, state: running ? 'applied' : 'saved', ...(running && { applied: node }), ...(follow && { follow }) };
+	};
+	let activeScope = scopeOf(currentPlan());
+	const updateRegions = () => {
+		const scope = scopeOf(currentPlan());
+		if (activeScope !== scope) {
+			activeScope = scope;
+			for (const key of Object.keys(choices)) delete choices[key];
+			for (const [group, node] of Object.entries(saved.choices[scope] || {})) choose(group, node, saved.follow?.[scope]?.[group]);
+		}
+		for (const [group, region] of Object.entries(saved.follow?.[scope] || {})) {
+			const node = fastest(group, region);
+			const old = saved.choices[scope][group];
+			if (node === old) continue;
+			choose(group, node || old, node && region);
+			saved.revision++;
+		}
 	};
 	const job = (result) => {
 		const task = 'job-' + ++serial;
@@ -571,7 +604,14 @@ export function fixture(empty = false, preparing = false, state = '') {
 			case 'save_network':
 				// The router lays the fields sent over the ones it has.
 				controls.network = r.args;
-				prefs = { ...prefs, ...r.args };
+				const latency = { ...prefs.latency, ...r.args.latency };
+				if (latency.method === 'url') latency.method = 'connect';
+				if (!probes[latency.method] || ![latency.interval, latency.timeout, latency.tolerance].every(Number.isInteger) ||
+					latency.interval < 30 || latency.interval > 86400 || latency.timeout < 1 || latency.timeout > 30 ||
+					latency.tolerance < 0 || latency.tolerance > 5000 || !/^https?:\/\//i.test(latency.url) || !new URL(latency.url).hostname)
+					throw Error('invalid network preferences');
+				prefs = { ...prefs, ...r.args, latency };
+				updateRegions();
 				return job({});
 			// Today's traffic counts from the viewer's midnight, which the page says how long ago was.
 			case 'devices': {
@@ -644,8 +684,18 @@ export function fixture(empty = false, preparing = false, state = '') {
 			case 'groups':
 				return choices;
 			case 'latencies':
-				return probes[r.method || 'url'];
+				return probes[methodOf(r)];
 			case 'test_nodes': {
+				const method = methodOf(r);
+				if (r.source !== saved.source || (method === 'connect' && phase() !== 'running')) throw Error('active source changed or core stopped');
+				const record = (id, delay_ms) => {
+					const node = nodes.find(n => n.id === id);
+					if (!node) throw Error('Invalid fixture probe target');
+					probes[method][id] = method !== 'connect' && !node.tcp_probe
+						? { node: id, error: 'not_applicable' }
+						: { node: id, latency: { measured_at: Math.floor(Date.now() / 1000), delay_ms } };
+				};
+				for (const id of r.args.nodes) delete probes[method][id];
 				if (controls.holdProbe) {
 					controls.holdProbe = false;
 					pendingProbe = job({}).task;
@@ -654,16 +704,18 @@ export function fixture(empty = false, preparing = false, state = '') {
 					const waiting = [...r.args.nodes];
 					controls.answer = () => {
 						const id = waiting.shift();
-						if (id) probes[r.method][id] = { node: id, latency: { measured_at: Math.floor(Date.now() / 1000), delay_ms: 64 } };
+						if (!pendingProbe || !id) return;
+						record(id, 64);
+						if (!waiting.length) {
+							tasks.set(pendingProbe, { stage: 'done' });
+							pendingProbe = null;
+							updateRegions();
+						}
 					};
 					return {task: pendingProbe};
 				}
-				for (const id of r.args.nodes) {
-					const node = nodes.find(n => n.id === id);
-					if (!node || (r.method === 'tcp' && !node.tcp_probe)) throw Error('Invalid fixture probe target');
-					// The router stamps a measurement in seconds.
-					probes[r.method][id] = {node: id, latency: { measured_at: Math.floor(Date.now() / 1000), delay_ms: r.method === 'tcp' ? 12 : 87 }};
-				}
+				for (const id of r.args.nodes) record(id, method === 'connect' ? 87 : 12);
+				updateRegions();
 				return job({});
 			}
 			case 'cancel_tests':
@@ -674,17 +726,16 @@ export function fixture(empty = false, preparing = false, state = '') {
 				return { cancelled: true };
 			case 'live_groups':
 				return { items: composed(planOf(currentPlan())).map((g) => ({ tag: g.id, selected: choices[g.id]?.saved || g.members[0] })) };
-			case 'select_node': {
-				// The router keeps the choice with the settings, by the plan in use, and bumps their revision.
-				const scope = scopeOf(currentPlan());
-				saved.choices = { ...saved.choices, [scope]: { ...saved.choices?.[scope], [r.group]: r.node } };
-				choices[r.group] = {
-					state: phase() === 'running' ? 'applied' : 'saved',
-					saved: r.node,
-					applied: phase() === 'running' ? r.node : '',
-				};
+			case 'select_region': {
+				if (r.source !== saved.source) throw Error('source has changed');
+				const node = fastest(r.group, r.region);
+				if (!node) throw Error('unknown selectable member');
+				choose(r.group, node, r.region);
 				break;
 			}
+			case 'select_node':
+				choose(r.group, r.node);
+				break;
 			case 'start':
 				if (r.revision !== undefined && r.revision !== saved.revision) throw Error('configuration revision changed');
 				saved.enabled = true;
@@ -713,7 +764,8 @@ export function fixture(empty = false, preparing = false, state = '') {
 			}
 			case 'source':
 				if (r.revision !== saved.revision) throw Error('configuration revision changed');
-				probes.url = {};
+				probes.connect = {};
+				probes.icmp = {};
 				probes.tcp = {};
 				saved.source = r.source;
 				break;
@@ -764,6 +816,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 			default:
 				throw Error('Unexpected fixture operation ' + m);
 		}
+		updateRegions();
 		return { task: 'intent-' + ++saved.revision, revision: saved.revision };
 	}
 	return { rpc, saved, kernel, choices, sources, trace, controls, reads, refreshes, get maxRefreshTasks() { return maxRefreshTasks; }, installs };

@@ -14,7 +14,7 @@ import (
 type failoverControl interface {
 	Groups(context.Context) ([]control.Group, error)
 	Delays(context.Context) (map[string]control.Latency, error)
-	Measure(context.Context, string) (control.Latency, error)
+	Measure(context.Context, string, string, time.Duration) (control.Latency, error)
 	Version(context.Context) (string, error)
 }
 
@@ -44,13 +44,15 @@ func failoverGroups(ctx context.Context, c failoverControl) ([]control.Group, er
 	return c.Groups(query)
 }
 
-func measureNode(ctx context.Context, c failoverControl, id string) (control.Latency, error) {
-	query, end := context.WithTimeout(ctx, 12*time.Second)
+func measureNode(ctx context.Context, c failoverControl, id string, l LatencySettings) (control.Latency, error) {
+	timeout := time.Duration(l.Timeout) * time.Second
+	query, end := context.WithTimeout(ctx, timeout)
 	defer end()
-	return c.Measure(query, id)
+	return c.Measure(query, id, l.URL, timeout)
 }
 
 func (m *Manager) failoverLoop(ctx context.Context, c failoverControl, source, mode string) {
+	l := ReadLatency(ctx)
 	failures := map[string]nodeFailure{}
 	index := 0
 	for ctxWait(ctx, 30*time.Second) == nil {
@@ -78,7 +80,7 @@ func (m *Manager) failoverLoop(ctx context.Context, c failoverControl, source, m
 			if previous.token != token {
 				previous = nodeFailure{}
 			}
-			next, target := probeFailover(ctx, c, g, previous)
+			next, target := probeFailover(ctx, c, g, previous, l)
 			next.token = token
 			failures[g.Tag] = next
 			if target != "" {
@@ -91,13 +93,13 @@ func (m *Manager) failoverLoop(ctx context.Context, c failoverControl, source, m
 	}
 }
 
-func probeFailover(ctx context.Context, c failoverControl, g control.Group, previous nodeFailure) (nodeFailure, string) {
+func probeFailover(ctx context.Context, c failoverControl, g control.Group, previous nodeFailure, l LatencySettings) (nodeFailure, string) {
 	if previous.member != g.Selected {
 		previous = nodeFailure{member: g.Selected}
 	}
 	// Explicitly distinguish a rejected/unknown core RPC from a scheduled
 	// node probe that returned no successful sample.
-	current, e := measureNode(ctx, c, g.Selected)
+	current, e := measureNode(ctx, c, g.Selected, l)
 	if (e == nil && current.Measured > 0) || ctx.Err() != nil {
 		return nodeFailure{member: g.Selected}, ""
 	}
@@ -130,7 +132,7 @@ func probeFailover(ctx context.Context, c failoverControl, g control.Group, prev
 	for range min(4, len(candidates)) {
 		node := candidates[previous.offset%len(candidates)]
 		previous.offset++
-		delay, e := measureNode(ctx, c, node)
+		delay, e := measureNode(ctx, c, node, l)
 		if ctx.Err() != nil {
 			return previous, ""
 		}
@@ -158,7 +160,7 @@ func (m *Manager) acceptFailover(ctx context.Context, c failoverControl, source 
 	if ctx.Err() != nil || m.state.Phase != "running" || !m.state.Intent.Enabled || !m.state.Intent.Policy.Failover() || m.state.Intent.Source != source || m.reviewToken() != token || m.groups[scope+"\x00"+g.Tag].State == "pending" {
 		return
 	}
-	if _, e := m.chooseLocked(scope, g.Tag, target); e == nil {
+	if _, e := m.chooseLocked(scope, g.Tag, target, m.state.Intent.Follow[scope][g.Tag]); e == nil {
 		m.log("core", "info", "node_failover_requested")
 	}
 }

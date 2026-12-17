@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,10 +58,10 @@ func (p *probeSet) reset() {
 
 func probeMethod(method string) (string, error) {
 	switch method {
-	case "", "url":
-		return "url", nil
-	case "tcp":
-		return "tcp", nil
+	case "", "url", "connect":
+		return "connect", nil
+	case "tcp", "icmp":
+		return method, nil
 	default:
 		return "", errors.New("unknown probe method")
 	}
@@ -118,15 +119,14 @@ func probeTargets(profile subscription.Profile, ids []string) (map[string]subscr
 	return nodes, nil
 }
 
-func measureTCP(ctx context.Context, node subscription.Node) probeResult {
+func measureDirect(ctx context.Context, node subscription.Node, icmp bool) probeResult {
 	result := probeResult{Node: node.ID}
 	network, port, ok := node.TCPProbeEndpoint()
 	if !ok {
 		result.Error = "not_applicable"
 		return result
 	}
-	// Resolve before starting the clock. Dial a single address once so the
-	// measurement is one TCP handshake, without DNS or protocol authentication.
+	// Resolve once before timing the handshake or echo.
 	addr, err := netip.ParseAddr(node.Server)
 	if err != nil {
 		family := strings.Replace(network, "tcp", "ip", 1)
@@ -137,14 +137,23 @@ func measureTCP(ctx context.Context, node subscription.Node) probeResult {
 		}
 		addr = addrs[0]
 	}
-	started := time.Now()
-	conn, err := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(addr.String(), strconv.Itoa(port)))
+	var elapsed time.Duration
+	if icmp {
+		elapsed, err = ping(ctx, addr)
+	} else {
+		started := time.Now()
+		var conn net.Conn
+		conn, err = (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(addr.String(), strconv.Itoa(port)))
+		elapsed = time.Since(started)
+		if conn != nil {
+			conn.Close()
+		}
+	}
 	if err != nil {
 		result.Error = "no confirmed measurement"
 		return result
 	}
-	elapsed := time.Since(started)
-	conn.Close()
+
 	result.Latency = &control.Latency{Measured: time.Now().Unix(), Delay: uint64((elapsed + time.Millisecond - 1) / time.Millisecond)}
 	return result
 }
@@ -185,9 +194,7 @@ func (p *probeSet) run(ctx context.Context, seq uint64, method string, ids []str
 				case <-ctx.Done():
 					return
 				}
-				timeout, end := context.WithTimeout(ctx, 15*time.Second)
-				r := measure(timeout, id)
-				end()
+				r := measure(ctx, id)
 				<-p.slots
 				p.Lock()
 				if p.seq == seq && ctx.Err() == nil {
@@ -212,11 +219,18 @@ dispatch:
 
 func (s *app) probes(r request) (any, error) {
 	st := s.m.Status()
+	settings := router.ReadLatency(s.ctx)
+	if err := settings.Validate(); err != nil {
+		return nil, err
+	}
+	if r.Method == "" {
+		r.Method = settings.Method
+	}
 	method, err := probeMethod(r.Method)
 	if err != nil {
 		return nil, err
 	}
-	if r.Source == "" || st.Intent.Source != r.Source || method == "url" && st.Phase != "running" {
+	if r.Source == "" || st.Intent.Source != r.Source || method == "connect" && st.Phase != "running" {
 		return nil, errors.New("active source changed or core stopped")
 	}
 	ids, err := probeIDs(r.Args)
@@ -237,7 +251,7 @@ func (s *app) probes(r request) (any, error) {
 			}
 		}()
 		current := s.m.Status()
-		if current.Intent.Source != r.Source || method == "url" && current.Phase != "running" {
+		if current.Intent.Source != r.Source || method == "connect" && current.Phase != "running" {
 			return nil, errors.New("active source changed or core stopped")
 		}
 		profile, err := router.LoadProfile(current.Intent, router.Sources())
@@ -256,22 +270,72 @@ func (s *app) probes(r request) (any, error) {
 			}
 		}
 		client := s.sys.Client()
-		return nil, p.run(ctx, seq, method, ids, func(timeout context.Context, id string) probeResult {
+		duration := time.Duration(settings.Timeout) * time.Second
+		err = p.run(ctx, seq, method, ids, func(ctx context.Context, id string) probeResult {
 			if caps.Availability(nodes[id].CapabilityKey()) == "unsupported" {
 				return probeResult{Node: id, Error: "mihomo_protocol_unsupported"}
 			}
-			if method == "tcp" {
-				return measureTCP(timeout, nodes[id])
+			timeout, end := context.WithTimeout(ctx, duration)
+			defer end()
+			if method != "connect" {
+				return measureDirect(timeout, nodes[id], method == "icmp")
 			}
-			latency, err := client.Measure(timeout, id)
+			latency, err := client.Measure(timeout, id, settings.URL, duration)
 			if err != nil {
 				return probeResult{Node: id, Error: "no confirmed measurement"}
 			}
 			return probeResult{Node: id, Latency: &latency}
 		})
+		if err == nil {
+			err = s.followRegions(ctx)
+		}
+		return nil, err
 	})
 	if err != nil {
 		cancel()
 	}
 	return job, err
+}
+
+func selectableProfile(ctx context.Context, p subscription.Profile) subscription.Profile {
+	for _, n := range p.Nodes {
+		if n.CapabilityKey() != "" {
+			caps := subscription.CurrentCoreFeatures(ctx)
+			p.Nodes = slices.DeleteFunc(slices.Clone(p.Nodes), func(n subscription.Node) bool { return caps.Availability(n.CapabilityKey()) == "unsupported" })
+			break
+		}
+	}
+	return p
+}
+
+func (s *app) delays(ctx context.Context, source string) map[string]uint64 {
+	results, _ := s.tests.snapshot(source, router.ReadLatency(ctx).Method)
+	delays := map[string]uint64{}
+	for id, r := range results {
+		if r.Latency != nil {
+			delays[id] = r.Latency.Delay
+		}
+	}
+	return delays
+}
+
+func (s *app) followRegions(ctx context.Context) error {
+	for ctx.Err() == nil {
+		i := s.m.Status().Intent
+		if len(i.Follow[i.Scope()]) == 0 {
+			return nil
+		}
+		p, e := router.LoadProfile(i, router.Sources())
+		if e != nil {
+			return e
+		}
+		delays := s.delays(ctx, i.Source)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if e = s.m.FollowRegions(i, selectableProfile(ctx, p), delays); !errors.Is(e, router.ErrRevisionChanged) {
+			return e
+		}
+	}
+	return ctx.Err()
 }

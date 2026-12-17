@@ -123,16 +123,18 @@ func TestFailoverAgainstRelease(t *testing.T) {
 	// This is the same core URL measurement used by the LuCI test_nodes RPC.
 	// The test endpoint requires a TLS HEAD request and waits before its 204.
 	start := time.Now().Unix()
-	sample, err := c.Measure(ctx, live)
+	l := DefaultLatency()
+	l.URL = "https://www.gstatic.com/generate_204"
+	sample, err := measureNode(ctx, c, live, l)
 	if err != nil || sample.Measured < start || sample.Delay == 0 {
 		t.Fatalf("missing URL test measurement from the release: %+v, %v", sample, err)
 	}
 	t.Logf("release URL test measured %d ms through the isolated HTTPS 204 endpoint", sample.Delay)
-	state, target := probeFailover(ctx, c, group, nodeFailure{})
+	state, target := probeFailover(ctx, c, group, nodeFailure{}, l)
 	if state.misses != 1 || target != "" {
 		t.Fatal("single failure triggered change", state, target)
 	}
-	_, target = probeFailover(ctx, c, group, state)
+	_, target = probeFailover(ctx, c, group, state, l)
 	if target != live {
 		t.Fatal("failed to select reachable peer", target)
 	}

@@ -167,14 +167,6 @@ func templatePlan(r subscription.Routing) (groups []LocalGroup, rules []CustomRu
 			}
 		}
 		opts := map[string]any{}
-		if g.URL != "" {
-			opts["url"] = g.URL
-		}
-		for k, v := range map[string]int{"interval": g.Interval, "tolerance": g.Tolerance, "timeout": g.Timeout} {
-			if v > 0 {
-				opts[k] = v
-			}
-		}
 		if g.Lazy != nil {
 			opts["lazy"] = *g.Lazy
 		}
@@ -229,7 +221,7 @@ func copyRouting(p subscription.Profile) (groups []LocalGroup, rules []CustomRul
 			}
 		}
 		for k, v := range g.Options {
-			if slices.Contains(groupOptions, k) {
+			if k == "lazy" || k == "strategy" {
 				if lg.Options == nil {
 					lg.Options = map[string]any{}
 				}
@@ -300,8 +292,6 @@ func ShowProfile(i Intent, s profileStore) subscription.Profile {
 	}
 	return compose(i, subscription.Profile{}, nil, readRouting())
 }
-
-const probeURL = "https://www.gstatic.com/generate_204"
 
 // compose lays the plan in use over the pool's nodes. A plan's groups take the nodes they pick; a
 // node picked by hand that is gone is left out. The subscription's own routing takes the pool's
@@ -421,24 +411,15 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 				}
 			}
 		}
-		kind, opts := g.Kind, map[string]any(nil)
+		kind := g.Kind
 		if kind == "" {
 			kind = "selector"
 		}
-		if kind != "selector" {
-			opts = map[string]any{"url": probeURL, "interval": "300s"}
-		}
-		for k, v := range g.Options {
-			if opts == nil {
-				opts = map[string]any{}
-			}
-			opts[k] = v
-		}
-		out = append(out, subscription.Group{ID: g.ID, Name: g.Name, Kind: kind, Members: members, Options: opts, Hidden: g.Hidden})
+		out = append(out, subscription.Group{ID: g.ID, Name: g.Name, Kind: kind, Members: members, Options: maps.Clone(g.Options), Hidden: g.Hidden})
 	}
 	for _, code := range regions {
 		out = append(out, subscription.Group{ID: "region:" + code, Name: code, Kind: "urltest", Members: byRegion[code],
-			Options: map[string]any{"url": probeURL, "interval": "300s", "lazy": true}})
+			Options: map[string]any{"lazy": true}})
 	}
 	p.Groups = append(out, chains...)
 	p.Rules = nil

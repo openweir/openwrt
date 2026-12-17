@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,6 +25,7 @@ type Intent struct {
 	// Pool are the other subscriptions whose nodes route along with the primary's.
 	Pool    []string                     `json:"pool,omitempty"`
 	Policy  Policy                       `json:"policy,omitempty"`
+	Follow  map[string]map[string]string `json:"follow,omitempty"`
 	Choices map[string]map[string]string `json:"choices,omitempty"`
 	SavedAt int64                        `json:"saved_at,omitempty"`
 }
@@ -34,13 +36,13 @@ func initial() Intent {
 func (s Intent) clone() Intent {
 	r := s
 	r.Pool = slices.Clone(s.Pool)
+	r.Follow = make(map[string]map[string]string, len(s.Follow))
+	for scope, groups := range s.Follow {
+		r.Follow[scope] = maps.Clone(groups)
+	}
 	r.Choices = make(map[string]map[string]string, len(s.Choices))
 	for src, groups := range s.Choices {
-		x := make(map[string]string, len(groups))
-		for k, v := range groups {
-			x[k] = v
-		}
-		r.Choices[src] = x
+		r.Choices[src] = maps.Clone(groups)
 	}
 	return r
 }

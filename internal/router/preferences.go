@@ -21,12 +21,13 @@ const (
 )
 
 type Preferences struct {
-	UpdateHours  int     `json:"update_hours"`
-	Enabled      bool    `json:"enabled"`
-	Method       string  `json:"method"`
-	DNS          bool    `json:"dns"`
-	FailOpen     *bool   `json:"fail_open,omitempty"`
-	RegionBypass *string `json:"region_bypass,omitempty"`
+	Latency      LatencySettings `json:"latency"`
+	UpdateHours  int             `json:"update_hours"`
+	Enabled      bool            `json:"enabled"`
+	Method       string          `json:"method"`
+	DNS          bool            `json:"dns"`
+	FailOpen     *bool           `json:"fail_open,omitempty"`
+	RegionBypass *string         `json:"region_bypass,omitempty"`
 	// BypassCN is the mainland switch of pages from before region_bypass (SettleRegion).
 	BypassCN    *bool    `json:"bypass_cn,omitempty"`
 	DNSDomestic []string `json:"dns_domestic,omitempty"`
@@ -37,6 +38,9 @@ type Preferences struct {
 var networkName = regexp.MustCompile("^[A-Za-z0-9_]{1,32}$")
 
 func (p Preferences) Validate() error {
+	if err := p.Latency.Validate(); err != nil {
+		return err
+	}
 	if p.UpdateHours < 0 || p.UpdateHours > 720 {
 		return errors.New("invalid subscription refresh period")
 	}
@@ -71,7 +75,7 @@ func (p Preferences) Validate() error {
 
 // SameNetwork reports whether two preference sets produce the same takeover.
 func (p Preferences) SameNetwork(o Preferences) bool {
-	return p.Method == o.Method && p.DNS == o.DNS && slices.Equal(p.Networks, o.Networks) &&
+	return p.Latency == o.Latency && p.Method == o.Method && p.DNS == o.DNS && slices.Equal(p.Networks, o.Networks) &&
 		sameBit(p.FailOpen, o.FailOpen) && (p.RegionBypass == nil || o.RegionBypass == nil || *p.RegionBypass == *o.RegionBypass) &&
 		sameList(p.DNSDomestic, o.DNSDomestic) && sameList(p.DNSForeign, o.DNSForeign)
 }
@@ -147,7 +151,7 @@ func sameList(a, b []string) bool { return a == nil || b == nil || slices.Equal(
 // An omitted switch keeps its saved value.
 func sameBit(a, b *bool) bool { return a == nil || b == nil || *a == *b }
 func ReadPreferences(ctx context.Context) (Preferences, error) {
-	p := Preferences{Enabled: uci(ctx, "enabled") == "1", Method: uci(ctx, "method"), DNS: uci(ctx, "dns") == "1", Networks: strings.Fields(uci(ctx, "network"))}
+	p := Preferences{Latency: ReadLatency(ctx), Enabled: uci(ctx, "enabled") == "1", Method: uci(ctx, "method"), DNS: uci(ctx, "dns") == "1", Networks: strings.Fields(uci(ctx, "network"))}
 	p.UpdateHours, _ = strconv.Atoi(uci(ctx, "update_hours"))
 	failOpen := uci(ctx, "fail_open") != "0"
 	p.FailOpen = &failOpen
@@ -189,6 +193,13 @@ func SavePreferences(ctx context.Context, p Preferences) error {
 				b.WriteString("add_list openweir.main." + k + "='" + v + "'\n")
 			}
 		}
+	}
+	l := p.Latency
+	if l.Method == "url" {
+		l.Method = "connect"
+	}
+	for k, v := range map[string]string{"method": l.Method, "url": l.URL, "interval": strconv.Itoa(l.Interval), "timeout": strconv.Itoa(l.Timeout), "tolerance": strconv.Itoa(l.Tolerance)} {
+		b.WriteString("set openweir.main.latency_" + k + "='" + strings.ReplaceAll(v, "'", `'\''`) + "'\n")
 	}
 	for k, v := range map[string]string{"update_hours": strconv.Itoa(p.UpdateHours), "enabled": bit(p.Enabled), "method": p.Method, "dns": bit(p.DNS)} {
 		b.WriteString("set openweir.main." + k + "='" + v + "'\n")

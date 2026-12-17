@@ -20,7 +20,7 @@ type trialNodes struct {
 func (f *trialNodes) Groups(context.Context) ([]control.Group, error)            { return f.groups, f.local }
 func (f *trialNodes) Version(context.Context) (string, error)                    { return "fixture", f.local }
 func (f *trialNodes) Delays(context.Context) (map[string]control.Latency, error) { return nil, f.local }
-func (f *trialNodes) Measure(_ context.Context, id string) (control.Latency, error) {
+func (f *trialNodes) Measure(_ context.Context, id string, _ string, _ time.Duration) (control.Latency, error) {
 	f.probes = append(f.probes, id)
 	if delay, ok := f.latency[id]; ok {
 		return control.Latency{Delay: delay, Measured: time.Now().Unix()}, nil
@@ -48,26 +48,26 @@ func TestFailoverUsesReachablePeerOfPureSelector(t *testing.T) {
 
 	f := &trialNodes{latency: map[string]uint64{b: 32, c: 14}}
 	ctx := context.Background()
-	one, next := probeFailover(ctx, f, g, nodeFailure{})
+	one, next := probeFailover(ctx, f, g, nodeFailure{}, DefaultLatency())
 	if next != "" || one.misses != 1 || len(f.probes) != 1 {
 		t.Fatal("first miss switched", one, next)
 	}
-	_, next = probeFailover(ctx, f, g, one)
+	_, next = probeFailover(ctx, f, g, one, DefaultLatency())
 	if next != c {
 		t.Fatal("did not choose fastest freshly reachable peer", next)
 	}
 
 	f.latency = map[string]uint64{a: 0}
-	if state, next := probeFailover(ctx, f, g, one); state.misses != 0 || next != "" {
+	if state, next := probeFailover(ctx, f, g, one, DefaultLatency()); state.misses != 0 || next != "" {
 		t.Fatal("misclassified a sub-millisecond measurement")
 	}
 	f.latency = nil
-	_, next = probeFailover(ctx, f, g, one)
+	_, next = probeFailover(ctx, f, g, one, DefaultLatency())
 	if next != "" {
 		t.Fatal("external test outage switched nodes")
 	}
 	f.local = errors.New("control not answering")
-	state, next := probeFailover(ctx, f, g, one)
+	state, next := probeFailover(ctx, f, g, one, DefaultLatency())
 	if next != "" || state.misses != 0 {
 		t.Fatal("core failure counted as node failure")
 	}

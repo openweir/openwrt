@@ -55,6 +55,7 @@ type Timing struct{ Start, Stop, Heartbeat, Retry time.Duration }
 var DefaultTiming = Timing{180 * time.Second, 15 * time.Second, 2 * time.Second, 30 * time.Second}
 
 type Manager struct {
+	AfterLoad   func(context.Context) error
 	instance    int64
 	mu          sync.Mutex
 	store       Store
@@ -311,7 +312,7 @@ func (m *Manager) Run(ctx context.Context) {
 			actual, e = m.selected(attempt)
 		}
 		if e == nil && attempt.Err() == nil {
-			m.publish(i, actual)
+			m.publish(attempt, i, actual)
 			m.startFailover(attempt, i)
 			e = m.watch(attempt)
 		}
@@ -348,7 +349,7 @@ func (m *Manager) Run(ctx context.Context) {
 }
 
 // publish records the running revision and the group selections the core reports.
-func (m *Manager) publish(i Intent, actual map[string]string) {
+func (m *Manager) publish(ctx context.Context, i Intent, actual map[string]string) {
 	m.mu.Lock()
 	scope := i.Scope()
 	if i.Revision == m.state.Intent.Revision {
@@ -399,6 +400,9 @@ func (m *Manager) publish(i Intent, actual map[string]string) {
 		}
 	}
 	m.mu.Unlock()
+	if m.AfterLoad != nil && m.AfterLoad(ctx) != nil && ctx.Err() == nil {
+		m.log("core", "warn", "core selection unavailable")
+	}
 }
 
 // Restart releases and starts the takeover again with the saved intent, as a change that needs
@@ -486,7 +490,7 @@ func (m *Manager) reload(ctx context.Context) error {
 	m.generation++
 	m.mu.Unlock()
 	m.stopFailover()
-	m.publish(i, actual)
+	m.publish(ctx, i, actual)
 	m.startFailover(ctx, i)
 	return nil
 }

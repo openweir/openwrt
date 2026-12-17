@@ -72,6 +72,7 @@ type selectionBackend interface {
 	Select(context.Context, string, string) error
 }
 type GroupResult struct {
+	Follow   string `json:"follow,omitempty"`
 	Saved    string `json:"saved"`
 	Applied  string `json:"applied,omitempty"`
 	State    string `json:"state"`
@@ -87,10 +88,10 @@ func (m *Manager) Choose(source, group, node string) (uint64, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.chooseLocked(source, group, node)
+	return m.chooseLocked(source, group, node, "")
 }
 
-func (m *Manager) chooseLocked(source, group, node string) (uint64, error) {
+func (m *Manager) chooseLocked(source, group, node, region string) (uint64, error) {
 	if m.frozen {
 		return 0, ErrNotReady
 	}
@@ -102,6 +103,14 @@ func (m *Manager) chooseLocked(source, group, node string) (uint64, error) {
 		i.Choices[source] = map[string]string{}
 	}
 	i.Choices[source][group] = node
+	if region == "" {
+		delete(i.Follow[source], group)
+	} else {
+		if i.Follow[source] == nil {
+			i.Follow[source] = map[string]string{}
+		}
+		i.Follow[source][group] = region
+	}
 	i.Revision++
 	if e := m.store.Save(i); e != nil {
 		return 0, e
@@ -259,6 +268,7 @@ func (m *Manager) PruneChoices(source string, p subscription.Profile) {
 		for group := range i.Choices[source] {
 			if strings.HasPrefix(group, "group:") && !groups[group] {
 				delete(i.Choices[source], group)
+				delete(i.Follow[source], group)
 			}
 		}
 		return nil
@@ -279,6 +289,7 @@ func (m *Manager) GroupState(source string) map[string]GroupResult {
 			r.Applied = ""
 			r.State = "saved"
 		}
+		r.Follow = m.state.Intent.Follow[source][id]
 		ret[id] = r
 	}
 	return ret
