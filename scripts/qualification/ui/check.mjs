@@ -1504,8 +1504,24 @@ async function checkAccounts(browser, base) {
 		await renew.click();
 		await account.getByRole('switch', { name: '自动续费', checked: true }).waitFor();
 		assert.equal(await page.evaluate(() => window.model.sources[0].plan.autoRenew), true, 'auto-renewal is switched on the provider');
-		await choose(page, head.getByRole('button', { name: '示例服务商 账户的操作' }), '刷新');
+		await page.locator('.ow-main[aria-busy=false]').waitFor();
+		// A menu open as its page redraws, here once 刷新 is done, opens again on the button drawn anew.
+		await page.evaluate(() => { window.model.controls.holdAccount = true; });
+		const actions = head.getByRole('button', { name: '示例服务商 账户的操作' });
+		await choose(page, actions, '刷新');
 		await page.waitForFunction(() => window.model.controls.accountRefreshes === 1);
+		await actions.click();
+		const actionMenu = page.getByRole('menu', { name: '示例服务商 账户的操作' });
+		await actionMenu.waitFor();
+		await page.evaluate(() => {
+			document.querySelector('.ow-accounts-page').dataset.before = '';
+			window.model.controls.releaseAccount();
+		});
+		await page.waitForFunction(() => document.querySelector('.ow-accounts-page:not([data-before])'));
+		await actionMenu.getByRole('menuitem', { name: '在用户中心打开' }).waitFor();
+		assert.equal(await actions.getAttribute('aria-expanded'), 'true', 'the redrawn button\'s menu is open');
+		await page.keyboard.press('Escape');
+		await actionMenu.waitFor({ state: 'detached' });
 		await account.getByRole('button', { name: '退出登录…' }).click();
 		await page.getByRole('dialog', { name: '退出「示例服务商」？' }).getByRole('button', { name: '取消' }).click();
 		await page.screenshot({ path: path.join(output, 'accounts-1280.png'), fullPage: true });

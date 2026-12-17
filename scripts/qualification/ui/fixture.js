@@ -443,7 +443,15 @@ export function fixture(empty = false, preparing = false, state = '') {
 				}
 				if (r.action === 'account') {
 					controls.accountRefreshes = (controls.accountRefreshes || 0) + 1;
-					return job({ok:true,data:{plans:sources.filter((x) => x.kind === 'platform').map((x) => x.plan), sources:sources.filter((x) => x.kind === 'platform').map((x) => x.source)}});
+					const refreshed = job({ok:true,data:{plans:sources.filter((x) => x.kind === 'platform').map((x) => x.plan), sources:sources.filter((x) => x.kind === 'platform').map((x) => x.source)}});
+					// controls.holdAccount keeps the next account refresh running until controls.releaseAccount().
+					if (controls.holdAccount) {
+						controls.holdAccount = false;
+						const done = tasks.get(refreshed.task);
+						tasks.set(refreshed.task, { stage: 'running' });
+						controls.releaseAccount = () => tasks.set(refreshed.task, done);
+					}
+					return refreshed;
 				}
 				if (r.action === 'login' || r.action === 'verify_two_factor') {
 					controls.signIn = r.action === 'login' ? r.args : controls.signIn;

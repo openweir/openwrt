@@ -145,7 +145,8 @@ export function mount(root, invoke) {
 		noticeTimer,
 		onceMounted = root.isConnected,
 		// The page main shows, so a redraw of it can keep the focus where it was.
-		drawn = '';
+		drawn = '',
+		drawnDetail = '';
 	const memory = {};
 	// The mounted page's feedback lines by key, for outcomes reported after it re-rendered.
 	let keyed = new Map();
@@ -478,10 +479,14 @@ export function mount(root, invoke) {
 		body.append(...[detail, foot(button(later, () => d.close()), act(() => d.close()))].filter(Boolean));
 		return new Promise((resolve) => d.addEventListener('close', () => resolve(accepted), { once: true }));
 	}
-	const openMenus = new Set();
+	// Each open menu's close, with its button.
+	const openMenus = new Map();
 	// The rarer actions of a row or a card behind a button, ⋯ unless trigger says otherwise. items
 	// (or a function giving them when it opens) are [label, handler, { danger, disabled, checked,
 	// note }] or '-' for a line. An action's error is reported against the trigger.
+	// A menu's button, told from the page's others by its label, or its text where it has none.
+	const menuKey = (b) => b.getAttribute('aria-label') || b.textContent.trim();
+	const triggers = (within, key) => [...within.querySelectorAll('[aria-haspopup="menu"]')].filter((b) => menuKey(b) === key);
 	function menu(label, items, { trigger = null } = {}) {
 		const t = trigger || h('button', { type: 'button', class: 'ow-more' }, icon('more', 16, 2.6));
 		if (!trigger) t.setAttribute('aria-label', label);
@@ -567,7 +572,7 @@ export function mount(root, invoke) {
 				}
 			});
 			(t.closest('dialog[open]') || root).append(list);
-			openMenus.add(close);
+			openMenus.set(close, t);
 			place();
 			// A redraw that replaced the button takes its menu with it.
 			const alive = () => {
@@ -642,7 +647,6 @@ export function mount(root, invoke) {
 	}
 	async function render() {
 		scope?.abort();
-		for (const close of [...openMenus]) close(false);
 		const controller = new AbortController();
 		scope = controller;
 		const { page, detail } = route();
@@ -796,6 +800,15 @@ export function mount(root, invoke) {
 			if (controller.signal.aborted) return;
 			const focused = document.activeElement,
 				focusKey = drawn === page && main.contains(focused) ? focused.dataset.focusKey : '';
+			// A menu open on the page opens again on its button's counterpart when the same page is
+			// drawn again, as a change saved a moment before redraws it; the item in focus keeps it.
+			const again = drawn === page && drawnDetail === detail,
+				reopen = [...openMenus].filter(([, b]) => main.contains(b)).map(([close, b]) => {
+					const at = [again && menuKey(b), triggers(main, menuKey(b)).indexOf(b)];
+					close(false);
+					return at;
+				}),
+				item = reopen.length && focused?.closest?.('.ow-menu') ? focused.textContent : '';
 			// Kept outcomes are in their new lines before these are shown: they are not news, so a
 			// screen reader does not read them out again at every redraw.
 			keyed = lines;
@@ -804,7 +817,10 @@ export function mount(root, invoke) {
 			main.replaceChildren(content);
 			placeAlert(content);
 			drawn = page;
+			drawnDetail = detail;
 			refocus(content, focusKey);
+			for (const [key, at] of reopen) if (key) triggers(content, key)[at]?.click();
+			if (item) [...root.querySelectorAll('.ow-menu [role^="menuitem"]')].find((b) => b.textContent === item)?.focus({ preventScroll: true });
 			ui.afterRender?.();
 		} catch (e) {
 			if (!controller.signal.aborted) {
@@ -841,6 +857,7 @@ export function mount(root, invoke) {
 	}
 	function changePage() {
 		for (const d of root.querySelectorAll('dialog[open]')) d.close();
+		for (const close of [...openMenus.keys()]) close(false);
 		render();
 	}
 	window.addEventListener('hashchange', changePage);
