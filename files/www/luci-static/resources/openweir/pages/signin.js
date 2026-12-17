@@ -10,7 +10,7 @@ import { write, input, field, form, importSource, date, ids, hostOf, importLater
 export function login(u, d, mount, { head, done = null, extra = null, start = null, first = false } = {}) {
 	let providers = null, failed = false, query = '', picked = null;
 	const added = new Set((u.sources || []).filter((s) => s.kind === 'platform' && !s.revoked && s.origin).map((s) => s.origin));
-	const cancel = () => (first ? null : u.button(t('取消'), () => d.close()));
+	const cancel = () => u.button(t('取消'), () => d.close());
 	const listTitle = first ? t('登录服务商') : t('添加服务商');
 	async function fetchList(again = false) {
 		if (again) d.providers = null;
@@ -36,7 +36,7 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 		next.disabled = !picked;
 		const searchBox = (disabled) => u.h('label', { class: 'ow-search ow-search-lg' }, icon('search', 14),
 			u.h('input', { type: 'search', placeholder: t('搜索服务商名称或地址'), 'aria-label': t('搜索服务商名称或地址'), value: query, disabled }));
-		const ways = extra ? [extra()] : first ? [u.h('div', { class: 'ow-or' }, t('没有账号也能用')), u.h('div', { class: 'ow-center' }, u.button(t('在订阅页从链接导入'), () => u.go('subscriptions/link'), 'ow-link'))] : [];
+		const ways = extra ? [extra()] : first ? [u.h('div', { class: 'ow-or' }, t('没有账号也能用')), u.h('div', { class: 'ow-center' }, u.button(t('从链接导入…'), () => u.go('subscriptions/link'), 'ow-link'))] : [];
 		if (!providers) {
 			next.disabled = true;
 			mount.replaceChildren(
@@ -256,7 +256,7 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 			head({ title: t('这个账户还没有订阅'), at: 3, name: t('选择订阅') });
 			mount.replaceChildren(
 				u.h('p', { class: 'ow-muted' }, account),
-				u.h('p', {}, t('在服务商网站购买套餐后，账号页会自动同步；也可以在账号页手动刷新。')),
+				u.h('p', {}, t('在服务商网站购买套餐后，订阅页会自动同步；也可以在账户的 ⋯ 里刷新。')),
 				u.foot(u.h('a', { class: 'ow-button', href: origin + '/plans', target: '_blank', rel: 'noopener' }, t('选购套餐'), icon('external', 14)), u.button(t('完成'), () => finish(null), 'ow-primary')),
 			);
 			return;
@@ -310,7 +310,7 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 		mount.replaceChildren(
 			u.h('p', { class: 'ow-muted' }, account),
 			u.h('div', { class: 'ow-options', role: 'radiogroup', 'aria-label': t('选择要使用的订阅') }, ...rows),
-			u.h('p', { class: 'ow-hint' }, t('账户里的订阅都会列在账号页「此账户的订阅」里，这里选现在用哪一个')),
+			u.h('p', { class: 'ow-hint' }, t('账户里的订阅都会列在订阅页这个服务商下，这里选现在用哪一个')),
 			progress,
 			u.foot(later, go),
 		);

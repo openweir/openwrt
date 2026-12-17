@@ -1,90 +1,62 @@
 import { h, icon, bytes, day, providerMark, siteLogo, badge, planExpired } from '../dom.js';
 import { t } from '../i18n.js';
 import { login } from './signin.js';
-import { rowKit, write, logout, hostOf } from './sources.js';
+import { write, logout, hostOf } from './sources.js';
 
-// 账号: a section each provider account, its subscription in use and the account's others, and the
-// links to the provider's site. Without an account the page is the sign-in's first step; with one,
-// 添加服务商 opens the same steps under the last account.
-export async function accounts(u) {
-	const all = (u.sources || []).filter((s) => !s.revoked && s.kind === 'platform');
-	const kit = await rowKit(u, all);
+// A provider's subscriptions by account, as 订阅 lists them, the desktop app's way: a section each
+// account, its row opening the account, then its subscriptions. The account shows the subscription
+// in use with its usage and renewal, the account's subscriptions and 账户与安全.
+export function accountsOf(sources) {
 	const byAccount = new Map();
-	for (const s of all) {
+	for (const s of sources) {
 		const key = (s.origin || '') + '\n' + (s.account || '');
 		if (!byAccount.has(key)) byAccount.set(key, []);
 		byAccount.get(key).push(s);
 	}
-	const state = (u.memory.accounts ||= {});
-	const relogin = u.detail.startsWith('login:') ? all.find((s) => s.source === u.detail.slice(6)) : null;
-	const sections = [...byAccount.values()].map((plans) => accountSection(u, kit, plans));
-	const head = h('div', { class: 'ow-page-head' },
-		h('div', { class: 'ow-page-title' }, h('h1', {}, t('账号')),
-			h('span', { class: 'ow-page-note' }, all.length ? t('服务商账户：在这里登录，看订阅的状态，续费和更换套餐在服务商网站完成') : t('还没有服务商账户'))));
-	const slot = h('div', { class: 'ow-signin-slot' });
-	const add = all.length && u.button(t('添加服务商'), () => open(), 'ow-add-provider');
-	if (add) add.prepend(icon('plus', 16));
-	// The steps, in a card of their own; closing them brings 添加服务商 back.
-	function open(start = null) {
-		state.adding = true;
-		if (add) add.hidden = true;
-		const title = h('h2', { tabindex: '-1' });
-		const steps = h('div', { class: 'ow-steps' });
-		const backSlot = h('span');
-		const mount = h('div', { class: 'ow-stack' });
-		const card = h('section', { class: 'ow-signin', 'aria-label': t('登录服务商') }, h('div', { class: 'ow-modal-head' }, backSlot, h('div', {}, title, steps)), mount);
-		const d = {
-			open: true,
-			providers: state.providers,
-			close() {
-				d.open = false;
-				state.adding = false;
-				slot.replaceChildren();
-				if (add) {
-					add.hidden = false;
-					add.focus();
-				}
-			},
-		};
-		login(u, d, mount, {
-			first: !all.length,
-			start,
-			head: ({ title: text, at, name, back }) => {
-				title.textContent = text;
-				steps.replaceChildren(h('span', { 'aria-hidden': 'true' }, ...[1, 2, 3].map((i) => h('i', { class: i <= at ? 'on' : null }))),
-					h('span', {}, t('第 {at} 步，共 {total} 步', { at, total: 3 }) + ' · ' + name));
-				backSlot.replaceChildren();
-				if (back) {
-					const b = u.button('', back, 'ow-back');
-					b.append(icon('back', 16, 2));
-					b.setAttribute('aria-label', t('返回'));
-					backSlot.append(b);
-				}
-				if (card.contains(document.activeElement) || !document.activeElement || document.activeElement === document.body) requestAnimationFrame(() => card.contains(document.activeElement) || title.focus({ preventScroll: true }));
-			},
-		});
-		state.providers = undefined;
-		slot.replaceChildren(card);
-		if (all.length) requestAnimationFrame(() => card.scrollIntoView({ block: 'nearest' }));
-	}
-	u.afterRender = () => {
-		if (relogin) {
-			history.replaceState(history.state, '', '#accounts');
-			open({ origin: relogin.origin, name: relogin.name?.split(' · ')[0] || hostOf(relogin.origin), logo: siteLogo(relogin.origin) });
-		} else if (!all.length || state.adding) open();
-	};
-	u.openSignIn = open;
-	return h('div', { class: 'ow-stack ow-accounts-page' }, head, kit.allBanner, ...sections, add || null, slot);
+	return [...byAccount.values()];
 }
-
-// One account: its head and menu, the subscription in use with its usage and renewal, the account's
-// subscriptions, and 账户与安全.
-function accountSection(u, kit, plans) {
+const about = (plans) => {
 	const first = plans[0];
 	const origin = first.origin || '';
-	const site = first.name?.split(' · ')[0] || hostOf(origin);
-	const signedOut = plans.some((s) => s.login_required);
-	const synced = Math.max(0, ...plans.map((s) => Date.parse(s.updated_at || '') || 0));
+	return {
+		first, origin,
+		site: first.name?.split(' · ')[0] || hostOf(origin),
+		signedOut: plans.some((s) => s.login_required),
+		synced: Math.max(0, ...plans.map((s) => Date.parse(s.updated_at || '') || 0)),
+	};
+};
+export const accountLink = (plans) => '#subscriptions/account:' + encodeURIComponent(plans[0].source);
+const accountNote = ({ first, signedOut, synced }) => signedOut
+	? h('span', { class: 'ow-warn-text' }, [first.account, t('需要重新登录')].filter(Boolean).join(' · '))
+	: h('small', {}, [first.account, synced && ago(synced)].filter(Boolean).join(' · '));
+function accountMenu(u, a, plans) {
+	return u.menu(t('{name} 账户的操作', { name: a.site }), [
+		[t('刷新'), async () => {
+			await write(u, 'account', { source: a.first.source });
+			await u.refresh();
+		}],
+		[t('在用户中心打开'), () => window.open(a.origin + '/', '_blank', 'noopener')],
+		'-',
+		[t('退出登录…'), () => logout(u, a.site, plans), { danger: true }],
+	]);
+}
+
+// On 订阅: the account's section, its row and then its subscriptions.
+export function accountSection(u, kit, plans) {
+	const a = about(plans);
+	const synced = a.signedOut ? h('span', { class: 'ow-warn-text' }, t('需要重新登录')) : a.synced ? h('small', {}, ago(a.synced)) : null;
+	const open = h('a', { class: 'ow-account-open', href: accountLink(plans) },
+		h('div', { class: 'ow-source-main' }, h('div', { class: 'ow-source-title' }, h('strong', {}, a.first.account || a.site)), synced),
+		icon('right', 14, 2));
+	const row = h('div', { class: 'ow-source-row ow-account-row' }, open, h('div', { class: 'ow-actions' }, accountMenu(u, a, plans)));
+	return h('section', { class: 'ow-source-group', 'aria-label': a.site },
+		h('div', { class: 'ow-source-group-head' }, providerMark({ name: a.site, logo: siteLogo(a.origin) }, 24), h('strong', {}, a.site)),
+		h('div', { class: 'ow-list' }, row, ...plans.map(kit.sourceRow)));
+}
+
+// #subscriptions/account:<a subscription of it>: the account, under 订阅.
+export function accountPage(u, kit, plans) {
+	const a = about(plans);
 	const current = u.status.intent?.source;
 	// 当前订阅: the one in use when it is the account's, else the one with the most left.
 	const usable = plans.filter((s) => !planExpired(s) && !s.suspended);
@@ -93,34 +65,70 @@ function accountSection(u, kit, plans) {
 		return p.total > 0 ? p.total - (Number(p.upload) || 0) - (Number(p.download) || 0) : Infinity;
 	};
 	const shown = plans.find((s) => s.source === current) ||
-		usable.sort((a, b) => left(b) - left(a) || (Date.parse(b.plan?.expireAt || '') || Infinity) - (Date.parse(a.plan?.expireAt || '') || Infinity))[0] ||
-		[...plans].sort((a, b) => (Date.parse(b.plan?.expireAt || '') || 0) - (Date.parse(a.plan?.expireAt || '') || 0))[0];
-	const open = (path) => window.open(origin + path, '_blank', 'noopener');
-	const more = u.menu(t('{name} 账户的操作', { name: site }), [
-		[t('刷新'), async () => {
-			await write(u, 'account', { source: first.source });
-			await u.refresh();
-		}],
-		[t('在用户中心打开'), () => open('/')],
-		'-',
-		[t('退出登录…'), () => logout(u, site, plans), { danger: true }],
-	]);
-	const note = signedOut
-		? h('span', { class: 'ow-warn-text' }, [first.account, t('需要重新登录')].filter(Boolean).join(' · '))
-		: h('small', {}, [first.account, synced && ago(synced)].filter(Boolean).join(' · '));
-	const relogin = () => u.openSignIn?.({ origin, name: site, logo: siteLogo(origin) });
-	return h('section', { class: 'ow-account', 'aria-label': site },
-		h('div', { class: 'ow-account-head' }, providerMark({ name: site, logo: siteLogo(origin) }, 24), h('h2', {}, site), note, h('span', { class: 'ow-spacer' }), more),
-		h('div', { class: 'ow-account-body' },
-			h('div', { class: 'ow-stack ow-account-col' },
-				h('h3', { class: 'ow-account-label' }, t('当前订阅')),
-				currentCard(u, shown, origin, signedOut && relogin, synced)),
-			h('div', { class: 'ow-stack ow-account-col' },
-				h('h3', { class: 'ow-account-label' }, t('此账户的订阅（{n}）', { n: plans.length })),
-				h('div', { class: 'ow-list' }, ...plans.map(kit.sourceRow)),
-				!signedOut && h('h3', { class: 'ow-account-label' }, t('账户与安全')),
-				!signedOut && securityCard(u, site, plans, open))));
+		usable.sort((x, y) => left(y) - left(x) || (Date.parse(y.plan?.expireAt || '') || Infinity) - (Date.parse(x.plan?.expireAt || '') || Infinity))[0] ||
+		[...plans].sort((x, y) => (Date.parse(y.plan?.expireAt || '') || 0) - (Date.parse(x.plan?.expireAt || '') || 0))[0];
+	const relogin = () => u.go('subscriptions/login:' + a.first.source);
+	const back = h('a', { class: 'ow-button ow-sm ow-back-link', href: '#subscriptions' }, icon('back', 14, 2), t('订阅'));
+	const head = h('div', { class: 'ow-page-head' },
+		h('div', { class: 'ow-page-title' }, back, h('div', { class: 'ow-account-head' },
+			providerMark({ name: a.site, logo: siteLogo(a.origin) }, 28), h('h1', {}, a.site), accountNote(a), h('span', { class: 'ow-spacer' }), accountMenu(u, a, plans))));
+	return h('div', { class: 'ow-stack ow-accounts-page' }, head, kit.allBanner,
+		h('section', { class: 'ow-account', 'aria-label': a.site },
+			h('div', { class: 'ow-account-body' },
+				h('div', { class: 'ow-stack ow-account-col' },
+					h('h3', { class: 'ow-account-label' }, t('当前订阅')),
+					currentCard(u, shown, a.origin, a.signedOut && relogin, a.synced)),
+				h('div', { class: 'ow-stack ow-account-col' },
+					h('h3', { class: 'ow-account-label' }, t('此账户的订阅（{n}）', { n: plans.length })),
+					h('div', { class: 'ow-list' }, ...plans.map(kit.sourceRow)),
+					!a.signedOut && h('h3', { class: 'ow-account-label' }, t('账户与安全')),
+					!a.signedOut && securityCard(u, a.site, plans)))));
 }
+
+// Signing in to a provider, in a card of its own at the top of 订阅, in place of what hide holds;
+// closing it puts them back.
+export function signInCard(u, slot, { first = false, start = null, hide = [] } = {}) {
+	const title = h('h2', { tabindex: '-1' });
+	const steps = h('div', { class: 'ow-steps' });
+	const backSlot = h('span');
+	const mount = h('div', { class: 'ow-stack' });
+	const card = h('section', { class: 'ow-signin', 'aria-label': t('登录服务商') }, h('div', { class: 'ow-modal-head' }, backSlot, h('div', {}, title, steps)), mount);
+	const state = (u.memory.signin ||= {});
+	state.open = true;
+	const d = {
+		open: true,
+		providers: state.providers,
+		close() {
+			d.open = false;
+			state.open = false;
+			slot.replaceChildren();
+			for (const el of hide) el.hidden = false;
+		},
+	};
+	login(u, d, mount, {
+		first,
+		start,
+		head: ({ title: text, at, name, back }) => {
+			title.textContent = text;
+			steps.replaceChildren(h('span', { 'aria-hidden': 'true' }, ...[1, 2, 3].map((i) => h('i', { class: i <= at ? 'on' : null }))),
+				h('span', {}, t('第 {at} 步，共 {total} 步', { at, total: 3 }) + ' · ' + name));
+			backSlot.replaceChildren();
+			if (back) {
+				const b = u.button('', back, 'ow-back');
+				b.append(icon('back', 16, 2));
+				b.setAttribute('aria-label', t('返回'));
+				backSlot.append(b);
+			}
+			if (card.contains(document.activeElement) || !document.activeElement || document.activeElement === document.body) requestAnimationFrame(() => card.contains(document.activeElement) || title.focus({ preventScroll: true }));
+		},
+	});
+	state.providers = undefined;
+	for (const el of hide) el.hidden = true;
+	slot.replaceChildren(card);
+	requestAnimationFrame(() => card.scrollIntoView({ block: 'nearest' }));
+}
+// Reopening a signed-out account's sign-in at its provider.
+export const signInAgain = (s) => ({ origin: s.origin, name: s.name?.split(' · ')[0] || hostOf(s.origin), logo: siteLogo(s.origin) });
 
 function currentCard(u, s, origin, relogin, synced) {
 	const p = s?.plan || {};
@@ -167,7 +175,7 @@ function currentCard(u, s, origin, relogin, synced) {
 	return h('div', { class: 'ow-card ow-kv-card' }, ...rows);
 }
 
-function securityCard(u, site, plans, open) {
+function securityCard(u, site, plans) {
 	const link = (text, path) => h('a', { class: 'ow-button ow-sm', href: plans[0].origin + path, target: '_blank', rel: 'noopener' }, text, icon('external', 12));
 	return h('div', { class: 'ow-card ow-kv-card' },
 		h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('用户中心')), h('small', {}, t('购买套餐、充值和订单都在服务商的用户中心'))), link(t('打开'), '/')),

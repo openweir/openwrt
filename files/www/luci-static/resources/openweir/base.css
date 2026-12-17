@@ -1305,6 +1305,12 @@ body:has(.ow-frame) {
 .ow .ow-empty-state > button {
 	margin-top: 6px;
 }
+.ow .ow-empty-state > div.ow-actions {
+	flex-direction: row;
+	flex-wrap: wrap;
+	justify-content: center;
+	margin-top: 6px;
+}
 .ow .ow-empty-state.ow-flat {
 	background: none;
 	box-shadow: none;

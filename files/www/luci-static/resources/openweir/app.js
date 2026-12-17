@@ -3,7 +3,6 @@ import { locale, t } from './i18n.js';
 import { region, loadRegions } from './regions.js';
 import { overview } from './pages/overview.js';
 import { subscriptions } from './pages/sources.js';
-import { accounts } from './pages/accounts.js';
 import { rules } from './pages/rules.js';
 import { devices } from './pages/devices.js';
 import { records } from './pages/records.js';
@@ -12,7 +11,6 @@ import { settings } from './pages/settings.js';
 // The pages: [name in the rail, the page, its icon]. 连接 and 日志 are the two tabs of 活动.
 const views = {
 	overview: [t('首页'), overview, 'shield'],
-	accounts: [t('账号'), accounts, 'user'],
 	subscriptions: [t('订阅'), subscriptions, 'link'],
 	rules: [t('规则'), rules, 'branch'],
 	devices: [t('设备'), devices, 'monitor'],
@@ -20,7 +18,7 @@ const views = {
 	logs: [t('活动'), records, 'pulse'],
 	settings: [t('设置'), settings, 'gear'],
 };
-const railPages = ['overview', 'rules', 'connections', 'accounts', 'subscriptions', 'devices', 'settings'];
+const railPages = ['overview', 'rules', 'connections', 'subscriptions', 'devices', 'settings'];
 const activity = new Set(['connections', 'logs']);
 const aliases = {
 	home: 'overview',
@@ -28,7 +26,9 @@ const aliases = {
 	nodes: 'overview',
 	groups: 'overview',
 	subs: 'subscriptions',
-	account: 'accounts',
+	// The provider accounts are under 订阅, as in the desktop app.
+	accounts: 'subscriptions',
+	account: 'subscriptions',
 	activity: 'connections',
 	events: 'logs',
 };
@@ -101,25 +101,19 @@ export function mount(root, invoke) {
 	const toasts = h('div', { class: 'ow-toasts', role: 'status' });
 	const loading = h('div', { class: 'ow-loading-bar', role: 'progressbar', 'aria-label': t('正在加载') });
 	const pane = h('div', { class: 'ow-page' }, loading, alert, main);
-	// 账号 and 订阅 count their subscriptions whose automatic update waits for a confirmation: a
-	// provider's under 账号, the rest under 订阅.
-	const counts = ['accounts', 'subscriptions'].map((page) => {
-		const count = h('em', { class: 'ow-count', 'aria-hidden': 'true', hidden: true }),
-			note = h('span', { id: 'ow-pending-' + page, hidden: true });
-		items.querySelector('a[href="#' + page + '"]').append(count);
-		nav.append(note);
-		return { page, count, note };
-	});
+	// 订阅 counts the subscriptions whose automatic update waits for a confirmation.
+	const pendingCount = h('em', { class: 'ow-count', 'aria-hidden': 'true', hidden: true }),
+		pendingNote = h('span', { id: 'ow-pending-subscriptions', hidden: true });
+	items.querySelector('a[href="#subscriptions"]').append(pendingCount);
+	nav.append(pendingNote);
 	function countPending(sources) {
-		for (const { page, count, note } of counts) {
-			const n = sources.filter((s) => !s.revoked && (s.kind === 'platform') === (page === 'accounts') && s.pending_update?.code === 'confirmation_required').length;
-			count.textContent = n || '';
-			count.hidden = !n;
-			note.textContent = n ? t('{n} 个订阅变更待确认', { n }) : '';
-			const link = count.parentElement;
-			if (n) link.setAttribute('aria-describedby', note.id);
-			else link.removeAttribute('aria-describedby');
-		}
+		const n = sources.filter((s) => !s.revoked && s.pending_update?.code === 'confirmation_required').length;
+		pendingCount.textContent = n || '';
+		pendingCount.hidden = !n;
+		pendingNote.textContent = n ? t('{n} 个订阅变更待确认', { n }) : '';
+		const link = pendingCount.parentElement;
+		if (n) link.setAttribute('aria-describedby', pendingNote.id);
+		else link.removeAttribute('aria-describedby');
 	}
 	root.replaceChildren(h('div', { class: 'ow-frame' }, nav, pane), toasts);
 	const paintScheme = () => {

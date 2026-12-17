@@ -1,5 +1,50 @@
-/* 账号: a section each account, its head and menu, then two columns: the subscription in use, and the
-   account's subscriptions over 账户与安全. The sign-in's steps sit in a card of their own. */
+/* On 订阅, an account is the first row under its provider: its email and when it last synced, opening
+   the account. The account's page goes back to 订阅 and has two columns: the subscription in use, and
+   the account's subscriptions over 账户与安全. The sign-in's steps sit in a card of their own. */
+.ow a.ow-account-open {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-width: 0;
+	margin: -6px -8px;
+	padding: 6px 8px;
+	border-radius: 10px;
+	color: inherit;
+	text-decoration: none;
+}
+.ow a.ow-account-open:hover {
+	background: var(--ow-tint);
+}
+.ow a.ow-account-open > .ow-source-main {
+	flex: 1;
+}
+.ow a.ow-account-open > .ow-icon {
+	flex: none;
+	color: var(--ow-subtle);
+}
+.ow .ow-account-open small {
+	overflow: hidden;
+	color: var(--ow-subtle);
+	font-size: 13px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ow .ow-accounts-page .ow-page-title {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 10px;
+	min-width: 0;
+}
+.ow .ow-accounts-page .ow-account-head {
+	align-self: stretch;
+}
+.ow a.ow-back-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
 .ow .ow-accounts-page {
 	gap: 28px;
 }
@@ -15,7 +60,7 @@
 	gap: 10px;
 	min-width: 0;
 }
-.ow .ow-account-head h2 {
+.ow .ow-account-head :is(h1, h2) {
 	margin: 0;
 	color: var(--ow-strong);
 	font-size: 18px;
@@ -90,9 +135,6 @@
 	gap: 10px;
 	min-height: 0;
 	padding: 12px 0;
-}
-.ow button.ow-add-provider {
-	align-self: flex-start;
 }
 .ow .ow-signin {
 	display: flex;

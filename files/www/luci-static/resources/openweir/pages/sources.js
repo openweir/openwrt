@@ -3,6 +3,7 @@ import { installLatest, kernelVersion } from './versions.js';
 import { environmentRows, environmentReady, firewallName } from './environment.js';
 import { t, tc } from '../i18n.js';
 import { login } from './signin.js';
+import { accountsOf, accountSection, accountPage, signInCard, signInAgain } from './accounts.js';
 // Subscription secrets are submitted directly to rpcd and never enter a route, storage key or
 // display label.
 const formats = {
@@ -978,7 +979,7 @@ export async function rowKit(u, sources) {
         let running = null;
         const runUpdate = () => {
             if (s.kind === 'file') return reimport(u, s.source, message);
-            if (s.login_required) return u.go('accounts/login:' + s.source);
+            if (s.login_required) return u.go('subscriptions/login:' + s.source);
             if (!running) {
                 const busy = (on) => {
                     for (const b of [main, more].filter(Boolean))
@@ -1048,17 +1049,23 @@ export async function rowKit(u, sources) {
     const planName = (s) => (s.kind === 'platform' && s.name?.includes(' · ') ? s.name.slice(s.name.indexOf(' · ') + 3) : s.name || untitled);
     return { sourceRow, updateMany, updateAll, allBanner, planName, canRefresh };
 }
-// The subscriptions with no account: links, files and pasted nodes, each under its head, and the
-// overrides. A provider's subscriptions are on the 账号 page.
+// 订阅: each provider account with its subscriptions, then links, files and pasted nodes, each under
+// its head, and the overrides.
 export async function subscriptions(u) {
-    const sources = (u.sources || []).filter((s) => !s.revoked && s.kind !== 'platform');
-    const kit = await rowKit(u, sources);
-    const current = u.status.intent?.source;
-    const inUse = (u.sources || []).find((s) => s.source === current && !s.revoked);
+    const live = (u.sources || []).filter((s) => !s.revoked);
+    const sources = live.filter((s) => s.kind !== 'platform');
+    const accounts = accountsOf(live.filter((s) => s.kind === 'platform'));
+    const kit = await rowKit(u, live);
+    // #subscriptions/account:<a subscription of it> is the account; one signed out since goes back.
+    if (u.detail.startsWith('account:')) {
+        const plans = accounts.find((list) => list.some((s) => s.source === u.detail.slice(8)));
+        if (plans) return accountPage(u, kit, plans);
+        history.replaceState(history.state, '', '#subscriptions');
+    }
     const section = (mark, title, note, rows) => u.h('section', { class: 'ow-source-group', 'aria-label': title },
         u.h('div', { class: 'ow-source-group-head' }, u.h('span', { class: 'ow-source-mark' }, icon(mark, 14)), u.h('strong', {}, title), u.h('small', {}, note)),
         u.h('div', { class: 'ow-list' }, ...rows));
-    const groups = [];
+    const groups = accounts.map((plans) => accountSection(u, kit, plans));
     const links = sources.filter((s) => s.kind === 'external');
     if (links.length) groups.push(section('link', tc('section', '链接订阅'), t('无需账号'), links.map(kit.sourceRow)));
     const files = sources.filter((s) => s.kind === 'file' && !s.pasted);
@@ -1073,8 +1080,15 @@ export async function subscriptions(u) {
             u.h('div', { class: 'ow-source-title' }, u.h('strong', {}, t('全局覆写'))),
             u.h('small', { class: 'ow-source-line' }, [t('对所有订阅生效，在各订阅自己的覆写之前合并'), lines ? t('已设置 {n} 行', { n: lines }) : t('未设置')].join(' · '))),
         u.h('div', { class: 'ow-actions' }, u.button(t('编辑…'), () => overrideDialog(u, null), 'ow-sm')));
-    if (sources.length || global) groups.push(section('pencil', t('覆写'), t('订阅运行前合并的一段 YAML'), [globalRow]));
+    if (live.length || global) groups.push(section('pencil', t('覆写'), t('订阅运行前合并的一段 YAML'), [globalRow]));
+    // Signing in to a provider opens its steps at the top of the page.
+    const slot = u.h('div', { class: 'ow-signin-slot' });
+    const empty = !live.length && emptyState({ icon: 'inbox', title: t('还没有订阅'), text: t('登录服务商账户，或者从链接导入、导入文件、粘贴节点。'),
+        action: u.h('div', { class: 'ow-actions' }, u.button(t('登录服务商'), () => signIn(), 'ow-primary'), u.button(t('从链接导入…'), () => linkDialog(u))) });
+    const signIn = (start = null) => signInCard(u, slot, { first: !live.length, start, hide: [empty].filter(Boolean) });
     const add = u.menu(t('添加订阅'), [
+        [[icon('user', 16), t('添加服务商')], () => signIn()],
+        '-',
         [[icon('link', 16), t('从链接导入…')], () => linkDialog(u)],
         [[icon('file', 16), t('导入文件…')], () => fileDialog(u)],
         [[icon('layers', 16), t('导入节点…')], () => nodesDialog(u)],
@@ -1082,28 +1096,25 @@ export async function subscriptions(u) {
     const toolbar = u.h('div', { class: 'ow-page-head' },
         u.h('div', { class: 'ow-page-title' }, u.h('h1', {}, t('订阅')), u.h('span', { class: 'ow-page-note' }, t('订阅提供节点，分流按规则页的方案'))),
         actions(u, kit.updateAll, add));
-    const accounts = (u.sources || []).some((s) => s.kind === 'platform' && !s.revoked);
-    const foot = inUse?.kind === 'platform'
-        ? t('服务商的订阅在账号页，现在用的是账号里的「{name}」。', { name: inUse.name || untitled })
-        : accounts ? t('服务商的订阅在账号页。') : '';
-    const several = (u.sources || []).filter((s) => !s.revoked).length > 1;
     const body = u.h(
         'div',
         { class: 'ow-stack ow-sources-page' },
         toolbar,
         kit.allBanner,
         u.feedback(toolbar, 'update-all'),
-        several && combineSwitch(u),
-        sources.length
-            ? u.h('div', { class: 'ow-source-groups' }, ...groups)
-            : emptyState({ icon: 'inbox', title: t('还没有外部订阅'), text: t('从链接导入、导入文件或粘贴节点；服务商的订阅在账号页。'), action: u.button(t('添加'), () => linkDialog(u), 'ow-primary') }),
-        foot && u.h('p', { class: 'ow-muted ow-page-foot' }, foot),
+        slot,
+        live.length > 1 && combineSwitch(u),
+        empty || u.h('div', { class: 'ow-source-groups' }, ...groups),
     );
-    // #subscriptions/link opens the link import, as the 账号 page's 「在订阅页从链接导入」 does.
-    if (u.detail === 'link' || u.detail === 'add') u.afterRender = () => {
+    // #subscriptions/link opens the link import, as the sign-in's 「从链接导入…」 does;
+    // #subscriptions/login:<subscription> signs its account in again.
+    const relogin = u.detail.startsWith('login:') && live.find((s) => s.source === u.detail.slice(6));
+    if (u.detail === 'link' || u.detail === 'add' || relogin) u.afterRender = () => {
         history.replaceState(history.state, '', '#subscriptions');
-        linkDialog(u);
+        if (relogin) signIn(signInAgain(relogin));
+        else linkDialog(u);
     };
+    else if (u.memory.signin?.open) u.afterRender = () => signIn();
     return body;
 }
 // 自动更新 in a subscription's ⋯: off, it waits for 更新.

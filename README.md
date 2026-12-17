@@ -54,7 +54,7 @@ Later updates install from LuCI with **Check for updates**. Removing the package
 The pages follow LuCI's language; this guide gives their names in English.
 
 1. Open **Services → OpenWeir**; the setup checks the router, adds your first subscription and connects.
-2. Add more under **Accounts** (provider sign-in) and **Subscriptions** (links, files and nodes).
+2. Add more under **Subscriptions** → **Add**: sign in to a provider, or import a link, a file or nodes. Each provider account lists its subscriptions there, and opens to show the plan in use.
 3. Switch the proxy on and off, and pick nodes, on **Home**.
 
 If the start is refused, **Checks** under **Settings** tells you why. The pages follow the LuCI theme, light or dark.

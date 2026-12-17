@@ -77,6 +77,13 @@ async function go(page, name) {
 	await rail(page).locator('a[aria-current="page"]').filter({ hasText: new RegExp('^' + name) }).waitFor();
 	await page.locator('.ow-main[aria-busy=false]').waitFor();
 }
+// A provider account opens from its row on 订阅.
+async function openAccount(page) {
+	await go(page, '订阅');
+	await page.locator('a.ow-account-open').first().click();
+	await page.locator('.ow-accounts-page').waitFor();
+	await page.locator('.ow-main[aria-busy=false]').waitFor();
+}
 async function tab(page, name) {
 	await page.getByRole('navigation', { name: '活动' }).getByRole('link', { name, exact: true }).click();
 	await page.getByRole('navigation', { name: '活动' }).locator('a[aria-current="page"]').filter({ hasText: new RegExp('^' + name + '$') }).waitFor();
@@ -125,14 +132,15 @@ async function placed(dialog, viewport, width) {
 	assert.ok(Math.abs(box.y + box.height / 2 - viewport.height / 2) <= 1, 'vertical center');
 	if (width) assert.equal(Math.round(box.width), width, 'dialog width');
 }
-// Signing in on 账号, in place: the provider, the sign-in, then the subscription to use. With none in
+// Signing in on 订阅, in place: the provider, the sign-in, then the subscription to use. With none in
 // use, the account's only subscription is used at once; 稍后 keeps the one in use.
 async function checkAccountSelection(page, base, { existing = false, count = 1, retry = false } = {}) {
 	const query = new URLSearchParams({ scenario: 'login-' + [existing, count, retry].join('-') });
 	if (!existing) query.set('empty', '');
-	await page.goto(base + '/?' + query + '#accounts');
+	await page.goto(base + '/?' + query + '#subscriptions');
 	await page.locator('.ow-main[aria-busy=false]').waitFor();
-	if (existing) await page.getByRole('button', { name: '添加服务商' }).click();
+	if (existing) await choose(page, page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }), '添加服务商');
+	else await page.getByRole('button', { name: '登录服务商', exact: true }).click();
 	const login = page.getByRole('region', { name: '登录服务商' });
 	await login.getByRole('heading', { name: existing ? '添加服务商' : '登录服务商', exact: true }).waitFor();
 	assert.equal(await page.locator('dialog[open]').count(), 0, 'the steps sit on the page, not in a dialog');
@@ -315,7 +323,7 @@ async function checkNotices(browser, base, viewport) {
 	} finally { await page.close(); }
 }
 const overflows = (page) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
-// Phones: at 390 px all seven pills in view; at 320 the pills scroll in their strip with the page's own
+// Phones: at 390 px all six pills in view; at 320 the pills scroll in their strip with the page's own
 // in view, and subscription names stay whole beside their state.
 async function checkNarrowPhone(browser, base) {
 	const width = 320,
@@ -327,7 +335,7 @@ async function checkNarrowPhone(browser, base) {
 		await page.goto(base + '/#subscriptions');
 		await page.locator('.ow-source-row').first().waitFor();
 		const at390 = await rail(page).getByRole('link').evaluateAll((links) => links.map((a) => a.getBoundingClientRect().toJSON()));
-		assert.ok(at390.length === 7 && at390.every((box) => box.left >= 0 && box.right <= 390), 'all seven pills in view at 390: ' + JSON.stringify(at390.map((b) => Math.round(b.right))));
+		assert.ok(at390.length === 6 && at390.every((box) => box.left >= 0 && box.right <= 390), 'all six pills in view at 390: ' + JSON.stringify(at390.map((b) => Math.round(b.right))));
 		await page.setViewportSize({ width, height: 700 });
 		await page.goto(base + '/#subscriptions');
 		await page.locator('.ow-source-row').first().waitFor();
@@ -361,7 +369,10 @@ async function checkMiddleWidth(browser, base) {
 		assert.ok(await page.locator('.ow-plan-side').isHidden() && await page.getByRole('combobox', { name: '方案' }).isVisible(), 'a narrow page picks the plan from a list');
 		assert.equal(await overflows(page), false, 'horizontal overflow in 规则');
 		await page.screenshot({ path: path.join(output, '规则-' + width + '.png'), fullPage: true });
-		for (const name of ['账号', '设备', '活动', '设置']) {
+		await openAccount(page);
+		assert.equal(await overflows(page), false, 'horizontal overflow in the account');
+		await page.screenshot({ path: path.join(output, '账户-' + width + '.png'), fullPage: true });
+		for (const name of ['设备', '活动', '设置']) {
 			await go(page, name);
 			assert.equal(await overflows(page), false, 'horizontal overflow in ' + name);
 			// Too narrow for the columns, each connection is a card.
@@ -419,7 +430,7 @@ async function checkBootstrapWidth(browser, base) {
 			assert.deepEqual(await page.locator('.ow-home').boundingBox(), before, size + ' the home page holds still until the next page shows');
 			await page.locator('.ow-main[aria-busy=false]').waitFor();
 			await page.evaluate(() => { window.slow = 0; });
-			for (const name of ['规则', '活动', '账号', '设备', '设置', '首页']) {
+			for (const name of ['规则', '活动', '订阅', '设备', '设置', '首页']) {
 				await go(page, name);
 				assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), size + ' the window does not scroll on ' + name);
 			}
@@ -478,7 +489,7 @@ async function checkEnglish(browser, base) {
 		const errors = [];
 		page.on('pageerror', (e) => errors.push(e.message));
 		try {
-			for (const route of ['overview', 'rules', 'rules/groups', 'connections', 'logs', 'accounts', 'subscriptions', 'devices', 'settings']) {
+			for (const route of ['overview', 'rules', 'rules/groups', 'connections', 'logs', 'subscriptions', 'subscriptions/account:p0', 'devices', 'settings']) {
 				await page.goto(base + '/?lang=en#' + route);
 				await page.locator('.ow-main[aria-busy=false]').waitFor();
 				// A provider's mark without its logo is the first letter of its name.
@@ -493,7 +504,7 @@ async function checkEnglish(browser, base) {
 				assert.equal(left, null, viewport.width + ' ' + route + ' keeps Chinese of its own: ' + JSON.stringify(left));
 				await page.screenshot({ path: path.join(output, 'en-' + route.replace('/', '-') + '-' + viewport.width + '.png'), fullPage: viewport.width < 650 });
 			}
-			assert.deepEqual(await rail(page).getByRole('link').allInnerTexts().then((all) => all.map((x) => x.replace(/\d+$/, '').trim())), ['Home', 'Rules', 'Activity', 'Accounts', 'Subscriptions', 'Devices', 'Settings']);
+			assert.deepEqual(await rail(page).getByRole('link').allInnerTexts().then((all) => all.map((x) => x.replace(/\d+$/, '').trim())), ['Home', 'Rules', 'Activity', 'Subscriptions', 'Devices', 'Settings']);
 			const crowded = await rail(page).getByRole('link').evaluateAll((links, pills) => links.filter((a, i) => {
 				const box = a.getBoundingClientRect(), next = links[i + 1]?.getBoundingClientRect();
 				const count = a.querySelector('.ow-count')?.getBoundingClientRect();
@@ -528,7 +539,7 @@ async function checkWide(browser, base) {
 		await go(page, '订阅');
 		const kinds = await boxes('.ow-source-group');
 		const [pane] = await boxes('.ow-page');
-		assert.ok(kinds.length === 3 && kinds.every((box) => Math.round(box.width) === 720 && Math.abs(box.left + box.width / 2 - (pane.left + pane.width / 2)) < 40), 'the subscriptions are one column in the middle');
+		assert.ok(kinds.length === 4 && kinds.every((box) => Math.round(box.width) === 720 && Math.abs(box.left + box.width / 2 - (pane.left + pane.width / 2)) < 40), 'the subscriptions are one column in the middle');
 		await page.screenshot({ path: path.join(output, '订阅-2560.png') });
 		await go(page, '规则');
 		const [plansColumn] = await boxes('.ow-plan-side');
@@ -607,7 +618,7 @@ async function checkTheme(browser, base) {
 		await page.emulateMedia({ colorScheme: 'dark' });
 		await page.waitForFunction(() => document.querySelector('.ow').dataset.scheme === 'dark');
 		// Cards are a translucent neutral over the theme in the dark.
-		await go(page, '账号');
+		await openAccount(page);
 		assert.equal(await page.locator('.ow-kv-card').first().evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(255, 255, 255, 0.04)');
 		// The accents are the web apps' blues, as Kumo draws them: the current page a neutral highlight
 		// with its icon in the link blue.
@@ -619,8 +630,8 @@ async function checkTheme(browser, base) {
 		assert.equal(await current.locator('.ow-icon').evaluate((el) => getComputedStyle(el).color), 'rgb(54, 95, 245)');
 	} finally { await page.close(); }
 }
-// A provider's own logo heads its plans: on 首页 as tall as the two lines beside it, on 订阅 in its
-// account's head. Its initial stands in while its site has none.
+// A provider's own logo heads its plans: on 首页 as tall as the two lines beside it, on 订阅 at the
+// head of its account. Its initial stands in while its site has none.
 async function checkProviderLogo(browser, base) {
 	const logo = providerLogo;
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
@@ -632,9 +643,10 @@ async function checkProviderLogo(browser, base) {
 		const mark = await head.locator('.ow-provider-logo').boundingBox(), lines = await head.locator('.ow-panel-title').boundingBox();
 		assert.ok(Math.abs(mark.height - lines.height) <= 2 && Math.abs(mark.y - lines.y) <= 2, 'the logo is as tall as the lines beside it: ' + JSON.stringify([mark, lines]));
 		assert.equal(await head.locator('.ow-provider-logo').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', 'a logo has no square behind it');
-		await go(page, '账号');
-		await page.locator('.ow-account-head .ow-provider-logo img').waitFor();
-		assert.equal(await page.locator('.ow-account-head .ow-provider-logo img').getAttribute('src'), logo);
+		await go(page, '订阅');
+		const group = page.getByRole('region', { name: '示例服务商' }).locator('.ow-source-group-head .ow-provider-logo img');
+		await group.waitFor();
+		assert.equal(await group.getAttribute('src'), logo);
 	} finally { await page.close(); }
 	const bare = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	try {
@@ -694,7 +706,7 @@ async function checkDarkOverview(browser, base) {
 		});
 		assert.deepEqual(clashes, [], 'map card text drawn in the colour behind it');
 		await page.screenshot({ path: path.join(output, 'overview-dark-1280.png') });
-		for (const [name, file] of [['规则', 'rules'], ['活动', 'activity'], ['账号', 'accounts'], ['订阅', 'subscriptions'], ['设备', 'devices'], ['设置', 'settings']]) {
+		for (const [name, file] of [['规则', 'rules'], ['活动', 'activity'], ['订阅', 'subscriptions'], ['设备', 'devices'], ['设置', 'settings']]) {
 			await go(page, name);
 			await page.screenshot({ path: path.join(output, file + '-dark-1280.png'), fullPage: true });
 		}
@@ -816,7 +828,7 @@ async function checkSteadiness(browser, base) {
 		assert.ok(await land.evaluate((el) => el.isConnected), 'the map keeps its land through a resize');
 		// No page prints a value that is not there. Each fills the screen between LuCI's header and
 		// footer and scrolls inside it, without a scrollbar of the page's own.
-		for (const name of ['首页', '规则', '活动', '账号', '订阅', '设备', '设置']) {
+		for (const name of ['首页', '规则', '活动', '订阅', '设备', '设置']) {
 			await go(page, name);
 			assert.doesNotMatch(await page.locator('.ow-main').innerText(), /\b(false|null|undefined|NaN)\b/, 'literal value on ' + name);
 			const fit = await page.evaluate(() => ({
@@ -892,7 +904,7 @@ async function checkSteadiness(browser, base) {
 			Object.assign(s, { last_failure: 'update_failed', plan: { ...s.plan, status: 'expired', expireAt: '2026-11-01T00:00:00Z' } });
 			s.generation++;
 		});
-		await go(page, '账号');
+		await openAccount(page);
 		const plan = sourceRow(page, '标准套餐');
 		await plan.getByText('已到期', { exact: true }).waitFor();
 		await plan.getByText(/套餐已于 .+ 到期，续费后点「更新」恢复/).waitFor();
@@ -967,7 +979,7 @@ async function checkRealStates(browser, base) {
 		for (const state of ['noplan', 'external', 'noaccount', 'stopped']) {
 			const page = await browser.newPage({ viewport: { width, height } });
 			await page.goto(base + '/?light&theme=bootstrap&state=' + state + '#overview');
-			for (const hash of ['overview', 'rules', 'rules/groups', 'connections', 'logs', 'accounts', 'subscriptions', 'devices', 'settings']) {
+			for (const hash of ['overview', 'rules', 'rules/groups', 'connections', 'logs', 'subscriptions', 'subscriptions/account:p0', 'devices', 'settings']) {
 				await page.evaluate((h) => (location.hash = h), hash);
 				await page.locator('.ow-main[aria-busy=false]').waitFor();
 				await page.waitForTimeout(250);
@@ -1127,30 +1139,29 @@ async function checkRedesign(browser, base) {
 	try {
 		await page.goto(base);
 		await stateTitle(page, '全屋已保护').waitFor();
-		// The rail: seven pages in the desktop app's order with 设备 before 设置, each an icon over its
-		// name, 设置 at the foot.
-		assert.deepEqual(await rail(page).getByRole('link').allTextContents(), ['首页', '规则', '活动', '账号', '订阅1', '设备', '设置']);
+		// The rail: the desktop app's pages with 设备 before 设置, each an icon over its name, 设置 at the
+		// foot. The provider accounts are on 订阅.
+		assert.deepEqual(await rail(page).getByRole('link').allTextContents(), ['首页', '规则', '活动', '订阅1', '设备', '设置']);
 		const [top, foot] = await Promise.all(['首页', '设置'].map((name) => rail(page).getByRole('link', { name, exact: true }).boundingBox()));
 		assert.ok(foot.y > viewport.height - 120 && Math.abs(top.x - foot.x) < 1, '设置 sits at the foot of the rail');
 		// 订阅 counts the subscriptions whose update waits for a confirmation.
 		assert.equal(await rail(page).locator('a[href="#subscriptions"] .ow-count').textContent(), '1');
 		assert.equal(await rail(page).getByRole('link', { name: '订阅', exact: true }).count(), 1, 'the count leaves the link\'s name');
-		// A provider's subscription waiting for a confirmation counts on 账号 instead.
+		// So does a provider's.
 		await page.evaluate(() => {
 			const s = window.model.sources[0];
 			s.pending_update = { code: 'confirmation_required', notices: [] };
 			s.generation++;
 			window.model.controls.saveElsewhere();
 		});
-		await rail(page).locator('a[href="#accounts"] .ow-count').filter({ hasText: /^1$/ }).waitFor({ timeout: 8000 });
-		assert.equal(await rail(page).locator('a[href="#subscriptions"] .ow-count').textContent(), '1', '订阅 counts its own');
+		await rail(page).locator('a[href="#subscriptions"] .ow-count').filter({ hasText: /^2$/ }).waitFor({ timeout: 8000 });
 		await page.evaluate(() => {
 			const s = window.model.sources[0];
 			delete s.pending_update;
 			s.generation++;
 			window.model.controls.saveElsewhere();
 		});
-		await rail(page).locator('a[href="#accounts"] .ow-count').waitFor({ state: 'hidden', timeout: 8000 });
+		await rail(page).locator('a[href="#subscriptions"] .ow-count').filter({ hasText: /^1$/ }).waitFor({ timeout: 8000 });
 		// A device without a way of its own follows 新设备默认; its menu sets one, and picking the
 		// default again drops it.
 		await go(page, '设备');
@@ -1341,8 +1352,8 @@ async function checkRedesign(browser, base) {
 		await asked.waitFor({ state: 'detached' });
 		// A provider already signed in shows 已添加 and cannot be picked again.
 		await page.evaluate(() => { window.model.sources[0].origin = 'https://platform.example'; });
-		await go(page, '账号');
-		await page.getByRole('button', { name: '添加服务商' }).click();
+		await go(page, '订阅');
+		await choose(page, page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }), '添加服务商');
 		const signing = page.getByRole('region', { name: '登录服务商' });
 		await signing.getByRole('radio', { name: '示例服务商（已添加）' }).waitFor();
 		assert.ok(await signing.getByRole('radio', { name: '示例服务商（已添加）' }).isDisabled());
@@ -1350,7 +1361,6 @@ async function checkRedesign(browser, base) {
 		assert.ok(await signing.getByRole('button', { name: '下一步' }).isDisabled(), '下一步 waits for a provider');
 		await signing.getByRole('button', { name: '取消' }).click();
 		await signing.waitFor({ state: 'detached' });
-		await page.getByRole('button', { name: '添加服务商' }).waitFor();
 		await page.evaluate(() => { delete window.model.sources[0].origin; });
 		// The setup: the environment, a subscription, then connecting in place and checking what the
 		// house reaches.
@@ -1455,17 +1465,25 @@ async function checkRegions(browser, base) {
 	} finally { await bare.close(); }
 	assert.deepEqual(errors, []);
 }
-// 账号: the subscription in use with its usage, reset, expiry, devices and auto-renewal; refresh and
-// sign-out in the account's ⋯; the provider's site for the rest; signing in by email code and a
-// two-factor code.
+// A provider account on 订阅: its row under the provider, then its page with the subscription in
+// use, its usage, reset, expiry, devices and auto-renewal; refresh and sign-out in the account's ⋯;
+// the provider's site for the rest; signing in by email code and a two-factor code. #accounts was
+// the account page and leads to 订阅.
 async function checkAccounts(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	const errors = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	try {
 		await page.goto(base + '/#accounts');
+		await rail(page).locator('a[aria-current="page"]').filter({ hasText: /^订阅/ }).waitFor();
+		const row = page.getByRole('region', { name: '示例服务商' }).locator('.ow-account-row');
+		assert.equal(await row.locator('strong').textContent(), 'lin@example.com');
+		await row.getByText(/^\d+ 分钟前同步$/).waitFor();
+		await row.getByRole('link').click();
+		await page.waitForFunction(() => location.hash === '#subscriptions/account:p0');
 		const account = page.getByRole('region', { name: '示例服务商' });
-		await account.locator('.ow-account-head').getByText(/^lin@example\.com · \d+ 分钟前同步$/).waitFor();
+		const head = page.locator('.ow-account-head');
+		await head.getByText(/^lin@example\.com · \d+ 分钟前同步$/).waitFor();
 		const card = account.locator('.ow-kv-card').first();
 		const value = (label) => card.locator('.ow-kv').filter({ has: page.locator('.ow-label > span', { hasText: new RegExp('^' + label + '$') }) }).locator('.ow-kv-value');
 		await card.locator('.ow-plan-name').getByText('标准套餐', { exact: true }).waitFor();
@@ -1486,13 +1504,17 @@ async function checkAccounts(browser, base) {
 		await renew.click();
 		await account.getByRole('switch', { name: '自动续费', checked: true }).waitFor();
 		assert.equal(await page.evaluate(() => window.model.sources[0].plan.autoRenew), true, 'auto-renewal is switched on the provider');
-		await choose(page, account.getByRole('button', { name: '示例服务商 账户的操作' }), '刷新');
+		await choose(page, head.getByRole('button', { name: '示例服务商 账户的操作' }), '刷新');
 		await page.waitForFunction(() => window.model.controls.accountRefreshes === 1);
 		await account.getByRole('button', { name: '退出登录…' }).click();
 		await page.getByRole('dialog', { name: '退出「示例服务商」？' }).getByRole('button', { name: '取消' }).click();
 		await page.screenshot({ path: path.join(output, 'accounts-1280.png'), fullPage: true });
+		// The account goes back to 订阅.
+		await page.locator('.ow-back-link').click();
+		await page.waitForFunction(() => location.hash === '#subscriptions');
+		await row.waitFor();
 		// Signing in by email code: the code goes out once a minute; the account asks for two-factor.
-		await page.getByRole('button', { name: '添加服务商' }).click();
+		await choose(page, page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }), '添加服务商');
 		const login = page.getByRole('region', { name: '登录服务商' });
 		await login.getByRole('radio', { name: /^示例服务商，/ }).click();
 		await login.getByRole('button', { name: '下一步', exact: true }).click();
@@ -1802,13 +1824,11 @@ async function checkCombine(browser, base) {
 		const first = (await used())[0];
 		await offline.getByText('已启用', { exact: true }).waitFor();
 		assert.equal(await offline.getByRole('switch', { name: '启用' }).getAttribute('aria-checked'), 'true');
-		// The leading one, a provider's on 账号, can leave: the other leads alone, and its switch stays.
-		await go(page, '账号');
+		// The leading one, a provider's, can leave: the other leads alone, and its switch stays.
 		await page.locator('.ow-source-row[data-source="' + first + '"]').getByRole('switch', { name: '启用' }).click();
 		await page.waitForFunction(() => !window.model.saved.pool?.length);
 		assert.deepEqual((await used()).length, 1);
 		assert.notEqual((await used())[0], first);
-		await go(page, '订阅');
 		assert.equal(await offline.getByRole('switch', { name: '启用' }).getAttribute('aria-disabled'), 'true', 'the last one in use stays');
 		await page.getByRole('switch', { name: '同时使用多个订阅' }).click();
 		await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="同时使用多个订阅"]')?.getAttribute('aria-checked') === 'false');
@@ -2238,31 +2258,31 @@ try {
 		assert.equal(await inUse.getAttribute('aria-disabled'), 'true');
 		await inUse.getByText('使用中').waitFor();
 		await page.keyboard.press('Escape');
-		// A provider's subscriptions are on 账号.
-		assert.equal(await sourceRow(page, '标准套餐').count(), 0, 'no provider subscription on 订阅');
-		await go(page, '账号');
+		// A provider's subscriptions are under its account.
 		await choose(page, rowMore(sourceRow(page, '标准套餐')), '设为当前订阅…');
 		await page.getByRole('dialog', { name: '改用「示例服务商 · 标准套餐」？' }).getByRole('button', { name: '设为当前' }).click();
 		await page.waitForFunction(() => window.model.saved.source === 'p0');
-		for (const name of ['订阅', '账号', '规则', '活动', '日志']) {
+		for (const name of ['订阅', '规则', '活动', '日志']) {
 			if (name === '日志') await tab(page, '日志');
 			else await go(page, name);
 			if (name === '订阅') {
-				// Subscriptions without an account sit under their kinds: links, files, then the overrides.
+				// Each provider account with its subscriptions comes first; the rest sit under their kinds:
+				// links, files, then the overrides.
 				const kinds = await page.locator('.ow-source-group').evaluateAll((groups) => groups.map((group) =>
 					[group.querySelector('.ow-source-group-head > strong').textContent, [...group.querySelectorAll('.ow-source-row')].map((row) => row.dataset.kind || '')]));
 				assert.deepEqual(kinds, [
+					['示例服务商', ['', 'platform']],
 					['链接订阅', ['external', 'external', 'external']],
 					['本地文件', ['file']],
 					['覆写', ['']],
 				], 'subscription kinds');
-				await page.locator('.ow-page-foot').getByText(/^服务商的订阅在账号页/).waitFor();
 				// A row has one button for the next step and ⋯ for the rest; a file imports again.
 				const fileRow = sourceRow(page, '离线配置');
 				assert.equal(await rowAction(fileRow).textContent(), '重新导入…');
-				assert.deepEqual(await page.locator('.ow-source-row').evaluateAll((rows) => rows.map((row) => row.querySelectorAll('.ow-actions > button').length)), [2, 2, 2, 2, 1]);
+				const others = page.locator('.ow-source-row:not(.ow-account-row, [data-kind="platform"])');
+				assert.deepEqual(await others.evaluateAll((rows) => rows.map((row) => row.querySelectorAll('.ow-actions > button').length)), [2, 2, 2, 2, 1]);
 				// Every row's buttons are described by its subscription's name.
-				const described = await page.locator('.ow-source-row').evaluateAll((rows) => rows.slice(0, 2).map((row) => {
+				const described = await others.evaluateAll((rows) => rows.slice(0, 2).map((row) => {
 					const button = row.querySelector('.ow-actions > button');
 					return (button.getAttribute('aria-describedby') || '').split(/\s+/).map((id) => document.getElementById(id)?.textContent).join(' ');
 				}));
@@ -2322,8 +2342,7 @@ try {
 				assert.equal(await page.locator('dialog[open]').count(), 0, 'the reason stays on the row');
 				await whySummary.click();
 				await blocked.locator('.ow-source-status details p').filter({ hasText: '新版本没有分流规则和策略组' }).waitFor();
-				// The provider's subscription, on 账号.
-				await go(page, '账号');
+				// The provider's subscription, under its account.
 				const account = sourceRow(page, '标准套餐');
 				await account.getByText('1 条导入提醒', { exact: true }).click();
 				const aggregate = account.locator('details[open] p');
@@ -2343,7 +2362,7 @@ try {
 				await page.waitForFunction(() => !document.querySelector('.ow-source-row button[aria-busy]'));
 				assert.ok(await page.locator('.ow-alert').isHidden(), 'the row failure is not repeated above the page');
 				await go(page, '首页');
-				await go(page, '账号');
+				await go(page, '订阅');
 				await account.getByText(/规则提供方 · geosite-cn\.mrs · 返回 HTTP 404，(已保留上次配置|正在用 .+ 的版本)/).waitFor();
 				assert.equal(await rowAction(account).textContent(), '重试');
 				await page.evaluate(() => { window.model.controls.providerFailure = 'invalid_rule_provider'; });
@@ -2373,8 +2392,8 @@ try {
 				await rowMore(account).click();
 				assert.equal(await page.getByRole('menu').getByRole('menuitem', { name: /^(编辑…|移除)/ }).count(), 0);
 				await page.keyboard.press('Escape');
-				// Signing out sits on the account's head, and says what goes and what is used instead.
-				const leave = page.getByRole('region', { name: '示例服务商' }).locator('.ow-account-head').getByRole('button', { name: '示例服务商 账户的操作' });
+				// Signing out sits in the account's ⋯, and says what goes and what is used instead.
+				const leave = page.getByRole('region', { name: '示例服务商' }).locator('.ow-account-row').getByRole('button', { name: '示例服务商 账户的操作' });
 				await leave.focus();
 				await page.keyboard.press('Enter');
 				await page.getByRole('menuitem', { name: '退出登录…' }).click();
@@ -2388,18 +2407,18 @@ try {
 				assert.ok(await leave.evaluate((el) => el === document.activeElement), 'escape returns to the account\'s ⋯');
 				await go(page, '订阅');
 
-				// 全部更新 counts what it has updated, two at a time.
+				// 全部更新 counts what it has updated, two at a time, a provider's subscriptions with the rest.
 				const everything = page.locator('.ow-page-head').getByRole('button', { name: /^(全部更新|更新中 \d+ \/ \d+)$/ });
 				const before = await page.evaluate(() => window.model.trace.filter((m) => m === 'subscription_write').length);
 				await everything.click();
-				await page.waitForFunction((n) => window.model.trace.filter((m) => m === 'subscription_write').length === n + 3, before);
+				await page.waitForFunction((n) => window.model.trace.filter((m) => m === 'subscription_write').length === n + 4, before);
 				await page.waitForFunction(() => document.querySelector('.ow-main[aria-busy=false]') && ![...document.querySelectorAll('.ow-page-head button')].some((el) => el.hasAttribute('aria-busy')));
 				assert.equal(await page.evaluate(() => window.model.maxRefreshTasks), 2);
 				// What failed ends in a warning under the head, with the reasons and 重试 for those alone.
 				await page.evaluate(() => { window.model.controls.failRefresh = true; });
 				await everything.click();
 				const summary = page.locator('.ow-sources-page > .ow-banner[data-tone="warning"]');
-				await summary.filter({ hasText: /^已更新 2 个订阅，1 个没有更新：.+（.+）/ }).waitFor();
+				await summary.filter({ hasText: /^已更新 3 个订阅，1 个没有更新：.+（.+）/ }).waitFor();
 				assert.ok(await page.locator('.ow-alert').isHidden(), 'no alert above the page');
 				const writes = () => page.evaluate(() => window.model.trace.filter((m) => m === 'subscription_write').length);
 				const retried = await writes();
@@ -2443,9 +2462,10 @@ try {
 				await external.locator('.ow-source-status details summary').filter({ hasText: '已保留上次配置' }).click();
 				await external.getByText('测试节点 24 · 这条规则无法转换为内核规则').waitFor();
 				assert.equal(await page.locator('dialog[open]').count(), 0, 'the review stays on the row');
-				// 添加 is a menu of the ways in; each opens its own dialog. Signing in to a provider is on 账号.
+				// 添加 is a menu of the ways in: signing in to a provider opens its steps on the page, the
+				// others each a dialog.
 				await page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }).click();
-				assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allTextContents(), ['从链接导入…', '导入文件…', '导入节点…']);
+				assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allTextContents(), ['添加服务商', '从链接导入…', '导入文件…', '导入节点…']);
 				await page.keyboard.press('Escape');
 				await choose(page, page.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }), '从链接导入…');
 				const linkDialog = page.getByRole('dialog', { name: '从链接导入' });
@@ -2595,14 +2615,14 @@ try {
 		await checkNotices(browser, base, viewport);
 		assert.deepEqual(errors, []);
 		console.log(
-			width + '×' + height + ' seven pages, the setup, inline sign-in, 检查, fail-open preference and four status transitions, 10 minutes of stable home polling, dialogs, URL/TCP probes, kernel install, notices that outlive their page and isolated clear passed',
+			width + '×' + height + ' six pages and an account, the setup, inline sign-in, 检查, fail-open preference and four status transitions, 10 minutes of stable home polling, dialogs, URL/TCP probes, kernel install, notices that outlive their page and isolated clear passed',
 		);
 		await page.close();
 	}
 	await checkMiddleWidth(browser, base);
 	console.log('800×900 the rail beside every page, stacked subscription kinds and rule columns passed');
 	await checkNarrowPhone(browser, base);
-	console.log('390 and 320 seven pills, the page\'s own in view, and whole subscription names passed');
+	console.log('390 and 320 six pills, the page\'s own in view, and whole subscription names passed');
 	await checkBootstrapWidth(browser, base);
 	console.log('1440×800 and 1280×720 in 940 px: the panel beside the map, nothing scrolls, no window scrollbar, and the home page still until the next one shows passed');
 	await checkWide(browser, base);
@@ -2610,7 +2630,7 @@ try {
 	await checkTheme(browser, base);
 	console.log('the LuCI theme\'s flag, its colour and the system each set light or dark, in the web apps\' blues, passed');
 	await checkProviderLogo(browser, base);
-	console.log('1280×900 the provider\'s own logo on 首页 and 账号, its initial without one, passed');
+	console.log('1280×900 the provider\'s own logo on 首页 and 订阅, its initial without one, passed');
 	await checkDarkOverview(browser, base);
 	console.log('1280×900 dark home: the red 断开, the frosted panel and legible map card text passed');
 	await checkEnglish(browser, base);
@@ -2630,7 +2650,7 @@ try {
 	await checkPlans(browser, base);
 	await checkCombine(browser, base);
 	await checkBackup(browser, base);
-	console.log('1280 region chips and flags, 账号 with email codes and two-factor, pasted nodes, overrides, closing and sorting connections, plans, exits, networks, several subscriptions together, backups and diagnostics passed');
+	console.log('1280 region chips and flags, provider accounts on 订阅 with email codes and two-factor, pasted nodes, overrides, closing and sorting connections, plans, exits, networks, several subscriptions together, backups and diagnostics passed');
 	await checkRealStates(browser, base);
 	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in seven router states: the home fits without scrolling, and no page shows null, undefined or NaN passed');
 } finally {
