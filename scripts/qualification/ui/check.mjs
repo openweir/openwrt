@@ -1514,7 +1514,8 @@ async function checkRegions(browser, base) {
 		await stateTitle(page, '全屋已保护').waitFor();
 		const panel = page.getByRole('complementary', { name: '策略组与节点' });
 		assert.equal(await panel.getByRole('radiogroup', { name: '地区' }).count(), 0, 'no region chips');
-		assert.equal(await panel.locator('.ow-group').count(), 8);
+		// The plan's groups are boxes; its region groups are rows inside them, not boxes of their own.
+		assert.deepEqual(await panel.locator('.ow-group').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))), ['流媒体', 'Domestic', 'Proxy', 'Auto']);
 		const open = panel.locator('.ow-group.is-open').first();
 		assert.equal(await open.locator('.ow-region-row').count(), 0, 'a region of one node has no row of its own');
 		assert.deepEqual(await open.locator('.ow-lone strong').allTextContents(), ['香港 01', '日本 02', '美国 03', '新加坡 01'], 'each region of one node is its node');
