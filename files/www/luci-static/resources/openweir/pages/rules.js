@@ -467,7 +467,7 @@ function planList(u, v) {
             : t('自定义 · {n} 条规则', { n: p.rules });
         const current = v.current === p.id;
         const b = h('button', { type: 'button', class: 'ow-plan-row', 'aria-current': current ? 'true' : null, 'data-focus-key': 'plan:' + p.id,
-            'aria-label': [planTitle(u, p.id, p), line, current ? t('正在使用') : ''].filter(Boolean).join('，') },
+            'aria-label': [planTitle(u, p.id, p), line, current ? t('正在使用') : ''].filter(Boolean).join(t('，')) },
             planIcon(p.id, p), h('span', { class: 'ow-plan-text' }, h('strong', {}, planTitle(u, p.id, p)), h('small', {}, line)),
             h('span', { class: 'ow-plan-check' }, current ? icon('check', 16, 2.2) : null));
         b.addEventListener('click', async () => {

@@ -564,7 +564,7 @@ const taskStep = {
     configure: t('修改设置'), login: t('登录'), logout: t('退出登录'), site: t('获取站点信息'),
     preferences: t('修改偏好'), rollback: t('回滚'), revoke: t('撤销授权'),
     methods: t('获取登录方式'), send_code: t('发送验证码'), verify_two_factor: t('两步验证'), account: t('同步账户'), auto_renew: t('自动续费'),
-    url: t('URL 测速'), tcp: t('TCP 测速'), versions: t('获取版本列表'), 'install-json': t('安装'), select: t('切换版本'),
+    connect: t('CONNECT 测速'), tcp: t('TCP 测速'), icmp: t('ICMP 测速'), versions: t('获取版本列表'), 'install-json': t('安装'), select: t('切换版本'),
 };
 const taskStage = { done: t('完成'), failed: t('失败'), held: t('未应用') };
 function taskName(action) {
