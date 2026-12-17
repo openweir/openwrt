@@ -178,6 +178,9 @@ func fakeMixedPort(t *testing.T, status string) <-chan string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS != "linux" {
+		t.Skip("the core's socket owner is read from /proc/net")
+	}
 	u, err := user.Current()
 	if err != nil {
 		t.Skip(err)

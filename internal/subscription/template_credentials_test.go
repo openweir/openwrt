@@ -24,9 +24,6 @@ func TestSnellTemplateCredentials(t *testing.T) {
 	canonical := mustParse(t, inputs["clash"]).Nodes[0]
 	for name, raw := range inputs {
 		t.Run(name, func(t *testing.T) {
-			if name == "surge" {
-				t.Skip("subconv does not read Snell v6's userkey from Surge lines yet")
-			}
 			p := mustParse(t, raw)
 			// Formats differ only in whether they spell out UDP; the ID digests the outbound.
 			p.Nodes[0].Outbound["udp"], p.Nodes[0].ID = true, canonical.ID
