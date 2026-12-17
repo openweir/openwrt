@@ -190,7 +190,7 @@ func TestGeodataPinnedOfflineAndInterruptedDownload(t *testing.T) {
 	dir := t.TempDir()
 	data := []byte("verified fixture")
 	h := sha256.Sum256(data)
-	u := "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/" + strings.Repeat("a", 40) + "/geosite.dat"
+	u := "MetaCubeX/meta-rules-dat@" + strings.Repeat("a", 40) + "/geosite.dat"
 	manifest := filepath.Join(dir, "manifest")
 	os.WriteFile(manifest, []byte(fmt.Sprintf("%x %d GeoSite.dat %s\n", h, len(data), u)), 0644)
 	file := filepath.Join(dir, "GeoSite.dat")

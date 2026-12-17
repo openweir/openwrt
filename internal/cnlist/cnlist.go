@@ -5,6 +5,7 @@ package cnlist
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/openweir/openwrt/internal/atomicfile"
+	"github.com/openweir/openwrt/internal/mirror"
 	"github.com/openweir/openwrt/internal/subscription"
 )
 
@@ -35,16 +37,19 @@ var (
 )
 
 type spec struct {
-	url, behavior    string
+	path, behavior   string
 	minSize, maxSize int
 	minEntries       int
 }
 
+// The lists are files of the branch MetaCubeX rebuilds daily, from the hosts of its files.
+const listRepo, listRef = "MetaCubeX/meta-rules-dat", "meta"
+
 // Bounds sit around a quarter and sixteen times today's size, and half today's entries
 // (532 KB and 110k domains, 38 KB and 9.7k networks).
 var specs = map[string]spec{
-	Domains:   {"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs", "domain", 128 << 10, 8 << 20, 50000},
-	Addresses: {"https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs", "ipcidr", 8 << 10, 2 << 20, 4000},
+	Domains:   {"geo/geosite/cn.mrs", "domain", 128 << 10, 8 << 20, 50000},
+	Addresses: {"geo/geoip/cn.mrs", "ipcidr", 8 << 10, 2 << 20, 4000},
 }
 
 // Mainland public resolvers must stay in the address list and foreign ones out.
@@ -172,12 +177,13 @@ func Due(now, updated, checked, attempt time.Time, failures int) bool {
 	return last.IsZero() || last.After(now) || now.Sub(last) >= week
 }
 
-// Updater fetches the published lists over the router's normal route. It remembers each
-// ETag, so an unchanged list costs a 304.
+// Updater fetches the published lists over the router's normal route, from the first host
+// whose copy passes Check. It remembers each host's ETag, so an unchanged list costs a 304.
 type Updater struct {
 	client *http.Client
-	urls   map[string]string
-	etags  map[string]string
+	// sources is where a list is, in the order to try.
+	sources func(ctx context.Context, list string) []string
+	etags   map[string]string
 }
 
 func NewUpdater() *Updater {
@@ -185,10 +191,10 @@ func NewUpdater() *Updater {
 	tr.Proxy = nil
 	u := &Updater{
 		client: &http.Client{Transport: tr, Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		urls:   map[string]string{}, etags: map[string]string{},
+		etags:  map[string]string{},
 	}
-	for list, s := range specs {
-		u.urls[list] = s.url
+	u.sources = func(ctx context.Context, list string) []string {
+		return mirror.Files(ctx, u.client, listRepo, listRef, specs[list].path)
 	}
 	return u
 }
@@ -211,11 +217,27 @@ func (u *Updater) Update(ctx context.Context) (changed []string, err error) {
 }
 
 func (u *Updater) update(ctx context.Context, list string) (bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.urls[list], nil)
+	var first error
+	for _, source := range u.sources(ctx, list) {
+		changed, err := u.fetch(ctx, list, source)
+		if err == nil {
+			mirror.Remember(source)
+			return changed, nil
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		first = cmp.Or(first, err)
+	}
+	return false, first
+}
+
+func (u *Updater) fetch(ctx context.Context, list, source string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
 		return false, err
 	}
-	if tag := u.etags[list]; tag != "" {
+	if tag := u.etags[source]; tag != "" {
 		req.Header.Set("If-None-Match", tag)
 	}
 	resp, err := u.client.Do(req)
@@ -223,7 +245,7 @@ func (u *Updater) update(ctx context.Context, list string) (bool, error) {
 		return false, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotModified && u.etags[list] != "" {
+	if resp.StatusCode == http.StatusNotModified && u.etags[source] != "" {
 		return false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -243,7 +265,7 @@ func (u *Updater) update(ctx context.Context, list string) (bool, error) {
 	} else if err = write(list, data); err != nil {
 		return false, err
 	}
-	u.etags[list] = resp.Header.Get("ETag")
+	u.etags[source] = resp.Header.Get("ETag")
 	return changed, nil
 }
 

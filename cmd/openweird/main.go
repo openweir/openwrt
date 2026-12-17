@@ -283,7 +283,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 	case "providers":
 		// A job: the list may need several addresses, longer than a page's call waits.
 		return s.runJob("providers", "providers", func(ctx context.Context) (json.RawMessage, error) {
-			list, err := fetchProviders(ctx, providerClient, providerCandidates())
+			list, err := fetchProviders(ctx, providerClient, providerURLs(ctx))
 			if err != nil {
 				return nil, err
 			}

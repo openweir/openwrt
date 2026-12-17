@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openweir/openwrt/internal/mirror"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -23,8 +24,18 @@ type releaseTransport func(*http.Request) (*http.Response, error)
 
 func (f releaseTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// githubLeads makes GitHub lead the release hosts, as after a download from it, so that no test
+// races them.
+func githubLeads(t *testing.T) {
+	old := mirror.StateFile
+	mirror.StateFile = filepath.Join(t.TempDir(), "download-mirror")
+	t.Cleanup(func() { mirror.StateFile = old })
+	mirror.Remember(origin)
+}
+
 func serveReleases(t *testing.T, files map[string][]byte) {
 	t.Helper()
+	githubLeads(t)
 	old := httpClient
 	httpClient = &http.Client{Transport: releaseTransport(func(req *http.Request) (*http.Response, error) {
 		if req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {

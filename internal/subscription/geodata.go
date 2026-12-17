@@ -19,12 +19,15 @@ import (
 )
 
 type geoPin struct {
-	digest    string
-	size      int64
-	name, url string
+	digest       string
+	size         int64
+	name, source string
 }
 
-var geoURL = regexp.MustCompile(`^https://raw\.githubusercontent\.com/MetaCubeX/meta-rules-dat/[0-9a-f]{40}/(geoip\.dat|geosite\.dat|country\.mmdb|GeoLite2-ASN\.mmdb)$`)
+// A pin's source is a file of meta-rules-dat at a commit, as repo@ref/path.
+const geoRepo = "MetaCubeX/meta-rules-dat"
+
+var geoSource = regexp.MustCompile(`^MetaCubeX/meta-rules-dat@([0-9a-f]{40})/(geoip\.dat|geosite\.dat|country\.mmdb|GeoLite2-ASN\.mmdb)$`)
 
 func pinnedFile(path string, p geoPin) bool {
 	f, e := os.Open(path)
@@ -72,12 +75,12 @@ func PrepareGeodata(ctx context.Context, rules []string, dir, manifest string) e
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		var p geoPin
-		if n, e := fmt.Sscan(sc.Text(), &p.digest, &p.size, &p.name, &p.url); n != 4 || e != nil {
+		if n, e := fmt.Sscan(sc.Text(), &p.digest, &p.size, &p.name, &p.source); n != 4 || e != nil {
 			return errRulePayload
 		}
-		m := geoURL.FindStringSubmatch(p.url)
+		m := geoSource.FindStringSubmatch(p.source)
 		h, e := hex.DecodeString(p.digest)
-		if e != nil || len(h) != 32 || len(m) != 2 || (m[1] != strings.ToLower(p.name) && !(p.name == "ASN.mmdb" && m[1] == "GeoLite2-ASN.mmdb")) || p.size < 1 || p.size > 64<<20 {
+		if e != nil || len(h) != 32 || len(m) != 3 || (m[2] != strings.ToLower(p.name) && !(p.name == "ASN.mmdb" && m[2] == "GeoLite2-ASN.mmdb")) || p.size < 1 || p.size > 64<<20 {
 			return errRulePayload
 		}
 		if _, dup := pins[p.name]; dup {
@@ -113,13 +116,14 @@ func PrepareGeodata(ctx context.Context, rules []string, dir, manifest string) e
 	return nil
 }
 
-// acquireGeo tries GitHub and the download mirrors in turn; each copy must match the pin.
+// acquireGeo tries the hosts of the repository's files in turn; each copy must match the pin.
 func acquireGeo(ctx context.Context, c *http.Client, dst string, p geoPin) error {
+	ref, path, _ := strings.Cut(strings.TrimPrefix(p.source, geoRepo+"@"), "/")
 	var first error
-	for _, m := range mirror.Candidates(p.url, mirror.Configured(ctx)) {
-		err := acquireGeoFrom(ctx, c, dst, p, m.URL)
+	for _, u := range mirror.Files(ctx, c, geoRepo, ref, path) {
+		err := acquireGeoFrom(ctx, c, dst, p, u)
 		if err == nil {
-			mirror.Remember(m.Prefix)
+			mirror.Remember(u)
 			return nil
 		}
 		if ctx.Err() != nil {

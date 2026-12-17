@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/openweir/openwrt/internal/mirror"
+	"github.com/openweir/subconv/mirrors"
 )
 
 type providerTransport func(*http.Request) (*http.Response, error)
@@ -31,22 +32,24 @@ func providerState(t *testing.T) {
 	t.Cleanup(func() { mirror.StateFile = old })
 }
 
-func TestProviderCandidatesSkipGitHubProxies(t *testing.T) {
+var providerFiles = mirrors.Files("openweir/assets", "main", "providers.json")
+
+func TestProviderListSkipsGitHubProxies(t *testing.T) {
 	providerState(t)
-	candidates := providerCandidates()
-	if len(candidates) != 1+len(mirror.RawCDNs) || candidates[0].URL != providersURL {
-		t.Fatal(candidates)
+	mirror.Remember(providerFiles[0])
+	urls := providerURLs(context.Background())
+	if !slices.Equal(urls, providerFiles) {
+		t.Fatal(urls)
 	}
-	for _, c := range candidates {
-		if c.Prefix != "" && !slices.Contains(mirror.RawCDNs, c.Prefix) || slices.Contains(mirror.Defaults, c.Prefix) {
-			t.Fatal("candidate through a GitHub proxy:", c)
+	for _, u := range urls {
+		if strings.Contains(u, "github.com/") && !strings.HasPrefix(u, "https://raw.githubusercontent.com/") {
+			t.Fatal("through a GitHub proxy:", u)
 		}
 	}
 }
 
 func TestProvidersSkipAnErrorPage(t *testing.T) {
 	providerState(t)
-	candidates := providerCandidates()
 	var asked []string
 	client := &http.Client{Transport: providerTransport(func(r *http.Request) (*http.Response, error) {
 		asked = append(asked, r.URL.String())
@@ -55,21 +58,20 @@ func TestProvidersSkipAnErrorPage(t *testing.T) {
 		}
 		return answer(200, providerList)
 	})}
-	list, err := fetchProviders(context.Background(), client, candidates)
+	list, err := fetchProviders(context.Background(), client, providerFiles)
 	if err != nil || len(list) != 1 || list[0].Name != "示例服务商" || list[0].URL != "https://provider.example" || list[0].Logo == "" {
 		t.Fatal(list, err)
 	}
-	if len(asked) != 2 || asked[1] != candidates[1].URL {
+	if len(asked) != 2 || asked[1] != providerFiles[1] {
 		t.Fatal(asked)
 	}
-	if b, _ := os.ReadFile(mirror.StateFile); strings.TrimSpace(string(b)) != candidates[1].Prefix {
-		t.Fatalf("remembered %q, want %q", b, candidates[1].Prefix)
+	if mirror.Leader("files") != "cdn.jsdmirror.com" {
+		t.Fatalf("remembered %q", mirror.Leader("files"))
 	}
 }
 
 func TestProvidersFailWhenEveryAddressDoes(t *testing.T) {
 	providerState(t)
-	candidates := providerCandidates()
 	answers := 0
 	client := &http.Client{Transport: providerTransport(func(r *http.Request) (*http.Response, error) {
 		answers++
@@ -81,11 +83,11 @@ func TestProvidersFailWhenEveryAddressDoes(t *testing.T) {
 		}
 		return answer(200, `{"providers":[]}`)
 	})}
-	if _, err := fetchProviders(context.Background(), client, candidates); err == nil || err.Error() != "provider list unavailable" {
+	if _, err := fetchProviders(context.Background(), client, providerFiles); err == nil || err.Error() != "provider list unavailable" {
 		t.Fatal(err)
 	}
-	if answers != len(candidates) {
-		t.Fatal("tried", answers, "of", len(candidates))
+	if answers != len(providerFiles) {
+		t.Fatal("tried", answers, "of", len(providerFiles))
 	}
 	if _, err := os.Stat(mirror.StateFile); !os.IsNotExist(err) {
 		t.Fatal("a failed list was remembered", err)
@@ -118,7 +120,7 @@ func TestProviderListSizeIsCapped(t *testing.T) {
 	client := &http.Client{Transport: providerTransport(func(*http.Request) (*http.Response, error) {
 		return answer(200, `{"providers":[{"name":"A","url":"https://a.example"}],"pad":"`+strings.Repeat("x", maxProviderList)+`"}`)
 	})}
-	if _, err := readProviders(context.Background(), client, providersURL); err == nil {
+	if _, err := readProviders(context.Background(), client, providerFiles[0]); err == nil {
 		t.Fatal("an oversized list was read")
 	}
 }

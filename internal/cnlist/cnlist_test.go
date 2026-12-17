@@ -252,7 +252,9 @@ func TestUpdate(t *testing.T) {
 	}))
 	defer srv.Close()
 	u := NewUpdater()
-	u.urls = map[string]string{Domains: srv.URL + "/geosite", Addresses: srv.URL + "/geoip"}
+	u.sources = func(_ context.Context, list string) []string {
+		return []string{srv.URL + map[string]string{Domains: "/geosite", Addresses: "/geoip"}[list]}
+	}
 	changed, err := u.Update(context.Background())
 	if err != nil || !slices.Equal(changed, []string{Domains, Addresses}) || Path(Addresses) != filepath.Join(Dir, "geoip-cn.mrs") {
 		t.Fatal("newer lists are kept", changed, err)

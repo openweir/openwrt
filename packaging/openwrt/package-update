@@ -5,7 +5,6 @@ umask 077
 case "${1:-}" in check|apply) action=$1;; *) exit 2;; esac
 name=luci-app-openweir
 origin=https://api.github.com/repos/openweir/openwrt/releases
-downloads=https://github.com/openweir/openwrt/releases/download
 tmp=$(mktemp -d /tmp/openweir-upgrade.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' INT TERM
@@ -101,27 +100,23 @@ if [ "$action" = apply ] && [ "$available" = true ]; then
  free=$(df -Pk "$tmp" | awk 'END {print $4}')
  # The archive and its bundled CPU payload coexist on tmpfs during installation.
  test "$free" -ge "$(((size * 2 + 1023) / 1024 + 4096))" || fail 'Insufficient temporary storage for update'
- # GitHub first (or the address that worked last), then the download mirrors from LuCI
- # (internal/mirror keeps the same defaults). Each copy must match the release digest.
- mirrors='https://ghfast.top/ https://gh-proxy.com/ https://ghproxy.net/ https://gh.idayer.com/ https://cors.isteed.cc/ https://ghm.078465.xyz/ https://ghfile.geekertao.top/ https://gh.ddlc.top/'
- if [ "$(uci -q get openweir.main.download_mirrors_saved)" = 1 ]; then mirrors=$(uci -q get openweir.main.download_mirror || true); fi
+ # The release hosts of subconv's shared list (internal/mirror's test keeps them the same), the
+ # one that worked last for the router first. Each copy must match the release digest.
+ hosts='https://github.com/{repo}/releases/{release}/{file} https://gh-proxy.com/https://github.com/{repo}/releases/{release}/{file}'
  state=/var/run/openweir/download-mirror
- last=$(cat "$state" 2>/dev/null || true)
- # Only a prefix from this list: the state file is shared with repository-file CDNs.
- case " $mirrors " in *" $last "*) ;; *) last=;; esac
- # 'direct' stands for GitHub itself; the remembered address goes first.
- order=direct
- for prefix in $mirrors; do case "$prefix" in https://*/) order="$order $prefix";; esac; done
- [ -z "$last" ] || order="$last $(echo " $order " | sed "s# $last # #")"
+ lead=$(jsonfilter -i "$state" -e '@.releases' 2>/dev/null || true)
+ order=
+ for host in $hosts; do case "$host" in "https://$lead/"*) order="$host $order";; *) order="$order $host";; esac; done
  fetched=
- for choice in $order; do
-  prefix=$choice; [ "$choice" != direct ] || prefix=
+ for host in $order; do
   rm -f "$tmp/$file"
-  if fetch "$prefix$downloads/v$release_version/$file" "$file" "$(((size + 511) / 512))" 2>/dev/null &&
+  if fetch "$(echo "$host" | sed "s#{repo}#openweir/openwrt#; s#{release}#download/v$release_version#; s#{file}#$file#")" "$file" "$(((size + 511) / 512))" 2>/dev/null &&
      [ "$(wc -c < "$tmp/$file")" -eq "$size" ] &&
      printf '%s  %s\n' "$digest" "$tmp/$file" | sha256sum -c - >/dev/null 2>&1; then
    fetched=1
-   mkdir -p "${state%/*}" && printf '%s\n' "$prefix" > "$state"
+   lead=${host#https://}
+   files=$(jsonfilter -i "$state" -e '@.files' 2>/dev/null || true)
+   mkdir -p "${state%/*}" && printf '{"files":"%s","releases":"%s"}\n' "$files" "${lead%%/*}" > "$state"
    break
   fi
  done

@@ -12,9 +12,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/openweir/subconv/mirrors"
 )
 
-const rulesRoot = `https://raw\.githubusercontent\.com/MetaCubeX/meta-rules-dat/[0-9a-f]{40}/`
+// A pin's source is a file of meta-rules-dat at a commit, as repo@ref/path, which any host of the
+// repository's files serves (subconv's mirrors).
+const rulesRepo = "MetaCubeX/meta-rules-dat"
+
+var rulesSource = regexp.MustCompile(`^MetaCubeX/meta-rules-dat@([0-9a-f]{40})/(.+)$`)
 
 var (
 	ruleAssets = map[string]string{"geoip-cn.mrs": "geo/geoip/cn.mrs", "geosite-cn.mrs": "geo/geosite/cn.mrs"}
@@ -23,8 +29,8 @@ var (
 )
 
 type pin struct {
-	name, sha, url string
-	length         int
+	name, sha, ref, path string
+	length               int
 }
 
 func readCatalog(path string, expected map[string]string) ([]pin, error) {
@@ -40,13 +46,13 @@ func readCatalog(path string, expected map[string]string) ([]pin, error) {
 			return nil, fmt.Errorf("invalid asset record in %s", filepath.Base(path))
 		}
 		length, err := strconv.Atoi(f[1])
-		source, known := expected[f[2]]
-		if err != nil || !known || seen[f[2]] || !hexSHA.MatchString(f[0]) || length <= 0 || length >= 64<<20 ||
-			!regexp.MustCompile("^"+rulesRoot+regexp.QuoteMeta(source)+"$").MatchString(f[3]) {
+		path, known := expected[f[2]]
+		source := rulesSource.FindStringSubmatch(f[3])
+		if err != nil || !known || seen[f[2]] || !hexSHA.MatchString(f[0]) || length <= 0 || length >= 64<<20 || source == nil || source[2] != path {
 			return nil, fmt.Errorf("invalid asset record for %s", f[2])
 		}
 		seen[f[2]] = true
-		pins = append(pins, pin{f[2], f[0], f[3], length})
+		pins = append(pins, pin{f[2], f[0], source[1], path, length})
 	}
 	if len(seen) != len(expected) {
 		return nil, fmt.Errorf("missing pins in %s", filepath.Base(path))
@@ -55,7 +61,7 @@ func readCatalog(path string, expected map[string]string) ([]pin, error) {
 }
 
 // CheckRules verifies the pinned MetaCubeX rule assets in dir. With refresh, it downloads
-// the pinned sources and rewrites the files instead of reading them.
+// the pinned sources, from the first host whose copy matches, and rewrites the files instead.
 func CheckRules(dir string, refresh bool) error {
 	pinned, err := readCatalog(filepath.Join(dir, "CATALOG"), ruleAssets)
 	if err != nil {
@@ -64,45 +70,46 @@ func CheckRules(dir string, refresh bool) error {
 	if _, err := readCatalog(filepath.Join(dir, "GEODATA"), geoData); err != nil {
 		return err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "SOURCES"))
-	if err != nil {
-		return err
-	}
-	urls := splitLines(string(raw))
-	if len(urls) != len(pinned) {
-		return fmt.Errorf("pinned source list mismatch")
-	}
-	for i, p := range pinned {
-		if urls[i] != p.url {
-			return fmt.Errorf("pinned source list mismatch")
-		}
-	}
 	client := &http.Client{Timeout: 60 * time.Second}
 	for _, p := range pinned {
 		path := filepath.Join(dir, p.name)
+		if !refresh {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if !p.matches(data) {
+				return fmt.Errorf("incorrect content for %s", p.name)
+			}
+			continue
+		}
 		var data []byte
-		if refresh {
-			resp, err := client.Get(p.url)
-			if err != nil {
-				return err
+		for _, u := range mirrors.Files(rulesRepo, p.ref, p.path) {
+			if data = download(client, u, p.length); p.matches(data) {
+				break
 			}
-			data, err = io.ReadAll(io.LimitReader(resp.Body, int64(p.length)+1))
-			resp.Body.Close()
-			if err != nil {
-				return err
-			}
-		} else if data, err = os.ReadFile(path); err != nil {
+		}
+		if !p.matches(data) {
+			return fmt.Errorf("no host serves %s as pinned", p.name)
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
 			return err
-		}
-		sum := sha256.Sum256(data)
-		if len(data) != p.length || hex.EncodeToString(sum[:]) != p.sha {
-			return fmt.Errorf("incorrect content for %s", p.name)
-		}
-		if refresh {
-			if err := os.WriteFile(path, data, 0o644); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
+}
+
+func (p pin) matches(data []byte) bool {
+	sum := sha256.Sum256(data)
+	return len(data) == p.length && hex.EncodeToString(sum[:]) == p.sha
+}
+
+func download(client *http.Client, u string, length int) []byte {
+	resp, err := client.Get(u)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, int64(length)+1))
+	return data
 }

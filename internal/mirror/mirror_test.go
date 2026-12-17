@@ -1,63 +1,74 @@
 package mirror
 
 import (
+	"context"
+	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/openweir/subconv/mirrors"
 )
 
-func urls(cs []Candidate) (out []string) {
-	for _, c := range cs {
-		out = append(out, c.URL)
-	}
-	return
-}
+type answer func(*http.Request) (*http.Response, error)
 
-func TestCandidates(t *testing.T) {
+func (f answer) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Before any download worked, the hosts go in the order they answer; afterwards the one that
+// worked leads, the others in the list's order, and each kind of download keeps its own.
+func TestTheHostThatWorkedLeads(t *testing.T) {
 	StateFile = filepath.Join(t.TempDir(), "state")
-	saved := RawCDNs
-	RawCDNs = []string{"https://cdn.example/gh/"}
-	defer func() { RawCDNs = saved }()
-	p := []string{"https://m.example/"}
-	if got := urls(Candidates("https://example.org/a", p)); !reflect.DeepEqual(got, []string{"https://example.org/a"}) {
+	files := mirrors.Files("o/r", "main", "a.json")
+	client := &http.Client{Transport: answer(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodHead {
+			t.Errorf("%s %s", r.Method, r.URL)
+		}
+		if r.URL.Host != "gcore.jsdelivr.net" {
+			time.Sleep(200 * time.Millisecond)
+		}
+		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+	})}
+	if got := Files(context.Background(), client, "o/r", "main", "a.json"); !strings.Contains(got[0], "gcore.jsdelivr.net") || len(got) != len(files) {
 		t.Fatal(got)
 	}
-	rel := "https://github.com/o/r/releases/download/v1/f"
-	if got := urls(Candidates(rel, p)); !reflect.DeepEqual(got, []string{rel, "https://m.example/" + rel}) {
+	Remember(files[3])
+	quiet := &http.Client{Transport: answer(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("raced again: %s", r.URL)
+		return nil, http.ErrHandlerTimeout
+	})}
+	want := append([]string{files[3]}, slices.Delete(slices.Clone(files), 3, 4)...)
+	if got := Files(context.Background(), quiet, "o/r", "main", "a.json"); !slices.Equal(got, want) {
 		t.Fatal(got)
 	}
-	raw := "https://raw.githubusercontent.com/o/r/abc/dir/geo.dat"
-	want := []string{raw, "https://m.example/" + raw, "https://cdn.example/gh/o/r@abc/dir/geo.dat"}
-	if got := urls(Candidates(raw, p)); !reflect.DeepEqual(got, want) {
+	releases := mirrors.Releases("o/r", "v1", "f.ipk")
+	Remember(releases[1])
+	if got := Releases(context.Background(), quiet, "o/r", "v1", "f.ipk"); !slices.Equal(got, []string{releases[1], releases[0]}) {
 		t.Fatal(got)
 	}
-	Remember("https://cdn.example/gh/")
-	if b, _ := os.ReadFile(StateFile); string(b) != "https://cdn.example/gh/\n" {
+	if Leader("files") != "fastly.jsdelivr.net" || Leader("releases") != "gh-proxy.com" {
+		t.Fatal(Leader("files"), Leader("releases"))
+	}
+	if b, _ := os.ReadFile(StateFile); !strings.Contains(string(b), `"releases":"gh-proxy.com"`) {
 		t.Fatal(string(b))
 	}
-	if got := urls(Candidates(raw, p)); got[0] != want[2] || len(got) != 3 {
-		t.Fatal(got)
-	}
-	if got := urls(Candidates(rel, p)); got[0] != rel {
-		t.Fatal("a CDN prefix never applies to release assets", got)
-	}
-	if Valid("http://x/") || Valid("https://x") || !Valid("https://x/") {
-		t.Fatal("Valid")
-	}
 }
 
-// The plugin updater is a shell script with its own copy of the defaults.
-func TestPackageUpdaterKeepsTheDefaults(t *testing.T) {
+// The plugin updater is a shell script with its own copy of the release hosts.
+func TestPackageUpdaterKeepsTheReleaseHosts(t *testing.T) {
 	b, err := os.ReadFile("../../packaging/openwrt/package-update")
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := regexp.MustCompile(`(?m)^ mirrors='([^']*)'$`).FindSubmatch(b)
-	if line == nil || !slices.Equal(strings.Fields(string(line[1])), Defaults) {
-		t.Fatalf("package-update mirrors %q, internal/mirror %q", line, Defaults)
+	line := regexp.MustCompile(`(?m)^ hosts='([^']*)'$`).FindSubmatch(b)
+	var want []string
+	for _, m := range mirrors.ReleaseHosts() {
+		want = append(want, m.URL)
+	}
+	if line == nil || !slices.Equal(strings.Fields(string(line[1])), want) {
+		t.Fatalf("package-update hosts %q, subconv %q", line, want)
 	}
 }

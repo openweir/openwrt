@@ -146,9 +146,8 @@ func (s Source) validate() error {
 }
 
 // read hands a release file to use, which checks it against the release metadata. Without a
-// source of its own that is GitHub first (or whichever address worked last), then the download
-// mirrors: a copy that fails the check moves on to the next address, and only an address whose
-// copy passed is remembered.
+// source of its own it asks the shared release hosts (internal/mirror): a copy that fails the
+// check moves on to the next host, and only a host whose copy passed is remembered.
 func (s Source) read(ctx context.Context, tag, name string, isArchive bool, use func(io.Reader) error) error {
 	if !identifier.MatchString(name) || !TagPattern.MatchString(tag) {
 		return errors.New("invalid release file name")
@@ -177,25 +176,20 @@ func (s Source) read(ctx context.Context, tag, name string, isArchive bool, use 
 		}
 		return once(fetch(ctx, u.ResolveReference(&url.URL{Path: name}).String()))
 	}
-	base := origin
 	if s.Mirror != "" {
-		base = s.Mirror
-	}
-	u, e := trustedTransportURL(base)
-	if e != nil {
-		return e
-	}
-	target := u.JoinPath(releaseRef(tag), name).String()
-	if s.Mirror != "" {
-		return once(fetch(ctx, target))
+		u, e := trustedTransportURL(s.Mirror)
+		if e != nil {
+			return e
+		}
+		return once(fetch(ctx, u.JoinPath(releaseRef(tag), name).String()))
 	}
 	// A copy that arrived and failed its check says more than an address that did not answer.
 	var unreachable, failed error
-	for _, c := range mirror.Candidates(target, mirror.Configured(ctx)) {
-		r, err := fetch(ctx, c.URL)
+	for _, u := range mirror.Releases(ctx, httpClient, Repository, releaseRef(tag), name) {
+		r, err := fetch(ctx, u)
 		if err == nil {
 			if err = once(r, nil); err == nil {
-				mirror.Remember(c.Prefix)
+				mirror.Remember(u)
 				return nil
 			}
 			failed = cmp.Or(failed, err)

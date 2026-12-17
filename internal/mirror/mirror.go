@@ -1,121 +1,98 @@
-// Package mirror spreads GitHub downloads over GitHub itself and a user-edited list of
-// accelerator prefixes ("https://example.org/" + the original URL). Every caller still
-// verifies what it downloads against a size and SHA-256 learned elsewhere, so a mirror can
-// make a download fail but never change what is installed.
+// Package mirror is where the router fetches what lives on GitHub, from subconv's host list, which
+// OpenWeir's apps use too: a repository's files from jsDelivr, its mirrors and GitHub, a release's
+// assets from GitHub and a proxy of it. The first download of each kind races the hosts and the
+// fastest leads from then on; a host that fails gives way to the next in the list's order. Hosts
+// are not trusted: every caller checks what it gets against a size and SHA-256 learned elsewhere,
+// or, as the China lists do, against what a working copy must hold.
 package mirror
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
+	"slices"
+	"time"
 
 	"github.com/openweir/openwrt/internal/atomicfile"
+	"github.com/openweir/subconv/mirrors"
 )
 
-// Defaults are used until the list is saved from LuCI.
-var Defaults = []string{"https://ghfast.top/", "https://gh-proxy.com/", "https://ghproxy.net/", "https://gh.idayer.com/", "https://cors.isteed.cc/", "https://ghm.078465.xyz/", "https://ghfile.geekertao.top/", "https://gh.ddlc.top/"}
-
-// Hosts whose URLs may be fetched through a mirror.
-var Hosts = map[string]bool{"github.com": true, "raw.githubusercontent.com": true}
-
-// StateFile remembers the prefix ("" for GitHub itself) of the last successful download.
+// StateFile remembers the host that leads each kind of download, until the router restarts.
 var StateFile = "/var/run/openweir/download-mirror"
 
-// Limit bounds the number of configured prefixes.
-const Limit = 8
+const raceTimeout = 3 * time.Second
 
-// Valid reports whether prefix is an HTTPS URL prefix ending in "/" without credentials,
-// query or fragment.
-func Valid(prefix string) bool {
-	u, err := url.Parse(prefix)
-	return err == nil && len(prefix) <= 200 && u.Scheme == "https" && u.Host != "" && u.User == nil &&
-		u.RawQuery == "" && u.Fragment == "" && strings.HasSuffix(prefix, "/")
+// Files returns the URLs of a repository's file at ref, in the order to try them.
+func Files(ctx context.Context, client *http.Client, repo, ref, path string) []string {
+	return order(ctx, client, mirrors.Files(repo, ref, path))
 }
 
-var run = func(ctx context.Context, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "uci", append([]string{"-q"}, args...)...).Output()
-	return strings.TrimSpace(string(out)), err
+// Releases returns the URLs of a release's asset, in the order to try them; tag "latest" names
+// the latest release.
+func Releases(ctx context.Context, client *http.Client, repo, tag, file string) []string {
+	return order(ctx, client, mirrors.Releases(repo, tag, file))
 }
 
-// Configured returns the saved prefixes, or Defaults before the list was first saved.
-func Configured(ctx context.Context) []string {
-	if saved, _ := run(ctx, "get", "openweir.main.download_mirrors_saved"); saved != "1" {
-		return Defaults
+// order puts the host that led last first, the others in the list's order; before any download
+// worked, the hosts in the order they answered. The caller remembers the one that worked.
+func order(ctx context.Context, client *http.Client, urls []string) []string {
+	lead := leaders()[kind(urls[0])]
+	if lead == "" {
+		return mirrors.Fastest(ctx, client, urls, raceTimeout)
 	}
-	list, _ := run(ctx, "get", "openweir.main.download_mirror")
-	var out []string
-	for _, p := range strings.Fields(list) {
-		p = strings.Trim(p, "'")
-		if Valid(p) && len(out) < Limit {
-			out = append(out, p)
+	if i := slices.IndexFunc(urls, func(u string) bool { return host(u) == lead }); i > 0 {
+		return append([]string{urls[i]}, append(urls[:i:i], urls[i+1:]...)...)
+	}
+	return urls
+}
+
+// Remember makes the host of a URL that just worked lead its kind of download.
+func Remember(u string) {
+	if k := kind(u); k != "" {
+		remember(k, host(u))
+	}
+}
+
+func remember(kind, host string) {
+	l := leaders()
+	if l[kind] == host {
+		return
+	}
+	l[kind] = host
+	b, _ := json.Marshal(l)
+	if os.MkdirAll(filepath.Dir(StateFile), 0o755) == nil {
+		_ = atomicfile.WriteFile(StateFile, b, 0o644, "."+filepath.Base(StateFile)+"-*")
+	}
+}
+
+// Leader returns the host that leads a kind of download ("files" or "releases"), or "".
+func Leader(kind string) string { return leaders()[kind] }
+
+func leaders() map[string]string {
+	l := map[string]string{}
+	if b, err := os.ReadFile(StateFile); err == nil {
+		_ = json.Unmarshal(b, &l)
+	}
+	return l
+}
+
+func kind(u string) string {
+	h := host(u)
+	for k, hosts := range map[string][]mirrors.Mirror{"files": mirrors.FileHosts("", ""), "releases": mirrors.ReleaseHosts()} {
+		if slices.ContainsFunc(hosts, func(m mirrors.Mirror) bool { return host(m.URL) == h }) {
+			return k
 		}
 	}
-	return out
+	return ""
 }
 
-// Candidate is one way to fetch a URL.
-type Candidate struct {
-	Prefix string // "" fetches the original URL
-	URL    string
-}
-
-// RawCDNs serve repository files (not release assets) as https://<cdn>/gh/<owner>/<repo>@<ref>/<path>.
-var RawCDNs = []string{"https://cdn.jsdmirror.com/gh/", "https://cdn.jsdmirror.cn/gh/", "https://fastly.jsdelivr.net/gh/", "https://gcore.jsdelivr.net/gh/", "https://cdn.jsdelivr.net/gh/"}
-
-// Candidates lists the ways to fetch target: the remembered prefix first, then GitHub,
-// the configured prefixes in order, and for raw.githubusercontent.com files the CDNs above.
-// URLs outside Hosts are only fetched directly.
-func Candidates(target string, prefixes []string) []Candidate {
-	u, err := url.Parse(target)
-	if err != nil || !Hosts[u.Hostname()] {
-		return []Candidate{{URL: target}}
-	}
-	out := []Candidate{{URL: target}}
-	for _, p := range prefixes {
-		out = append(out, Candidate{Prefix: p, URL: p + target})
-	}
-	if u.Hostname() == "raw.githubusercontent.com" {
-		// /<owner>/<repo>/<ref>/<path>
-		if parts := strings.SplitN(strings.TrimPrefix(u.EscapedPath(), "/"), "/", 4); len(parts) == 4 && u.RawQuery == "" {
-			for _, cdn := range RawCDNs {
-				out = append(out, Candidate{Prefix: cdn, URL: cdn + parts[0] + "/" + parts[1] + "@" + parts[2] + "/" + parts[3]})
-			}
-		}
-	}
-	if last := Preferred(); last != "" {
-		for i, c := range out {
-			if c.Prefix == last {
-				out = append([]Candidate{c}, append(out[:i:i], out[i+1:]...)...)
-				break
-			}
-		}
-	}
-	return out
-}
-
-// Preferred returns the prefix that last worked.
-func Preferred() string {
-	b, err := os.ReadFile(StateFile)
+func host(u string) string {
+	p, err := url.Parse(u)
 	if err != nil {
 		return ""
 	}
-	p := strings.TrimSpace(string(b))
-	if p != "" && !Valid(p) {
-		return ""
-	}
-	return p
-}
-
-// Remember records the prefix that just worked, so later downloads start with it.
-func Remember(prefix string) {
-	if prefix == Preferred() {
-		return
-	}
-	if os.MkdirAll(filepath.Dir(StateFile), 0o755) != nil {
-		return
-	}
-	_ = atomicfile.WriteFile(StateFile, []byte(prefix+"\n"), 0o644, "."+filepath.Base(StateFile)+"-*")
+	return p.Host
 }

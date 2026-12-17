@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openweir/openwrt/internal/mirror"
 	"github.com/openweir/openwrt/internal/tlsdiag"
+	"github.com/openweir/subconv/mirrors"
 )
 
 func stableFixture(tag string, assets []releaseAsset) map[string]any {
@@ -35,8 +35,8 @@ func TestBootstrapStagesVerifiedLatestWithoutActivation(t *testing.T) {
 	serveReleases(t, files)
 	ctx := context.Background()
 	// Every address serves the bad copy, so each is tried in turn.
-	for _, c := range mirror.Candidates(archive, mirror.Defaults) {
-		files[c.URL] = bytes.Repeat([]byte{0}, len(raw))
+	for _, u := range mirrors.Releases(Repository, tag, name) {
+		files[u] = bytes.Repeat([]byte{0}, len(raw))
 	}
 	if _, err := m.Bootstrap(ctx); err == nil || !strings.Contains(err.Error(), "SHA-256") {
 		t.Fatalf("invalid bytes accepted: %v", err)

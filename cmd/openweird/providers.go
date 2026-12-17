@@ -15,11 +15,10 @@ import (
 	"github.com/openweir/openwrt/internal/mirror"
 )
 
-const providersURL = "https://raw.githubusercontent.com/openweir/assets/main/providers.json"
-
-// The list says where a person's password goes: never through a GitHub proxy, which could rewrite it.
-func providerCandidates() []mirror.Candidate {
-	return mirror.Candidates(providersURL, nil)
+// The list says where a person's password goes, so it comes from the hosts of the repository's
+// files, which serve it as GitHub has it, never from a proxy of GitHub.
+func providerURLs(ctx context.Context) []string {
+	return mirror.Files(ctx, providerClient, "openweir/assets", "main", "providers.json")
 }
 
 const (
@@ -41,11 +40,11 @@ var providerClient = func() *http.Client {
 	}}
 }()
 
-func fetchProviders(ctx context.Context, client *http.Client, candidates []mirror.Candidate) ([]provider, error) {
-	for _, c := range candidates {
-		list, err := readProviders(ctx, client, c.URL)
+func fetchProviders(ctx context.Context, client *http.Client, urls []string) ([]provider, error) {
+	for _, u := range urls {
+		list, err := readProviders(ctx, client, u)
 		if err == nil {
-			mirror.Remember(c.Prefix)
+			mirror.Remember(u)
 			return list, nil
 		}
 		if ctx.Err() != nil {
