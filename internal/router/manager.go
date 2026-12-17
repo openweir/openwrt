@@ -67,7 +67,7 @@ type Manager struct {
 	generation  uint64
 	reviewEpoch uint64
 	groups      map[string]GroupResult
-	lanes       map[string]uint64
+	lanes       map[string]choiceLane
 	wake        chan struct{}
 	hot         chan struct{}
 	failCancel  context.CancelFunc
@@ -85,7 +85,7 @@ var errHotFallback = errors.New("hot reload fell back to restart")
 var ErrRevisionChanged = errors.New("configuration revision changed")
 
 func New(s Store, b Backend, t Timing) *Manager {
-	m := &Manager{instance: newInstance(), store: s, backend: b, timing: t, wake: make(chan struct{}, 1), hot: make(chan struct{}, 1), groups: map[string]GroupResult{}, lanes: map[string]uint64{}}
+	m := &Manager{instance: newInstance(), store: s, backend: b, timing: t, wake: make(chan struct{}, 1), hot: make(chan struct{}, 1), groups: map[string]GroupResult{}, lanes: map[string]choiceLane{}}
 	v, e := s.Load()
 	if errors.Is(e, os.ErrNotExist) {
 		v = initial()
@@ -350,9 +350,11 @@ func (m *Manager) Run(ctx context.Context) {
 // publish records the running revision and the group selections the core reports.
 func (m *Manager) publish(i Intent, actual map[string]string) {
 	m.mu.Lock()
+	scope := i.Scope()
 	if i.Revision == m.state.Intent.Revision {
+		pending := false
 		m.groups = map[string]GroupResult{}
-		for group, node := range i.Choices[i.Scope()] {
+		for group, node := range i.Choices[scope] {
 			if (group == Global && i.Mode == "global") || (group != Global && i.Mode == "smart") {
 				seen, ok := actual[group]
 				if !ok && strings.HasPrefix(group, "group:") {
@@ -365,11 +367,13 @@ func (m *Manager) publish(i Intent, actual map[string]string) {
 					if seen == node {
 						r.State = "applied"
 					} else {
-						r.State = "failed"
+						r.State = "pending"
 						r.Error = "core returned another member"
+						pending = true
+						m.queueChoice(scope, group)
 					}
 				}
-				m.groups[i.Source+"\x00"+group] = r
+				m.groups[scope+"\x00"+group] = r
 			}
 		}
 		if m.state.Phase != "running" {
@@ -382,8 +386,17 @@ func (m *Manager) publish(i Intent, actual map[string]string) {
 		m.state.Phase = "running"
 		m.transitions++
 		m.state.FailOpen = false
-		m.state.Applied = i.Revision
+		if !pending {
+			m.state.Applied = i.Revision
+		}
 		m.state.Problem = ""
+	} else if m.state.Phase == "running" && scope == m.state.Intent.Scope() {
+		// A choice made during reload still needs a worker in the new generation.
+		for group := range m.state.Intent.Choices[scope] {
+			if m.groups[scope+"\x00"+group].State == "pending" {
+				m.queueChoice(scope, group)
+			}
+		}
 	}
 	m.mu.Unlock()
 }

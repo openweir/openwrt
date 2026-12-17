@@ -296,23 +296,15 @@ export function groupPanel(ui, cat, net, changed) {
 		});
 		return out;
 	}
-	// A switch that failed shows over the group's nodes, which keep the old choice.
+	// A switch the router refused shows over the group's nodes, which keep the old choice; one the
+	// core has yet to take the router retries by itself.
 	function failure(g) {
 		const miss = failed.get(g.id);
-		if (miss) {
-			const again = ui.button(t('重试'), () => pick(g, miss.node), 'ow-sm');
-			again.dataset.focusKey = 'retry-pick:' + g.id;
-			return h('div', { class: 'ow-banner ow-sm', 'data-tone': 'error', role: 'alert' },
-				h('span', { class: 'ow-banner-text' }, miss.error ? t('切换到 {node} 失败：{error}', { node: label(miss.node), error: miss.error }) : t('切换到 {node} 失败', { node: label(miss.node) })), again);
-		}
-		const saved = net.picks[g.id];
-		if (!saved?.error) return null;
+		if (!miss) return null;
+		const again = ui.button(t('重试'), () => pick(g, miss.node), 'ow-sm');
+		again.dataset.focusKey = 'retry-pick:' + g.id;
 		return h('div', { class: 'ow-banner ow-sm', 'data-tone': 'error', role: 'alert' },
-			h('span', { class: 'ow-banner-text' }, t('切换到 {node} 失败：{error}', { node: label(saved.saved), error: diagnosticMessage(saved.error) })),
-			ui.button(t('重试'), async () => {
-				await ui.run('select_node', { source: intent.source, group: g.id, node: saved.saved });
-				await net.update();
-			}, 'ow-sm'));
+			h('span', { class: 'ow-banner-text' }, miss.error ? t('切换到 {node} 失败：{error}', { node: label(miss.node), error: miss.error }) : t('切换到 {node} 失败', { node: label(miss.node) })), again);
 	}
 	// What a closed group shows at its right: where it goes out, or how many nodes a group that
 	// chooses by itself has.

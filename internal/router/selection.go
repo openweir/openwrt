@@ -127,28 +127,56 @@ func (m *Manager) chooseLocked(source, group, node string) (uint64, error) {
 	}
 	r.State = "pending"
 	m.groups[key] = r
-	if m.lanes[key] != m.generation {
-		m.lanes[key] = m.generation
-		go m.applyChoice(source, group, key, m.generation)
-	}
+	m.queueChoice(source, group)
 	return i.Revision, nil
 }
-func (m *Manager) applyChoice(source, group, key string, generation uint64) {
-	for {
-		m.mu.Lock()
-		r := m.groups[key]
-		if generation != m.generation {
-			m.mu.Unlock()
-			return
+
+type choiceLane struct {
+	generation uint64
+	wake       chan struct{}
+}
+
+func (m *Manager) queueChoice(source, group string) {
+	key := source + "\x00" + group
+	if lane, ok := m.lanes[key]; ok && lane.generation == m.generation {
+		select {
+		case lane.wake <- struct{}{}:
+		default:
 		}
-		if m.state.Phase != "running" || m.state.Intent.Scope() != source || !m.state.Intent.Enabled {
+		return
+	}
+	lane := choiceLane{m.generation, make(chan struct{}, 1)}
+	m.lanes[key] = lane
+	go m.applyChoice(source, group, key, lane)
+}
+
+func (m *Manager) applyChoice(source, group, key string, lane choiceLane) {
+	const initialDelay = 250 * time.Millisecond
+	delay := initialDelay
+	m.mu.Lock()
+	defer func() {
+		if m.lanes[key] == lane {
 			delete(m.lanes, key)
-			m.mu.Unlock()
+		}
+		m.mu.Unlock()
+	}()
+	session := m.session
+	active := func() bool {
+		return lane.generation == m.generation && session.Err() == nil && m.state.Phase == "running" &&
+			m.state.Intent.Enabled && m.state.Intent.Scope() == source
+	}
+	for active() {
+		r := m.groups[key]
+		if r.State != "pending" {
 			return
 		}
-		ctx0 := m.session
+		select {
+		case <-lane.wake:
+			delay = initialDelay
+		default:
+		}
 		m.mu.Unlock()
-		ctx, end := context.WithTimeout(ctx0, 5*time.Second)
+		ctx, end := context.WithTimeout(session, 5*time.Second)
 		b, ok := m.backend.(selectionBackend)
 		var err error
 		if !ok {
@@ -158,32 +186,31 @@ func (m *Manager) applyChoice(source, group, key string, generation uint64) {
 		}
 		end()
 		m.mu.Lock()
-		latest := m.groups[key]
-		if generation != m.generation || ctx0.Err() != nil {
-			if m.lanes[key] == generation {
-				delete(m.lanes, key)
-			}
-			m.mu.Unlock()
+		if !active() {
 			return
 		}
-		if latest.Revision != r.Revision {
-			m.mu.Unlock()
+		if m.groups[key].Revision != r.Revision {
 			continue
 		}
-		if err != nil {
-			r.State = "failed"
-			r.Error = "local core did not confirm the selection"
-		} else {
+		if err == nil {
 			r.State = "applied"
 			r.Applied = r.Saved
-		}
-		m.groups[key] = r
-		if err == nil {
+			r.Error = ""
+			m.groups[key] = r
 			m.acknowledgeChoices(source)
+			return
 		}
-		delete(m.lanes, key)
+		r.Error = "local core did not confirm the selection"
+		m.groups[key] = r
 		m.mu.Unlock()
-		return
+		select {
+		case <-session.Done():
+		case <-lane.wake:
+			delay = initialDelay
+		case <-time.After(delay):
+			delay = min(2*delay, 5*time.Second)
+		}
+		m.mu.Lock()
 	}
 }
 

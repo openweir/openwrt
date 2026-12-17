@@ -1,0 +1,102 @@
+package router
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestChoiceRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		m, end := runningTest(t, fakeService{selectNode: func(context.Context, string, string) error {
+			if calls.Add(1) <= 2 {
+				return errors.New("busy")
+			}
+			return nil
+		}}, time.Second)
+		defer end()
+		synctest.Wait()
+		rev, err := m.Choose("primary", "A", "1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n, delay := range []time.Duration{250 * time.Millisecond, 500 * time.Millisecond} {
+			synctest.Wait()
+			r := m.GroupState("primary")["A"]
+			if r.State != "pending" || r.Error == "" || m.Status().Applied == rev || calls.Load() != int32(n+1) {
+				t.Fatalf("after %d calls: %+v", calls.Load(), r)
+			}
+			time.Sleep(delay)
+		}
+		synctest.Wait()
+		r := m.GroupState("primary")["A"]
+		if r.State != "applied" || r.Applied != "1" || r.Error != "" || m.Status().Applied != rev || calls.Load() != 3 {
+			t.Fatalf("after %d calls: %+v", calls.Load(), r)
+		}
+	})
+}
+
+func TestChoiceRetrySuperseded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var calls string
+		seen := func() string { mu.Lock(); defer mu.Unlock(); return calls }
+		m, end := runningTest(t, fakeService{selectNode: func(_ context.Context, _, node string) error {
+			mu.Lock()
+			calls += node
+			mu.Unlock()
+			if node == "1" {
+				return errors.New("busy")
+			}
+			return nil
+		}}, time.Second)
+		defer end()
+		synctest.Wait()
+		if _, err := m.Choose("primary", "A", "1"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if _, err := m.Choose("primary", "A", "2"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if r := m.GroupState("primary")["A"]; r.Applied != "2" || seen() != "12" {
+			t.Fatalf("calls %q: %+v", seen(), r)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if seen() != "12" {
+			t.Fatal(seen())
+		}
+	})
+}
+
+func TestChoiceRetryStopsWithCore(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		m, end := runningTest(t, fakeService{selectNode: func(context.Context, string, string) error {
+			calls.Add(1)
+			return errors.New("busy")
+		}}, time.Second)
+		synctest.Wait()
+		if _, err := m.Choose("primary", "A", "1"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		time.Sleep(250 * time.Millisecond)
+		synctest.Wait()
+		end()
+		synctest.Wait()
+		m.mu.Lock()
+		workers := len(m.lanes)
+		m.mu.Unlock()
+		if calls.Load() != 2 || workers != 0 {
+			t.Fatalf("%d calls, %d workers", calls.Load(), workers)
+		}
+	})
+}
