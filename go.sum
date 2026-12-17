@@ -4,8 +4,8 @@ github.com/dlclark/regexp2 v1.12.0 h1:0j4c5qQmnC6XOWNjP3PIXURXN2gWx76rd3KvgdPkCz
 github.com/dlclark/regexp2 v1.12.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=
 github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
-github.com/openweir/subconv v0.5.0 h1:m2GPxm2PshesVkWkvNyQidhe834+sBdnGwdDFXSNo3Q=
-github.com/openweir/subconv v0.5.0/go.mod h1:VWCgKCl3SC1z/R0JD3jyHF6o/0lk4W488uYvYmPWXA4=
+github.com/openweir/subconv v0.8.0 h1:gSd3Y0NhFJNWjTt6FvdKge7EUi/V4whmYh4ntK8PVcg=
+github.com/openweir/subconv v0.8.0/go.mod h1:VWCgKCl3SC1z/R0JD3jyHF6o/0lk4W488uYvYmPWXA4=
 go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=
 go.yaml.in/yaml/v3 v3.0.5/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 golang.org/x/crypto v0.60.0 h1:ZZMKc4TJTB73XU6H3cfAlI5bOWTnn47DUwAop52Vv/I=
