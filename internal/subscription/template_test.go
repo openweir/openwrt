@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openweir/subconv/regions"
 	"github.com/openweir/subconv/rules"
 )
 
@@ -61,6 +62,8 @@ type testBranch struct {
 	version  int64
 	set      string // the rule set of the manifest, branchLAN when empty
 	lan      string // served in place of the manifest's rule set when set
+	regions  string // the region table of the manifest, none when empty
+	served   string // served in place of the manifest's region table when set
 	down     atomic.Bool
 	setDown  atomic.Bool // the rule set alone is unavailable
 	requests atomic.Int32
@@ -83,11 +86,17 @@ func serveBranch(t *testing.T, version int64) *testBranch {
 		}
 		switch r.URL.Path {
 		case "/" + rules.ManifestPath:
-			m, _ := json.Marshal(rules.Manifest{Version: b.version, Generated: "2026-11-21T00:00:00Z", Files: []rules.File{
+			files := []rules.File{
 				file(rules.TemplatePath, "template", branchTemplate),
 				file("providers/dler/lan.classical.txt", "rule-set", first(b.set, branchLAN)),
-			}})
+			}
+			if b.regions != "" {
+				files = append(files, file(rules.RegionsPath, "regions", b.regions))
+			}
+			m, _ := json.Marshal(rules.Manifest{Version: b.version, Generated: "2026-11-21T00:00:00Z", Files: files})
 			w.Write(m)
+		case "/" + rules.RegionsPath:
+			w.Write([]byte(first(b.served, b.regions)))
 		case "/" + rules.TemplatePath:
 			w.Write([]byte(branchTemplate))
 		case "/providers/dler/lan.classical.txt":
@@ -102,10 +111,25 @@ func serveBranch(t *testing.T, version int64) *testBranch {
 	}))
 	t.Cleanup(b.srv.Close)
 	shipRouting(t, 40)
-	hosts, dir := TemplateHosts, TemplateDir
-	TemplateHosts, TemplateDir = []rules.Host{{Base: b.srv.URL, Operator: "test"}}, t.TempDir()
-	t.Cleanup(func() { TemplateHosts, TemplateDir = hosts, dir })
+	hosts, dir, table := TemplateHosts, TemplateDir, RegionsFile
+	TemplateHosts, TemplateDir, RegionsFile = []rules.Host{{Base: b.srv.URL, Operator: "test"}}, t.TempDir(), filepath.Join(t.TempDir(), "regions.json")
+	t.Cleanup(func() { TemplateHosts, TemplateDir, RegionsFile = hosts, dir, table })
 	return b
+}
+
+// The region table the branch lists places nodes, once it arrived as listed; a copy that differs
+// from the manifest leaves the router's.
+func TestRoutingRefreshKeepsTheBranchRegions(t *testing.T) {
+	b := serveBranch(t, 42)
+	b.regions = strings.Replace(string(regions.JSON()), `"words":["香港"`, `"words":["atlantis","香港"`, 1)
+	b.served = strings.Replace(b.regions, "atlantis", "lemuria", 1)
+	if _, err := b.fetcher().RefreshRouting(t.Context()); err != nil || Regions().Of("Lemuria 01") != "" {
+		t.Fatal("a table that differs from the manifest was kept", err)
+	}
+	b.served, b.version = "", 43
+	if _, err := b.fetcher().RefreshRouting(t.Context()); err != nil || Regions().Of("Atlantis 01") != "HK" {
+		t.Fatal("the branch's table is not used", err)
+	}
 }
 
 // shipRouting points the router at fresh directories, with the package's copy at version.

@@ -20,6 +20,7 @@
           "rule_hits",
           "rule_test",
           "providers",
+          "regions",
           "task",
           "subscription_read",
           "kernel_read",

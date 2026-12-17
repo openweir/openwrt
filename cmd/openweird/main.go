@@ -280,6 +280,8 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 	case "rule_hits":
 		events.Viewed()
 		return events.RuleHits(), nil
+	case "regions":
+		return regionsView(), nil
 	case "providers":
 		// A job: the list may need several addresses, longer than a page's call waits.
 		return s.runJob("providers", "providers", func(ctx context.Context) (json.RawMessage, error) {

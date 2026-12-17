@@ -149,6 +149,9 @@ func (f Fetcher) RefreshRouting(ctx context.Context) (Routing, error) {
 	if err != nil {
 		return current, err
 	}
+	regionCtx, cancel := context.WithDeadline(ctx, b.transport.until())
+	refreshRegions(regionCtx, b.Client)
+	cancel()
 	if t.Version < current.Version || t.Version == current.Version && len(current.Sets) == len(current.Providers) {
 		return current, nil
 	}
