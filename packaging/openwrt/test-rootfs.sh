@@ -33,6 +33,10 @@ assemble() {
   cd /builder
   [ -f Makefile ] || ./setup.sh
   [ -z "${OPENWEIR_ARCHIVE:-}" ] || sed -i "s#://downloads\.openwrt\.org/#://archive.openwrt.org/#" repositories.conf
+  # The released 25.12 ImageBuilders read an apk ABI suffix with the tags after it on its line, as
+  # "<abi> openwrt:section", and ask for a package of that name; openwrt/openwrt 2781973f reads
+  # the abiversion tag alone, as here.
+  sed -i "s#| grep openwrt:abiversion |#| tr \" \" \"\\\\n\" | grep ^openwrt:abiversion= |#" Makefile
   make manifest >/dev/null
   make prepare_rootfs
   for root in build_dir/target-*/root-*; do
