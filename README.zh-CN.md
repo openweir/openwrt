@@ -34,7 +34,7 @@
 
 ## 要求
 
-- OpenWrt 23.05 / 24.10（`.ipk`）或 25.12（`.apk`）
+- OpenWrt 23.05–24.10（`.ipk`），或 25.12 及更高（`.apk`）
 - x86、ARM、MIPS、RISC-V 64 或 LoongArch64
 - 256 MiB 内存 + 128 MiB 闪存，或 512 MiB 内存 + 64 MiB 闪存
 - 推荐 fw4；fw3 上不代理路由器自身流量，也没有 Fake-IP 和区域绕过
@@ -45,8 +45,8 @@
 先查架构（`grep DISTRIB_ARCH /etc/openwrt_release`），从[最新版本](https://github.com/openweir/openwrt/releases/latest)下载对应的包并核对 SHA-256，然后：
 
 ```sh
-opkg install ./luci-app-openweir_*.ipk                          # 23.05 / 24.10
-apk add --no-network --allow-untrusted ./luci-app-openweir-*.apk  # 25.12
+opkg install ./luci-app-openweir_*.ipk                          # 23.05–24.10
+apk add --no-network --allow-untrusted ./luci-app-openweir-*.apk  # 25.12+
 ```
 
 之后在 LuCI 里点「检查更新」即可升级。卸载会自动恢复直连；如需同时删除已下载的内核、订阅、规则集和地理数据，以及你导入的规则文件，先运行 `openweird purge`。

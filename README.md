@@ -34,7 +34,7 @@ A LuCI app that turns an OpenWrt router into a transparent proxy for the whole n
 
 ## Requirements
 
-- OpenWrt 23.05 / 24.10 (`.ipk`) or 25.12 (`.apk`)
+- OpenWrt 23.05–24.10 (`.ipk`), or 25.12 and later (`.apk`)
 - x86, ARM, MIPS, RISC-V 64 or LoongArch64
 - 256 MiB RAM with 128 MiB flash, or 512 MiB RAM with 64 MiB flash
 - fw4 recommended; on fw3 the router's own traffic, Fake-IP and the region bypass are unavailable
@@ -45,8 +45,8 @@ A LuCI app that turns an OpenWrt router into a transparent proxy for the whole n
 Download the package for your architecture (`grep DISTRIB_ARCH /etc/openwrt_release`) from the [latest release](https://github.com/openweir/openwrt/releases/latest), check its SHA-256, then:
 
 ```sh
-opkg install ./luci-app-openweir_*.ipk                          # 23.05 / 24.10
-apk add --no-network --allow-untrusted ./luci-app-openweir-*.apk  # 25.12
+opkg install ./luci-app-openweir_*.ipk                          # 23.05–24.10
+apk add --no-network --allow-untrusted ./luci-app-openweir-*.apk  # 25.12+
 ```
 
 Later updates install from LuCI with **Check for updates**. Removing the package restores the direct network; run `openweird purge` first to also delete the downloaded core, subscriptions, rule sets and geodata, and the rule files you imported.
