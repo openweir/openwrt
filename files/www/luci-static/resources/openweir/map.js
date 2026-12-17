@@ -47,11 +47,34 @@ function shape(tag, attrs) {
 	for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
 	return el;
 }
+const sides = [[1, 0], [-1, 0], [0, -1], [0, 1], [1, -1], [-1, -1], [1, 1], [-1, 1]];
+const covers = (box, dot) => {
+	const dx = Math.max(box.left - dot.x, 0, dot.x - box.right), dy = Math.max(box.top - dot.y, 0, dot.y - box.bottom);
+	return dx * dx + dy * dy < dot.radius * dot.radius;
+};
+const meets = (a, b, spacing = 2) =>
+	a.left < b.right + spacing && b.left < a.right + spacing && a.top < b.bottom + spacing && b.top < a.bottom + spacing;
+// Whether a label's box stays in `room`, clear of the boxes in `avoid` and of the dots.
+export const clear = (box, room, avoid = [], dots = []) =>
+	box.left >= room.left && box.right <= room.right && box.top >= room.top && box.bottom <= room.bottom &&
+	!avoid.some((other) => meets(box, other)) && !dots.some((dot) => covers(box, dot));
+// Where a width × height label goes beside the dot at [x, y], as the apps place theirs: the first spot to
+// the right, left, above, below, then the corners, that is clear(); null where none is.
+export function besideDot([x, y], { width, height }, room, avoid, dots, gap = 11) {
+	for (const [sx, sy] of sides) {
+		const corner = sx && sy ? gap * 0.75 : gap;
+		const left = sx > 0 ? x + corner : sx < 0 ? x - corner - width : x - width / 2;
+		const top = sy > 0 ? y + corner : sy < 0 ? y - corner - height : y - height / 2;
+		const box = { left, top, right: left + width, bottom: top + height };
+		if (clear(box, room, avoid, dots)) return box;
+	}
+	return null;
+}
 // The world, drawn once. draw() puts `center` at the fraction `at` of a width × height box with
 // `scale` pixels for each degree of longitude, and marks the places: the marked one glows in its
 // tone, the others are grey dots, and the spots are fainter ones. Each place shows on the copy of the
 // world nearest the centre, so the Pacific joins up, with a wider ring around it that names it on
-// hover.
+// hover. It answers where the mark and the places landed.
 export function worldMap() {
 	const svg = shape('svg', { class: 'ow-map-svg', 'aria-hidden': 'true' });
 	const g = shape('g', {});
@@ -72,15 +95,17 @@ export function worldMap() {
 			hits = [];
 		const put = (place, ...circles) => {
 			const [x, y] = point(place);
-			if (x < -8 || y < -8 || x > width + 8 || y > height + 8) return;
+			if (x < -8 || y < -8 || x > width + 8 || y > height + 8) return null;
 			const pos = { cx: x.toFixed(1), cy: y.toFixed(1) };
 			dots.push(...circles.map(([kind, r, tone]) => shape('circle', { class: kind, ...(tone && { 'data-tone': tone }), ...pos, r })));
 			hits.push(shape('circle', { class: 'ow-map-hit', 'data-label': place.label, ...pos, r: 10 }));
+			return [x, y];
 		};
 		for (const spot of spots) put(spot, ['ow-map-spot', 2.5]);
-		for (const place of places) put(place, ['ow-map-place', 4]);
-		if (mark) put(mark, ['ow-map-halo', 14, mark.tone], ['ow-map-mark', 5.5, mark.tone]);
+		const landed = places.map((place) => put(place, ['ow-map-place', 4])).filter(Boolean).map(([x, y]) => ({ x, y, radius: 4 }));
+		const marked = mark ? put(mark, ['ow-map-halo', 14, mark.tone], ['ow-map-mark', 5.5, mark.tone]) : null;
 		marks.replaceChildren(...dots, ...hits);
+		return { mark: marked, places: landed };
 	};
 	return svg;
 }

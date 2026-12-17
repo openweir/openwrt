@@ -113,6 +113,47 @@
 .ow .ow-map-tip[hidden] {
 	display: none;
 }
+/* The way out named beside its place: the region or node in use and its latency, as the apps label exits. */
+.ow .ow-map-tag {
+	position: absolute;
+	height: 20px;
+	padding: 0 7px;
+	border-radius: 10px;
+	background: var(--ow-frost);
+	-webkit-backdrop-filter: blur(14px) saturate(1.6);
+	backdrop-filter: blur(14px) saturate(1.6);
+	box-shadow: 0 0 0 1px var(--ow-frost-line);
+	color: var(--ow-strong);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 20px;
+	white-space: nowrap;
+	pointer-events: none;
+	transition: opacity 0.15s;
+}
+.ow .ow-map-tag[hidden] {
+	display: none;
+}
+.ow .ow-map-tag[data-out] {
+	opacity: 0;
+}
+.ow .ow-map-tag > span:first-child {
+	display: inline-block;
+	max-width: 150px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	vertical-align: top;
+}
+.ow .ow-map-tag > .ow-map-tag-dot {
+	color: var(--ow-subtle);
+	font-weight: 500;
+	white-space: pre;
+}
+.ow .ow-map-tag > .ow-latency {
+	display: inline;
+	font-size: inherit;
+	font-weight: 500;
+}
 .ow :is(.ow-map-mark, .ow-map-halo)[data-tone='good'] {
 	fill: #00d492;
 }

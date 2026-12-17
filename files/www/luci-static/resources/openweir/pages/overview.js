@@ -1,6 +1,6 @@
-import { h, fill, icon, bytes, segment, modeNames, say, hush, attach, diagnosticMessage } from '../dom.js';
+import { h, fill, icon, bytes, segment, modeNames, say, hush, attach, diagnosticMessage, latencyTone, nodeLabel } from '../dom.js';
 import { exitPlace, places, region, regionOf } from '../regions.js';
-import { dragged, worldMap } from '../map.js';
+import { clear, dragged, framing, inView, placeTags, projector, worldMap } from '../map.js';
 import { installLatest, kernelSummary, watchKernel } from './versions.js';
 import { onboarding } from './sources.js';
 import { groupPanel, emptyPanel, router } from './proxy.js';
@@ -70,6 +70,7 @@ export async function overview(ui) {
 	let signature = '', asked = 0, answered = 0;
 	const net = {
 		method: prefs.latency?.method || 'connect',
+		sorted: prefs.sort_by_latency !== false,
 		picks,
 		speeds,
 		live: new Map((live.items || []).map((g) => [g.tag, g.selected])),
@@ -195,7 +196,7 @@ export async function overview(ui) {
 					? t('已接管流量，确认中 {n} 秒', { n: Math.max(1, Math.ceil((confirmEnd - now) / 1000)) })
 					: dotted(t('正在启动代理服务'), node?.name)];
 			case 'off':
-				return [dotted(t('本机 IP {ip}', { ip: ip('direct') }), exit?.via === 'direct' && exit.city, t('全屋流量直连'))];
+				return [dotted(t('本机 IP {ip}', { ip: ip('direct') }), exit?.via === 'direct' && (exit.city || region(exit.country)?.name), t('全屋流量直连'))];
 			case 'empty':
 				return [dotted(t('全屋流量直连'), !devices.unavailable && t('{n} 台局域网设备', { n: devices.items.length }))];
 			case 'kernel':
@@ -301,51 +302,188 @@ export async function overview(ui) {
 		}
 		await ui.refresh();
 	}
-	// The map is drawn once and moved for the size it has, the place it shows and its tone. A drag
-	// moves it; a few seconds after the last one it goes back to the place.
+	// The map is drawn once and moved for the size it has, the places it marks and their tone. While on,
+	// it marks every exit in use as the apps do, frames them together and names each beside its place.
+	// A drag moves it and a pinch, or ctrl and the wheel, zooms it: a few seconds after a drag it goes
+	// back, and a zoom springs back as it is let go.
 	let markTone = '';
 	const world = worldMap();
-	const nodeCount = new Map();
-	for (const n of cat.nodes) {
-		const r = regionOf(n.name, n.id);
-		if (r?.lon != null) nodeCount.set(r.code, (nodeCount.get(r.code) || 0) + 1);
-	}
-	const label = (r, ...more) => dotted(r.name, nodeCount.get(r.code) && t('{n} 个节点', { n: nodeCount.get(r.code) }), ...more).join('');
+	const stocked = new Set(cat.nodes.map((n) => regionOf(n.name, n.id)).filter((r) => r?.lon != null).map((r) => r.code));
+	// Where a node's traffic leaves: its region, at the city it was seen leaving from when the router
+	// knows it.
+	const spotOf = (id) => {
+		const r = regionOf(byId.get(id)?.name, id), seen = exitPlace(id);
+		return r && seen?.lat != null && seen.lon != null ? { ...r, lat: seen.lat, lon: seen.lon, city: seen.city } : r;
+	};
 	const shown = () => {
 		const ownPlace = region(exit?.country);
-		// A node is drawn at the city its traffic was seen leaving from, when the router knows it.
-		const nodeRegion = regionOf(byId.get(nodeId)?.name, nodeId), seen = exitPlace(nodeId);
-		const nodePlace = nodeRegion && seen?.lat != null && seen.lon != null ? { ...nodeRegion, lat: seen.lat, lon: seen.lon, city: seen.city } : nodeRegion;
+		const nodePlace = spotOf(nodeId);
 		const place = (look === 'off' || state() === 'empty' || state() === 'kernel' ? ownPlace : nodePlace || ownPlace) || null;
 		return place?.lon != null ? place : null;
 	};
 	const hongKong = { lon: 114.17, lat: 22.32 };
-	let pan = null;
+	const still = matchMedia('(prefers-reduced-motion: reduce)');
 	const tip = h('div', { class: 'ow-map-tip', hidden: true });
+	const tagLayer = h('div', { class: 'ow-map-tags' });
+	const sizes = new WeakMap(), fingers = new Map();
+	let pan = null, drag = null, idle = 0, flight = 0;
+	let pinch = 1, pinching = null, spring = 0, wheelEnd = 0;
+	let rest = null, glide = null, glideFrame = 0, drawnScale = 7.5, covered = [], sides = new Map();
+	// A region was chosen when the way out follows one or goes through a group of one region's nodes.
+	const codes = new Map();
+	const codeOf = (id) => {
+		if (!codes.has(id)) codes.set(id, regionOf(byId.get(id)?.name, id)?.code);
+		return codes.get(id);
+	};
+	const regional = (id) => {
+		const g = byId.get(id);
+		if (id.startsWith('region:') || net.picks[id]?.follow) return true;
+		if (!g?.members?.length || g.kind === 'selector' || !g.members.every((m) => m.startsWith('node:'))) return false;
+		const code = codeOf(g.members[0]);
+		return !!code && g.members.every((m) => codeOf(m) === code);
+	};
+	// The exits in use, as the apps light them: each shown group's in smart mode, the global one's in
+	// global mode. Each is a region, the node first used there and whether a group chose it as a region.
+	let used = null;
+	function exits() {
+		if (used?.picks === net.picks && used.live === net.live) return used.list;
+		const follow = router(cat, net, running);
+		const heads = intent.mode === 'global' ? ['@global']
+			: intent.mode === 'smart' ? cat.groups.filter((g) => !g.hidden && !g.id.startsWith('region:')).map((g) => g.id) : [];
+		const list = [];
+		for (const head of heads) {
+			const chain = follow(head), end = chain.at(-1);
+			const place = end?.startsWith('node:') ? spotOf(end) : null;
+			if (place?.lon == null) continue;
+			let out = list.find((x) => x.place.code === place.code);
+			if (!out) list.push((out = { place, node: end, viaRegion: false }));
+			out.viaRegion ||= chain.some(regional);
+		}
+		used = { picks: net.picks, live: net.live, list };
+		return list;
+	}
+	// What the map marks: while on, the exits in use with the one shown() picks first; otherwise that place.
+	function marked() {
+		const place = shown();
+		const list = state() === 'running' ? exits() : [];
+		const all = [...list.filter((x) => x.place.code === place?.code), ...list.filter((x) => x.place.code !== place?.code)];
+		return all.length ? all : place ? [{ place, node: '', viaRegion: false }] : [];
+	}
+	// An exit's label, as the apps write it: the region when it was chosen as a region, else the node in
+	// use there, and that node's latency in its colour.
+	function words(out) {
+		const node = byId.get(out.node);
+		const sample = node ? net.speeds[node.id] : null;
+		const ms = sample?.latency?.delay_ms;
+		const delay = ms != null ? ms + ' ms' : sample?.error && sample.error !== 'not_applicable' ? t('未响应') : '';
+		return { name: out.viaRegion || !node ? out.place.name : nodeLabel(node.name), delay, tone: delay && latencyTone(sample) };
+	}
+	// The cards over the map, in the map's own pixels.
+	function cards() {
+		const frame = map.getBoundingClientRect();
+		return [...map.querySelectorAll(':scope > :is(.ow-map-status, .ow-map-panel)')].filter((el) => el.offsetWidth).map((el) => {
+			const box = el.getBoundingClientRect();
+			return { left: box.left - frame.left, top: box.top - frame.top, right: box.right - frame.left, bottom: box.bottom - frame.top };
+		});
+	}
+	// The view at rest: one place where the layout puts it, several framed together in what the cards
+	// leave of the map around that point.
+	function resting(spots, width, height, lead, scale, at) {
+		const key = spots.map((p) => p.code).join();
+		if (spots.length < 2) return { key, center: spots[0] || hongKong, zoom: 1 };
+		const x = width * at[0], y = height * at[1];
+		const top = Math.max(0, ...covered.filter((b) => b.bottom <= y).map((b) => b.bottom));
+		const bottom = Math.min(height, ...covered.filter((b) => b.top >= y).map((b) => b.top));
+		const size = { width: 2 * Math.min(x - lead, width - x), height: 2 * Math.max(0, Math.min(y - top, bottom - y)) };
+		return { key, ...framing(spots, size, { scale }) };
+	}
+	// Where the view is: at rest, or on its way there from the last one.
+	function view() {
+		if (!glide) return rest;
+		const k = Math.min(1, (performance.now() - glide.start) / 600), e = 1 - (1 - k) ** 3, from = glide.from;
+		const across = ((((rest.center.lon - from.center.lon + 180) % 360) + 360) % 360) - 180;
+		return {
+			center: { lon: from.center.lon + across * e, lat: from.center.lat + (rest.center.lat - from.center.lat) * e },
+			zoom: from.zoom + (rest.zoom - from.zoom) * e,
+			done: k >= 1,
+		};
+	}
+	const centre = () => pan || (rest ? view().center : hongKong);
+	const sizeOf = (el) => {
+		if (!sizes.has(el)) {
+			el.hidden = false;
+			sizes.set(el, { width: el.offsetWidth, height: el.offsetHeight });
+		}
+		return sizes.get(el);
+	};
+	// The labels, placed where the map rests (or was dragged to) and moved with their places. While a drag,
+	// a zoom or the way back runs they keep their sides and fade where they would leave the free map.
+	function drawTags(lit, landed, others, room, placing) {
+		const named = state() === 'running' ? lit : [];
+		while (tagLayer.children.length < named.length) tagLayer.append(h('div', { class: 'ow-map-tag', hidden: true }));
+		const tags = [...tagLayer.children];
+		tags.slice(named.length).forEach((el) => (el.hidden = true));
+		named.forEach((out, i) => {
+			const said = words(out), key = JSON.stringify(said);
+			if (tags[i].dataset.words === key) return;
+			tags[i].dataset.words = key;
+			tags[i].replaceChildren(h('span', {}, said.name), ...(said.delay
+				? [h('span', { class: 'ow-map-tag-dot' }, ' · '), h('span', { class: 'ow-latency', 'data-tone': said.tone }, said.delay)]
+				: []));
+			sizes.delete(tags[i]);
+		});
+		if (placing) {
+			const dots = [...named.map((x) => placing(x.place)), ...others.map(placing)].map(([x, y], i) => ({ x, y, radius: i < named.length ? 7 : 4 }));
+			const boxes = placeTags(named.map((_, i) => ({ dot: inView([dots[i].x, dots[i].y], room.right, room.bottom) ? i : -1, ...sizeOf(tags[i]) })), dots, room, covered);
+			sides = new Map(named.map((x, i) => [x.place.code, boxes[i] && [boxes[i].left - dots[i].x, boxes[i].top - dots[i].y]]));
+		}
+		named.forEach((out, i) => {
+			const el = tags[i], side = sides.get(out.place.code), at = landed[i];
+			el.hidden = !side || !at;
+			if (el.hidden) return;
+			const size = sizeOf(el), left = at[0] + side[0], top = at[1] + side[1];
+			el.style.left = left.toFixed(1) + 'px';
+			el.style.top = top.toFixed(1) + 'px';
+			el.toggleAttribute('data-out', !clear({ left, top, right: left + size.width, bottom: top + size.height }, room, covered));
+		});
+	}
 	function drawMap(tone = markTone) {
 		markTone = tone;
 		const width = map.clientWidth, height = map.clientHeight;
 		if (!width || !height) return;
-		const place = shown();
 		// The place sits in the middle of what the floating rail and panel leave of the map.
 		const lead = Math.min(width / 2, parseFloat(getComputedStyle(map).getPropertyValue('--ow-lead')) || 0);
 		const layout = mapLayout(width - lead);
-		world.draw({
+		const at = [(lead + (width - lead) * layout.at[0]) / width, layout.at[1]];
+		const holding = !!(drag || pinching || pinch !== 1 || flight);
+		if (!holding && !glide) covered = cards();
+		const lit = marked(), spots = lit.map((x) => x.place);
+		const target = resting(spots, width, height, lead, layout.scale, at);
+		if (rest && target.key !== rest.key && !still.matches) glide = { from: view(), start: performance.now() };
+		rest = target;
+		const now = view();
+		cancelAnimationFrame(glideFrame);
+		if (glide && now.done) glide = null;
+		else if (glide) glideFrame = requestAnimationFrame(() => drawMap());
+		drawnScale = layout.scale * now.zoom * pinch;
+		const litCodes = new Set(spots.map((p) => p.code));
+		const others = places.filter((r) => stocked.has(r.code) && !litCodes.has(r.code));
+		const landed = world.draw({
 			width,
 			height,
-			center: pan || place || hongKong,
-			...layout,
-			at: [(lead + (width - lead) * layout.at[0]) / width, layout.at[1]],
-			mark: place && { ...place, tone, label: label(place, place.city, t('当前出口')) },
-			places: places.filter((r) => nodeCount.has(r.code) && r.code !== place?.code).map((r) => ({ ...r, label: label(r) })),
-			spots: places.filter((r) => !nodeCount.has(r.code) && r.code !== place?.code).map((r) => ({ ...r, label: r.name })),
+			center: pan || now.center,
+			scale: drawnScale,
+			at,
+			marks: spots.map((p, i) => ({ ...p, tone, label: i ? p.name : dotted(p.name, t('当前出口')).join('') })),
+			places: others.map((r) => ({ ...r, label: r.name })),
+			spots: places.filter((r) => !stocked.has(r.code) && !litCodes.has(r.code)).map((r) => ({ ...r, label: r.name })),
 		});
+		const placing = !holding && projector({ width, height, center: pan || rest.center, at, scale: layout.scale * rest.zoom });
+		drawTags(lit, landed, others, { left: lead, top: 0, right: width, bottom: height }, placing);
 		if (!tip.hidden) point([...world.querySelectorAll('.ow-map-hit')].find((hit) => hit.dataset.label === tip.textContent));
 	}
 	const resize = new ResizeObserver(() => drawMap());
 	resize.observe(map);
-	const still = matchMedia('(prefers-reduced-motion: reduce)');
-	let drag = null, idle = 0, flight = 0;
 	// The name over the place the pointer rests on; a redraw moves it with the place.
 	function point(hit) {
 		tip.hidden = !hit;
@@ -357,7 +495,7 @@ export async function overview(ui) {
 	function settle() {
 		clearTimeout(idle);
 		idle = setTimeout(() => {
-			const from = pan, to = shown() || hongKong;
+			const from = pan, to = rest?.center || hongKong;
 			if (!from) return;
 			if (still.matches) {
 				pan = null;
@@ -367,29 +505,85 @@ export async function overview(ui) {
 			const step = (now) => {
 				const k = Math.min(1, (now - start) / 700), e = 1 - (1 - k) ** 3;
 				pan = k < 1 ? { lon: from.lon + across * e, lat: from.lat + (to.lat - from.lat) * e } : null;
+				flight = k < 1 ? requestAnimationFrame(step) : 0;
 				drawMap();
-				if (k < 1) flight = requestAnimationFrame(step);
 			};
 			flight = requestAnimationFrame(step);
 		}, 5000);
 	}
+	// A zoom holds between 0.6 and 4 times the view at rest while it is held, and springs back to it
+	// when let go; a map moved away then goes back as after a drag.
+	const held = (value) => Math.min(4, Math.max(0.6, value));
+	function holdZoom(by, from = {}) {
+		clearTimeout(idle);
+		cancelAnimationFrame(spring);
+		spring = 0;
+		tip.hidden = true;
+		pinching = { by, value: pinch, ...from };
+	}
+	function letGo() {
+		pinching = null;
+		if (still.matches) {
+			pinch = 1;
+			drawMap();
+			if (pan) settle();
+			return;
+		}
+		let velocity = 0, last = performance.now();
+		const step = (now) => {
+			const dt = Math.min(0.032, (now - last) / 1000);
+			last = now;
+			velocity += (-170 * (pinch - 1) - 26 * velocity) * dt;
+			pinch += velocity * dt;
+			const done = Math.abs(pinch - 1) < 0.002 && Math.abs(velocity) < 0.02;
+			if (done) pinch = 1;
+			spring = done ? 0 : requestAnimationFrame(step);
+			drawMap();
+			if (done && pan) settle();
+		};
+		spring = requestAnimationFrame(step);
+	}
+	const spread = () => {
+		const [a, b] = [...fingers.values()];
+		return Math.hypot(a.x - b.x, a.y - b.y) || 1;
+	};
 	map.addEventListener('pointerdown', (e) => {
 		if (e.button !== 0 || e.target.closest('.ow-map-status, .ow-map-panel')) return;
 		e.preventDefault();
 		clearTimeout(idle);
 		cancelAnimationFrame(flight);
-		drag = { id: e.pointerId, x: e.clientX, y: e.clientY, from: pan || shown() || hongKong };
+		flight = 0;
+		if (e.pointerType === 'touch') fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 		map.setPointerCapture(e.pointerId);
-		map.dataset.dragging = '';
 		tip.hidden = true;
+		if (fingers.size >= 2) {
+			drag = null;
+			delete map.dataset.dragging;
+			holdZoom('touch', { distance: spread() });
+			return;
+		}
+		if (pinching) return;
+		drag = { id: e.pointerId, x: e.clientX, y: e.clientY, from: centre() };
+		map.dataset.dragging = '';
 	});
 	map.addEventListener('pointermove', (e) => {
+		if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+		if (pinching?.by === 'touch') {
+			if (fingers.size < 2) return;
+			pinch = held((pinching.value * spread()) / pinching.distance);
+			return drawMap();
+		}
 		if (!drag) return point(e.target.closest('.ow-map-hit'));
 		if (drag.id !== e.pointerId) return;
-		pan = dragged(drag.from, e.clientX - drag.x, e.clientY - drag.y, mapLayout(map.clientWidth).scale);
+		pan = dragged(drag.from, e.clientX - drag.x, e.clientY - drag.y, drawnScale);
 		drawMap();
 	});
 	const drop = (e) => {
+		fingers.delete(e.pointerId);
+		if (pinching?.by === 'touch') {
+			if (fingers.size < 2) letGo();
+			return;
+		}
 		if (drag?.id !== e.pointerId) return;
 		drag = null;
 		delete map.dataset.dragging;
@@ -398,10 +592,37 @@ export async function overview(ui) {
 	map.addEventListener('pointerup', drop);
 	map.addEventListener('pointercancel', drop);
 	map.addEventListener('pointerleave', () => point(null));
+	// Browsers send a trackpad's pinch as the wheel with ctrl held; the wheel alone scrolls the page.
+	map.addEventListener('wheel', (e) => {
+		if (!e.ctrlKey) return;
+		e.preventDefault();
+		if (pinching?.by !== 'wheel') holdZoom('wheel');
+		const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+		pinch = held(pinch * Math.exp(-dy / (Math.abs(dy) >= 50 ? 450 : 100)));
+		drawMap();
+		clearTimeout(wheelEnd);
+		wheelEnd = setTimeout(letGo, 200);
+	}, { passive: false });
+	// Safari sends a trackpad's pinch as gestures; on a touch screen the fingers above handle it.
+	map.addEventListener('gesturestart', (e) => {
+		e.preventDefault();
+		if (!fingers.size) holdZoom('gesture');
+	});
+	map.addEventListener('gesturechange', (e) => {
+		e.preventDefault();
+		if (pinching?.by !== 'gesture') return;
+		pinch = held(pinching.value * e.scale);
+		drawMap();
+	});
+	map.addEventListener('gestureend', (e) => {
+		e.preventDefault();
+		if (pinching?.by === 'gesture') letGo();
+	});
 	ui.signal.addEventListener('abort', () => {
 		resize.disconnect();
 		clearTimeout(idle);
-		cancelAnimationFrame(flight);
+		clearTimeout(wheelEnd);
+		for (const frame of [flight, spring, glideFrame]) cancelAnimationFrame(frame);
 	}, { once: true });
 	// Kernel progress changes what an idle card offers.
 	kernelUpdates.addEventListener('change', () => look === 'off' && !preparing && paint(), { signal: ui.signal });
@@ -412,6 +633,7 @@ export async function overview(ui) {
 	const conn = h('div', { class: 'ow-map-panel' }, ...(cat.primary ? [modes, ui.feedback(modes)] : []), action);
 	fill(map,
 		world,
+		tagLayer,
 		tip,
 		h('div', { class: 'ow-map-glow' }),
 		h('div', { class: 'ow-map-status' }, title, line, note, powerLine, repairLine, logLink),

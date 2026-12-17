@@ -439,7 +439,8 @@ async function checkBootstrapWidth(browser, base) {
 	}
 }
 // The map follows a drag that starts on it, not one on the panels over it, and a few seconds later
-// goes back to the place; a place names itself under the pointer, with its nodes.
+// goes back to the place; the way out is named beside its place with its latency, clear of the cards
+// over the map, and a place names itself under the pointer.
 async function checkMapMoves(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
 	const errors = [];
@@ -449,6 +450,15 @@ async function checkMapMoves(browser, base) {
 		await stateTitle(page, '全屋已保护').waitFor();
 		const land = () => page.locator('.ow-map-svg > g').first().getAttribute('transform');
 		const home = await land();
+		const tag = page.locator('.ow-map-tag:not([data-out])');
+		await tag.waitFor();
+		assert.match(await tag.textContent(), /^香港 01( · \d+ ms)?$/, 'the way out names the node in use and its latency, not a count');
+		const clear = () => page.evaluate(() => {
+			const box = (el) => el.getBoundingClientRect(), tag = box(document.querySelector('.ow-map-tag'));
+			return [...document.querySelectorAll('.ow-map-status, .ow-map-panel')].map(box)
+				.every((o) => tag.right <= o.left || o.right <= tag.left || tag.bottom <= o.top || o.bottom <= tag.top);
+		});
+		assert.ok(await clear(), 'the label keeps clear of the state and the switch');
 		const panel = await page.locator('.ow-map-panel').boundingBox();
 		await page.mouse.move(panel.x + 12, panel.y + 12);
 		await page.mouse.down();
@@ -462,14 +472,16 @@ async function checkMapMoves(browser, base) {
 		await page.mouse.move(x + 120, y + 40, { steps: 8 });
 		await page.mouse.up();
 		assert.notEqual(await land(), home, 'the map follows a drag');
-		const japan = page.locator('.ow-map-hit[data-label="日本 · 1 个节点"]');
+		const japan = page.locator('.ow-map-hit[data-label="日本"]');
 		const dot = await japan.boundingBox();
 		await page.mouse.move(dot.x + dot.width / 2, dot.y + dot.height / 2);
-		await page.locator('.ow-map-tip').getByText('日本 · 1 个节点', { exact: true }).waitFor();
-		assert.equal(await page.locator('.ow-map-hit[data-label="香港 · 1 个节点 · 当前出口"]').count(), 1, 'the marked place names itself as the way out');
+		await page.locator('.ow-map-tip').getByText('日本', { exact: true }).waitFor();
+		assert.equal(await page.locator('.ow-map-hit[data-label="香港 · 当前出口"]').count(), 1, 'the marked place names itself as the way out');
 		await page.mouse.move(map.x + 4, map.y + map.height - 4);
 		await page.locator('.ow-map-tip').waitFor({ state: 'hidden' });
 		await page.waitForFunction((at) => document.querySelector('.ow-map-svg > g').getAttribute('transform') === at, home, { timeout: 8000 });
+		await tag.waitFor();
+		assert.ok(await clear(), 'back at its place the label is placed again, clear of the cards');
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
