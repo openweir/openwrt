@@ -291,7 +291,7 @@ func TestOlderPlansMoveIntoWholePlans(t *testing.T) {
 	p.Template = &subscription.TemplateUse{Version: 1}
 	old := strings.Repeat("1", 32)
 	v, err := decodeIntent(fmt.Appendf(nil, legacyIntent, old, old, old, old, p.Nodes[1].ID, p.Nodes[0].ID))
-	if err != nil || v.legacy == nil {
+	if err != nil || v.Policy.legacy == nil {
 		t.Fatal(err)
 	}
 	v = upgradeIntent(v, profiles{p.Source: p}, r)
@@ -344,5 +344,15 @@ func TestOlderPlansOverOwnRulesCopyThem(t *testing.T) {
 	v, _ = decodeIntent([]byte(`{"schema_version":1,"mode":"smart","source":"alpha","policy":{"plan_id":"daily","routing":"subscription"}}`))
 	if v = upgradeIntent(v, profiles{p.Source: p}, bundledRouting(t)); v.Policy.PlanID != SubscriptionPlan || v.Scope() != "alpha" || ValidatePolicy(v.Policy) != nil {
 		t.Fatal(v.Policy)
+	}
+
+	// Routing too long to copy into each plan: they take the template, and still save.
+	for range maxPlanRules {
+		p.Rules = append(p.Rules, p.Rules[0])
+	}
+	v, _ = decodeIntent([]byte(`{"schema_version":1,"mode":"smart","source":"alpha","policy":{"plan_id":"daily","rules":[{"id":"r","match":{"domain":"a.example"},"target":"group:x"}]}}`))
+	v = upgradeIntent(v, profiles{p.Source: p}, bundledRouting(t))
+	if daily := v.Policy.Plans[0]; ValidatePolicy(v.Policy) != nil || daily.Template == 0 || daily.Rules[0].Target != proxyGroup {
+		t.Fatal(ValidatePolicy(v.Policy), daily.Template)
 	}
 }

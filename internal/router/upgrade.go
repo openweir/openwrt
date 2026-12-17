@@ -27,14 +27,21 @@ type legacyPolicy struct {
 // what it was laid over (the subscription's own groups and rules when it had them, else the
 // template), its custom rules first. A plan that added nothing is the default plan. Routes and
 // selections to the subscription's groups follow them by name; others go through the Proxy group.
-// 订阅自带 is the subscription plan.
+// 订阅自带 is the subscription plan. Own routing too long to copy into every plan leaves them on
+// the template, and the subscription plan keeps it.
 func upgradeIntent(i Intent, s profileStore, r subscription.Routing) Intent {
-	old := *i.legacy
-	i.legacy = nil
+	old := *i.Policy.legacy
+	i.Policy.legacy = nil
 	i.Policy.Layout, i.Policy.Plans = planLayout, nil
 
 	p, err := s.Load(i.Source)
 	own := err == nil && !p.Local && p.Template == nil && (len(p.Rules) > 0 || p.Final != "")
+	total := 0
+	for _, pl := range append([]Plan{{Rules: old.Rules}}, old.Plans...) {
+		n := len(p.Rules) + len(pl.Rules)
+		total += n
+		own = own && n <= maxPlanRules && total <= maxTotalRules
+	}
 	var groups []LocalGroup
 	var rules []CustomRule
 	var final string

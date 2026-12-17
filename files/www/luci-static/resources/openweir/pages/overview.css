@@ -1,27 +1,40 @@
-/* 首页: the policy panel against the rail; beside it the map card, which is the switch, over a row of
-   summaries. The map fills what the summaries leave of the screen. */
+/* 首页, as the macOS app draws it: the map runs under the plugin, the rail and the panel of policy
+   groups float on it as glass, and the state and the switch sit on the map beside them. --ow-lead is
+   what the rail and the panel cover of the map's left. */
 .ow .ow-home {
-	display: grid;
-	grid-template-columns: 360px minmax(0, 1fr);
+	--ow-panel: 360px;
+	--ow-lead: calc(104px + var(--ow-panel));
+	position: relative;
+	height: var(--ow-height);
 	min-width: 0;
 }
 .ow .ow-home-main {
+	position: absolute;
+	inset: 0;
 	display: flex;
-	flex-direction: column;
-	gap: 16px;
 	min-width: 0;
-	min-height: var(--ow-height);
-	padding: 20px 24px 24px;
 }
-/* ---- The map card: the state over a map, the way out in a frosted panel ------------------------ */
+.ow .ow-home > .ow-panel {
+	position: absolute;
+	z-index: 1;
+	top: 8px;
+	bottom: 8px;
+	left: 96px;
+	width: var(--ow-panel);
+	border-radius: 18px;
+	background: var(--ow-glass);
+	-webkit-backdrop-filter: blur(20px) saturate(1.6);
+	backdrop-filter: blur(20px) saturate(1.6);
+	box-shadow: var(--ow-glass-ring);
+	overflow: hidden;
+}
+/* ---- The map: the state over it, the way out in a glass card ------------------------------------ */
 .ow .ow-map-card {
 	flex: 1;
 	display: flex;
 	flex-direction: column;
-	min-height: 460px;
+	min-width: 0;
 	overflow: hidden;
-	border-radius: 16px;
-	box-shadow: 0 0 0 1px var(--ow-line);
 }
 .ow .ow-map-card[data-tone='good'] {
 	--ow-tone: var(--ow-success-text);
@@ -54,7 +67,7 @@
 .ow .ow-map[data-dragging] {
 	cursor: grabbing;
 }
-.ow :is(.ow-map-status, .ow-map-usage, .ow-map-panel) {
+.ow :is(.ow-map-status, .ow-map-panel) {
 	cursor: auto;
 }
 .ow .ow-map-svg {
@@ -130,12 +143,12 @@
 .ow .ow-map-status {
 	position: absolute;
 	top: 22px;
-	left: 24px;
+	left: calc(var(--ow-lead) + 16px);
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
 	gap: 6px;
-	max-width: min(640px, calc(100% - 300px));
+	max-width: min(640px, calc(100% - var(--ow-lead) - 48px));
 }
 .ow .ow-map-card .ow-map-title {
 	display: flex;
@@ -162,56 +175,21 @@
 	max-width: 520px;
 	margin-top: 4px;
 }
-/* What floats over the map is frosted glass. */
-.ow :is(.ow-map-usage, .ow-map-panel) {
-	background: var(--ow-frost);
-	-webkit-backdrop-filter: blur(14px) saturate(1.6);
-	backdrop-filter: blur(14px) saturate(1.6);
-}
-/* 本期流量 at the top right: the figure, then the bar. */
-.ow .ow-map-usage {
-	position: absolute;
-	top: 20px;
-	right: 20px;
-	display: grid;
-	gap: 10px;
-	width: 220px;
-	padding: 12px 14px 14px;
-	border-radius: 10px;
-	box-shadow: 0 0 0 1px var(--ow-frost-line), var(--ow-stats-shadow);
-	font-size: 13px;
-}
-.ow .ow-map-usage-row {
-	display: flex;
-	justify-content: space-between;
-	gap: 16px;
-	color: var(--ow-subtle);
-}
-.ow .ow-map-usage-row strong {
-	color: var(--ow-strong);
-	font-weight: 600;
-	white-space: nowrap;
-}
-.ow .ow-map-usage .ow-meter {
-	height: 4px;
-}
-.ow .ow-map-usage-note {
-	margin-top: -6px;
-	color: var(--ow-subtle);
-	font-size: 12px;
-}
 .ow .ow-map-panel {
 	position: absolute;
-	left: 50%;
+	left: calc(var(--ow-lead) + (100% - var(--ow-lead)) / 2);
 	bottom: 24px;
 	transform: translateX(-50%);
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	width: min(420px, calc(100% - 48px));
-	padding: 16px;
-	border-radius: 14px;
-	box-shadow: 0 0 0 1px var(--ow-frost-line), var(--ow-panel-shadow);
+	width: min(440px, calc(100% - var(--ow-lead) - 48px));
+	padding: 14px;
+	border-radius: 18px;
+	background: var(--ow-glass);
+	-webkit-backdrop-filter: blur(20px) saturate(1.6);
+	backdrop-filter: blur(20px) saturate(1.6);
+	box-shadow: var(--ow-glass-ring);
 }
 .ow .ow-map-panel .ow-segment {
 	background: var(--ow-frost-fill);
@@ -221,28 +199,6 @@
 	background: var(--ow-frost-on);
 	box-shadow: var(--ow-chosen-shadow);
 }
-.ow .ow-map-today {
-	display: grid;
-	gap: 1px;
-	min-width: 0;
-}
-.ow .ow-map-today strong {
-	color: var(--ow-strong);
-	font-size: 15px;
-	font-weight: 600;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.ow .ow-map-today strong,
-.ow .ow-map-today small {
-	font-variant-numeric: tabular-nums;
-}
-.ow .ow-map-today small {
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
 .ow .ow-map-panel > .ow-feedback:not(:empty) {
 	margin-top: -4px;
 }
@@ -250,7 +206,7 @@
 	width: 100%;
 	height: 40px;
 	gap: 8px;
-	border-radius: 8px;
+	border-radius: 999px;
 	background: var(--ow-frost-button);
 	box-shadow: inset 0 0 0 1px var(--ow-frost-button-ring);
 }
@@ -273,7 +229,7 @@
 /* ---- Wide screens widen the panel ------------------------------------------------------------ */
 @container (min-width: 1700px) {
 	.ow .ow-home {
-		grid-template-columns: 400px minmax(0, 1fr);
+		--ow-panel: 400px;
 	}
 }
 
@@ -281,15 +237,7 @@
    beside the map, which keeps no more height than the state over the frosted panel ---------------- */
 @container (min-width: 860px) and (max-width: 1199px) {
 	.ow .ow-home {
-		grid-template-columns: 280px minmax(0, 1fr);
-	}
-	.ow .ow-home-main {
-		gap: 12px;
-		min-height: var(--ow-height);
-		padding: 16px 20px 20px;
-	}
-	.ow .ow-map-card {
-		min-height: 312px;
+		--ow-panel: 280px;
 	}
 }
 @container (min-width: 860px) and (max-width: 1099px) {
@@ -301,18 +249,32 @@
    summaries, one under the other ------------------------------------------------------------------ */
 @container (max-width: 859px) {
 	.ow .ow-home {
+		--ow-lead: 0px;
 		display: flex;
 		flex-direction: column;
 		gap: 16px;
+		height: auto;
 		padding: 20px 24px 24px;
 	}
 	.ow .ow-home-main {
 		display: contents;
 	}
+	.ow .ow-home > .ow-panel {
+		position: static;
+		width: auto;
+		border-radius: 0;
+		background: none;
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+		box-shadow: none;
+		overflow: visible;
+	}
 	.ow .ow-map-card {
 		order: -1;
 		flex: none;
 		min-height: 0;
+		border-radius: 16px;
+		box-shadow: 0 0 0 1px var(--ow-line);
 	}
 	.ow .ow-map {
 		flex: none;
@@ -327,9 +289,6 @@
 	}
 	.ow .ow-map {
 		height: 400px;
-	}
-	.ow .ow-map-usage {
-		display: none;
 	}
 	.ow .ow-map-status {
 		top: 16px;

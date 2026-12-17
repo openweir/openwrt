@@ -81,9 +81,28 @@ type Policy struct {
 	// Upgraded marks an older release's custom rules and groups moved into a plan of their own,
 	// until the rules page's note about it is dismissed.
 	Upgraded bool `json:"upgraded,omitempty"`
+
+	legacy *legacyPolicy // an older release's plans, until upgradeIntent moves them
 }
 
 const planLayout = 2
+
+// Legacy reports a policy as an older release wrote it.
+func (p Policy) Legacy() bool { return p.legacy != nil }
+
+// UnmarshalJSON keeps what an older release's policy held, saved or from a backup, for Upgrade.
+func (p *Policy) UnmarshalJSON(b []byte) error {
+	type plain Policy
+	if err := json.Unmarshal(b, (*plain)(p)); err != nil {
+		return err
+	}
+	p.legacy = nil
+	if p.Layout < planLayout {
+		p.legacy = &legacyPolicy{}
+		return json.Unmarshal(b, p.legacy)
+	}
+	return nil
+}
 
 // Exits are the chained exits: traffic leaves through Via, a group or node, and then WARP or VPN Gate.
 type Exits struct {

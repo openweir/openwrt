@@ -1,4 +1,4 @@
-import { h, fill, icon, bytes, usedOf, segment, modeNames, say, hush, attach, diagnosticMessage, probeMethod } from '../dom.js';
+import { h, fill, icon, bytes, segment, modeNames, say, hush, attach, diagnosticMessage, probeMethod } from '../dom.js';
 import { places, region, regionOf } from '../regions.js';
 import { dragged, worldMap } from '../map.js';
 import { installLatest, kernelSummary, watchKernel } from './versions.js';
@@ -125,8 +125,6 @@ export async function overview(ui) {
 	const title = h('h2', { class: 'ow-map-title' }),
 		line = h('p', { class: 'ow-map-line' }),
 		note = h('small', { class: 'ow-map-note' });
-	// Top right, the subscription's usage this period, when it has a quota.
-	const usage = usageCard(cat.primary);
 	// Under the status line: why the proxy is not running as asked, with the repairs on offer, or
 	// what the last start said. It keeps the proxy from working, so it is announced at once, but
 	// only as news: the page redraws at every phase, and after a fault the router's retries clear the
@@ -186,8 +184,11 @@ export async function overview(ui) {
 		const node = byId.get(nodeId);
 		const words = running && ui.status.running_since ? uptime(now - ui.status.running_since) : '';
 		switch (state()) {
-			case 'running':
-				return [[...dotted(node?.name || entryName, t('出口 IP {ip}', { ip: ip('proxy') })), words && h('span', { class: 'ow-wide-only' }, ' · ' + words)], null, words];
+			case 'running': {
+				const rates = traffic?.available ? '↓ ' + bytes(traffic.down_bytes_per_second) + '/s ↑ ' + bytes(traffic.up_bytes_per_second) + '/s' : '';
+				const said = dotted(words, rates).join('');
+				return [dotted(node?.name || entryName, t('出口 IP {ip}', { ip: ip('proxy') })), said, said];
+			}
 			case 'connecting':
 				return [phase === 'starting' && confirmEnd
 					? t('已接管流量，确认中 {n} 秒', { n: Math.max(1, Math.ceil((confirmEnd - now) / 1000)) })
@@ -217,8 +218,7 @@ export async function overview(ui) {
 	function timer() {
 		const [first, wide, phone] = lines(Date.now());
 		line.replaceChildren(...[first].flat().filter(Boolean));
-		note.replaceChildren(...[wide, phone].map((text, i) => text?.length && h('span', { class: i ? 'ow-phone-only' : 'ow-wide-only' }, text)).filter(Boolean));
-		drawSession();
+		note.replaceChildren(...(wide === phone ? [wide] : [wide, phone].map((text, i) => text?.length && h('span', { class: i ? 'ow-phone-only' : 'ow-wide-only' }, text))).filter(Boolean));
 	}
 	// The button: its word, its look, and whether a press does anything now.
 	function paint() {
@@ -324,11 +324,15 @@ export async function overview(ui) {
 		const width = map.clientWidth, height = map.clientHeight;
 		if (!width || !height) return;
 		const place = shown();
+		// The place sits in the middle of what the floating rail and panel leave of the map.
+		const lead = Math.min(width / 2, parseFloat(getComputedStyle(map).getPropertyValue('--ow-lead')) || 0);
+		const layout = mapLayout(width - lead);
 		world.draw({
 			width,
 			height,
 			center: pan || place || hongKong,
-			...mapLayout(width),
+			...layout,
+			at: [(lead + (width - lead) * layout.at[0]) / width, layout.at[1]],
 			mark: place && { ...place, tone, label: label(place, t('当前出口')) },
 			places: places.filter((r) => nodeCount.has(r.code) && r.code !== place?.code).map((r) => ({ ...r, label: label(r) })),
 			spots: places.filter((r) => !nodeCount.has(r.code) && r.code !== place?.code).map((r) => ({ ...r, label: r.name })),
@@ -367,7 +371,7 @@ export async function overview(ui) {
 		}, 5000);
 	}
 	map.addEventListener('pointerdown', (e) => {
-		if (e.button !== 0 || e.target.closest('.ow-map-status, .ow-map-usage, .ow-map-panel')) return;
+		if (e.button !== 0 || e.target.closest('.ow-map-status, .ow-map-panel')) return;
 		e.preventDefault();
 		clearTimeout(idle);
 		cancelAnimationFrame(flight);
@@ -398,25 +402,16 @@ export async function overview(ui) {
 	}, { once: true });
 	// Kernel progress changes what an idle card offers.
 	kernelUpdates.addEventListener('change', () => look === 'off' && !preparing && paint(), { signal: ui.signal });
-	// This session's traffic and the rates now, over the mode and the switch, while the proxy runs.
-	const sessionRow = h('div', { class: 'ow-map-today' });
-	function drawSession() {
-		sessionRow.hidden = !running || !traffic?.available;
-		if (sessionRow.hidden) return;
-		fill(sessionRow, h('strong', {}, t('本次 {amount}', { amount: bytes(traffic.down_bytes + traffic.up_bytes) })),
-			h('small', {}, ...dotted('↓ ' + bytes(traffic.down_bytes_per_second) + '/s', '↑ ' + bytes(traffic.up_bytes_per_second) + '/s')));
-	}
 	const modes = focusKeys(segment(ui, t('代理模式'), modeNames, intent.mode, async (mode) => {
 		await ui.write((saved) => ui.run('mode', { mode, revision: saved.revision }));
 		await ui.refresh();
 	}, { full: true }), 'mode');
-	const conn = h('div', { class: 'ow-map-panel' }, sessionRow, ...(cat.primary ? [modes, ui.feedback(modes)] : []), action);
+	const conn = h('div', { class: 'ow-map-panel' }, ...(cat.primary ? [modes, ui.feedback(modes)] : []), action);
 	fill(map,
 		world,
 		tip,
 		h('div', { class: 'ow-map-glow' }),
 		h('div', { class: 'ow-map-status' }, title, line, note, powerLine, repairLine, logLink),
-		usage,
 		conn,
 	);
 	mapCard.append(map);
@@ -473,20 +468,4 @@ export async function overview(ui) {
 		ui.poll(() => net.update(), 4500);
 	}
 	return content;
-}
-// 本期流量: what the subscription's period has used, of its quota with a bar, or with 不限流量 when it
-// has none; the provider's plan and the subscription's own usage are read, the one with a quota first.
-// A subscription that says nothing of its traffic has no card.
-export function usageCard(s) {
-	const used = (p) => (Number(p?.upload) || 0) + (Number(p?.download) || 0);
-	const known = [s?.usage, s?.plan].filter((p) => p && typeof p === 'object');
-	const p = known.find((x) => Number(x.total) > 0) || known.find((x) => used(x) > 0);
-	if (!p) return null;
-	const total = Number(p.total) || 0;
-	const share = total > 0 ? Math.min(1, used(p) / total) : 0;
-	return h('div', { class: 'ow-map-usage' },
-		h('div', { class: 'ow-map-usage-row' }, h('span', {}, t('本期流量')), h('strong', { class: 'ow-num' }, total > 0 ? usedOf(used(p), total) : bytes(used(p)))),
-		total > 0
-			? h('div', { class: 'ow-meter' + (share >= 0.9 ? ' bad' : share >= 0.8 ? ' warn' : ''), role: 'img', 'aria-label': t('已用 {percent}%', { percent: Math.round(share * 100) }) }, h('i', { style: { width: (share * 100).toFixed(1) + '%' } }))
-			: h('small', { class: 'ow-map-usage-note' }, t('不限流量')));
 }

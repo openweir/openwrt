@@ -46,6 +46,8 @@
 	--ow-chosen-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
 	--ow-rail-current: var(--ow-brand);
 	--ow-rail-active: color-mix(in srgb, var(--ow-text) 7%, transparent);
+	--ow-glass: rgb(246 247 249 / 0.72);
+	--ow-glass-ring: 0 0 0 1px rgb(0 0 0 / 0.07), 0 8px 24px rgb(0 0 0 / 0.08);
 	--ow-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b6e78' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 	--ow-top: 48px;
 	/* What LuCI's header and footer leave of the screen, which app.js measures. */
@@ -106,6 +108,8 @@
 	--ow-chosen-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
 	--ow-rail-current: var(--ow-link);
 	--ow-rail-active: color-mix(in srgb, var(--ow-text) 10%, transparent);
+	--ow-glass: rgb(42 43 48 / 0.72);
+	--ow-glass-ring: 0 0 0 1px rgb(255 255 255 / 0.09), 0 12px 32px rgb(0 0 0 / 0.3);
 	--ow-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23a1a3ad' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 	--ow-sea: #0b0c0f;
 	--ow-land: #25262d;
@@ -993,22 +997,32 @@
 .ow .ow-frame {
 	position: relative;
 	display: grid;
-	grid-template-columns: 76px minmax(0, 1fr);
+	grid-template-columns: 88px minmax(0, 1fr);
 	height: var(--ow-height);
+}
+/* The rail and the home page's panels are Liquid Glass, 8 px in from the plugin's edges; on 首页 the
+   map runs under them. */
+.ow .ow-rail,
+.ow .ow-glass {
+	border-radius: 18px;
+	background: var(--ow-glass);
+	-webkit-backdrop-filter: blur(20px) saturate(1.6);
+	backdrop-filter: blur(20px) saturate(1.6);
+	box-shadow: var(--ow-glass-ring);
+}
+@container (min-width: 860px) {
+	.ow .ow-frame:has(> .ow-page.ow-flush) > .ow-page {
+		grid-area: 1 / 1 / 2 / 3;
+	}
+}
+.ow .ow-frame > .ow-rail {
+	position: relative;
+	z-index: 1;
+	grid-area: 1 / 1 / 2 / 2;
 }
 /* Bootstrap keeps the window's scrollbar with nothing to scroll; the frame fits the window. */
 body:has(.ow-frame) {
 	overflow-y: auto;
-}
-.ow .ow-frame::before {
-	content: '';
-	position: absolute;
-	top: 0;
-	bottom: 0;
-	left: 75px;
-	width: 1px;
-	background: var(--ow-line);
-	pointer-events: none;
 }
 .ow .ow-rail {
 	display: flex;
@@ -1016,7 +1030,8 @@ body:has(.ow-frame) {
 	align-items: center;
 	gap: 4px;
 	min-height: 0;
-	padding: 14px 7px 12px;
+	margin: 8px 0 8px 8px;
+	padding: 14px 4px 12px;
 }
 .ow .ow-rail-mark {
 	display: flex;
@@ -1042,7 +1057,7 @@ body:has(.ow-frame) {
 }
 .ow .ow-rail-items > a {
 	position: relative;
-	width: 62px;
+	width: 64px;
 	padding: 8px 0 6px;
 	border-radius: 10px;
 	display: flex;
@@ -1053,14 +1068,19 @@ body:has(.ow-frame) {
 	font-size: 11px;
 	line-height: 14px;
 	font-weight: 500;
-	white-space: nowrap;
+	text-align: center;
+	hyphens: auto;
+	overflow-wrap: anywhere;
 	text-decoration: none;
 }
-/* English names run longer: Subscriptions keeps inside the rail. A phone's pills size to their names. */
+/* Chinese and Korean names are two or three characters; the rest run longer and take a smaller size.
+   One still too wide breaks onto a second line instead of leaving the rail. A phone's pills size to
+   their names. */
 @container (min-width: 651px) {
-	.ow:lang(en) .ow-rail-items > a {
-		width: 70px;
+	.ow:not(:lang(zh), :lang(ko)) .ow-rail-items > a {
+		width: 72px;
 		font-size: 10px;
+		line-height: 12px;
 		letter-spacing: -0.1px;
 	}
 }
@@ -1144,6 +1164,23 @@ body:has(.ow-frame) {
 .ow .ow-page-head > .ow-actions {
 	flex: none;
 	flex-wrap: nowrap;
+}
+.ow .ow-page-head.ow-head-center {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.ow .ow-page-head.ow-head-center > .ow-actions {
+	justify-self: end;
+}
+@container (max-width: 760px) {
+	.ow .ow-page-head.ow-head-center {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+	.ow .ow-page-head.ow-head-center > .ow-segment {
+		grid-row: 2;
+		grid-column: 1 / -1;
+		justify-self: start;
+	}
 }
 
 /* ---- Banners: the page's alert under the head, a dialog's warning at its top, the home page's
@@ -1756,8 +1793,12 @@ body:has(.ow-frame) {
 	width: 28px;
 	height: 28px;
 	padding: 0;
-	border-radius: 8px;
+	background: transparent;
+	box-shadow: none;
 	color: var(--ow-strong);
+}
+.ow button.ow-more:hover {
+	background: var(--ow-tint);
 }
 .ow button.ow-more[aria-expanded='true'] {
 	box-shadow: inset 0 0 0 1.5px var(--ow-brand);
@@ -1819,6 +1860,16 @@ body:has(.ow-frame) {
 	padding-left: 12px;
 }
 
+/* ---- Capsules, as on macOS: buttons, search fields and segments are as round as they are high --- */
+.ow button:is([class=''], :not([class]), .ow-primary, .ow-sm, .ow-danger, .ow-quiet-danger, .ow-icon-button, .ow-more, .ow-chip),
+.ow a.ow-button,
+.ow .ow-search,
+.ow .ow-segment,
+.ow .ow-segment > :is(button, a),
+.ow input[type='file']::file-selector-button {
+	border-radius: 999px;
+}
+
 /* ---- Phone width: the plugin panel at 650px or less ------------------------------------------
    The rail becomes the brand over a row of pills; a dialog rises from the bottom as a sheet. */
 @container (max-width: 650px) {
@@ -1836,8 +1887,10 @@ body:has(.ow-frame) {
 	.ow .ow-page {
 		overflow-y: visible;
 	}
-	.ow .ow-frame::before {
-		display: none;
+	.ow .ow-frame > .ow-page,
+	.ow .ow-frame:has(> .ow-page.ow-flush) > .ow-page,
+	.ow .ow-frame > .ow-rail {
+		grid-area: auto;
 	}
 	.ow .ow-rail {
 		position: static;
@@ -1845,7 +1898,13 @@ body:has(.ow-frame) {
 		gap: 12px;
 		height: auto;
 		min-height: 0;
+		margin: 0;
 		padding: 16px 16px 0;
+		border-radius: 0;
+		background: none;
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+		box-shadow: none;
 	}
 	.ow .ow-rail-mark {
 		justify-content: flex-start;
@@ -1880,6 +1939,7 @@ body:has(.ow-frame) {
 		font-size: 13px;
 		line-height: 18px;
 		font-weight: 400;
+		white-space: nowrap;
 	}
 	.ow .ow-rail-items > a[aria-current='page'] {
 		background: var(--ow-rail-active);

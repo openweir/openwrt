@@ -97,6 +97,16 @@
 	color: var(--ow-link);
 	font-weight: 600;
 }
+.ow .ow-latency-legend {
+	display: flex;
+	gap: 12px;
+	margin: 0 -12px -12px;
+	padding: 8px 16px 10px;
+	border-top: 1px solid var(--ow-line);
+	color: var(--ow-subtle);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
 .ow .ow-group-list {
 	flex: 1;
 	min-height: 0;

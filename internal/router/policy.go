@@ -19,8 +19,12 @@ var (
 	overrideMax = 64 << 10
 )
 
-// maxPlanRules is as many rules as a subscription may bring, so that a copy of its routing fits.
-const maxPlanRules = 50000
+// The plans travel whole in every status the pages read, so their rules stay within what a copy
+// of a subscription's routing usually needs.
+const (
+	maxPlanRules  = 4096
+	maxTotalRules = 8192
+)
 
 func ValidatePolicy(p Policy) error {
 	if len(p.Devices) > 2048 {
@@ -35,7 +39,11 @@ func ValidatePolicy(p Policy) error {
 		return errors.New("invalid plan")
 	}
 	plans := map[string]bool{SubscriptionPlan: true}
+	total := 0
 	for _, plan := range p.Plans {
+		if total += len(plan.Rules); total > maxTotalRules {
+			return errors.New("policy exceeds router limits")
+		}
 		if !planID.MatchString(plan.ID) || plans[plan.ID] || utf8.RuneCountInString(plan.Name) > 64 {
 			return errors.New("invalid plan")
 		}

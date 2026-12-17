@@ -62,6 +62,15 @@ type planEntry struct {
 	Edited   bool   `json:"edited,omitempty"`
 	ReadOnly bool   `json:"read_only,omitempty"`
 	Template int64  `json:"template,omitempty"`
+	Rules    int    `json:"rules"`
+	Groups   int    `json:"groups"`
+}
+
+func entryOf(p router.Plan) planEntry {
+	e := planEntry{ID: p.ID, Name: p.Name, Edited: p.Edited, Template: p.Template}
+	p = p.Editable()
+	e.Rules, e.Groups = len(p.Rules), len(p.RoutedGroups())
+	return e
 }
 
 // groupView is a group of a plan as it routes: its members by ID.
@@ -74,23 +83,24 @@ type groupView struct {
 }
 
 // routingView is what the rules page shows of a plan (the plan in use unless id names another):
-// the plans, the plan as an edit starts from, and its groups with the pool's nodes in them.
+// the plans, the plan as an edit starts from, its groups with the pool's nodes in them by name,
+// and the template's plan for a new one.
 func routingView(i router.Intent, id string) (any, error) {
 	r, _ := subscription.ReadRouting()
 	store := router.Sources()
 	current := i.CurrentPlan().ID
-	plans := []planEntry{{ID: router.DefaultPlan}}
+	plans := []planEntry{entryOf(router.Plan{ID: router.DefaultPlan})}
 	primary, err := store.Load(i.Source)
 	own := err == nil && !primary.Local && primary.Template == nil && (len(primary.Rules) > 0 || primary.Final != "")
 	if own || current == router.SubscriptionPlan {
-		plans = append(plans, planEntry{ID: router.SubscriptionPlan, ReadOnly: true})
+		plans = append(plans, planEntry{ID: router.SubscriptionPlan, ReadOnly: true, Rules: len(primary.Rules), Groups: len(primary.Groups)})
 	}
 	for _, p := range i.Policy.Plans {
 		if p.ID == router.DefaultPlan {
-			plans[0].Edited, plans[0].Template = p.Edited, p.Template
+			plans[0] = entryOf(p)
 			continue
 		}
-		plans = append(plans, planEntry{ID: p.ID, Name: p.Name, Edited: p.Edited, Template: p.Template})
+		plans = append(plans, entryOf(p))
 	}
 	if id == "" {
 		id = current
@@ -101,10 +111,7 @@ func routingView(i router.Intent, id string) (any, error) {
 	view := i
 	view.Policy.PlanID = id
 	plan := view.CurrentPlan().Editable()
-	composed, err := router.LoadProfile(view, store)
-	if err != nil {
-		return nil, err
-	}
+	composed := router.ShowProfile(view, store)
 	if id == router.SubscriptionPlan {
 		plan = router.SubscriptionCopy(primary)
 	}
@@ -112,13 +119,13 @@ func routingView(i router.Intent, id string) (any, error) {
 	for _, g := range composed.Groups {
 		groups = append(groups, groupView{g.ID, g.Name, g.Kind, g.Hidden, g.Members})
 	}
-	nodes := map[string]any{}
+	nodes := map[string]string{}
 	for _, n := range composed.Nodes {
-		nodes[n.ID] = n.Summary()
+		nodes[n.ID] = n.Summary().Name
 	}
 	return map[string]any{
-		"template": map[string]any{"version": r.Version, "generated": r.Generated},
-		"current":  current, "plans": plans, "plan": plan, "groups": groups, "nodes": nodes, "final": composed.Final,
+		"template": map[string]any{"version": r.Version, "generated": r.Generated}, "template_plan": router.Plan{ID: router.DefaultPlan}.Editable(),
+		"current": current, "plans": plans, "plan": plan, "groups": groups, "nodes": nodes, "final": composed.Final,
 		"pool": i.Pool, "scope": view.Scope(), "choices": i.Choices[view.Scope()],
 	}, nil
 }

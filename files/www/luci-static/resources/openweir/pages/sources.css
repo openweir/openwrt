@@ -1,5 +1,11 @@
 /* 订阅: the subscriptions under their kinds, one row each: its name and state, its plan, a line of
    facts, then the next step and ⋯. Wide screens put the kinds side by side. */
+.ow .ow-sources-page > :not(.ow-page-head, .ow-feedback:empty),
+.ow .ow-settings {
+	width: 100%;
+	max-width: 720px;
+	margin-inline: auto;
+}
 .ow .ow-source-groups {
 	display: flex;
 	flex-direction: column;
@@ -470,13 +476,6 @@
 	color: var(--ow-danger-text);
 }
 
-@container (min-width: 1700px) {
-	.ow .ow-source-groups {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(560px, 1fr));
-		align-items: start;
-	}
-}
 @container (max-width: 650px) {
 	.ow .ow-source-main > .ow-meter {
 		width: 100%;

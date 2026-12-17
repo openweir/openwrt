@@ -26,8 +26,6 @@ type Intent struct {
 	Policy  Policy                       `json:"policy,omitempty"`
 	Choices map[string]map[string]string `json:"choices,omitempty"`
 	SavedAt int64                        `json:"saved_at,omitempty"`
-
-	legacy *legacyPolicy // an older release's plans, until upgradeIntent moves them
 }
 
 func initial() Intent {
@@ -53,10 +51,18 @@ type Disk struct{ Path string }
 // Load reads the saved intent, an older release's moved into plans of their own.
 func (s Disk) Load() (Intent, error) {
 	v, e := s.load()
-	if e == nil && v.legacy != nil {
-		v = upgradeIntent(v, Sources(), readRouting())
+	if e == nil {
+		v = Upgrade(v)
 	}
 	return v, e
+}
+
+// Upgrade moves a policy an older release wrote, or a backup of it, into plans of their own.
+func Upgrade(i Intent) Intent {
+	if i.Policy.legacy == nil {
+		return i
+	}
+	return upgradeIntent(i, Sources(), readRouting())
 }
 
 func (s Disk) load() (Intent, error) {
@@ -97,14 +103,8 @@ func decodeIntent(b []byte) (Intent, error) {
 	if e := json.Unmarshal(b, &v); e != nil || !validMode(v.Mode) {
 		return Intent{}, ErrNotReady
 	}
-	if v.Policy.Layout < planLayout {
-		var old struct {
-			Policy legacyPolicy `json:"policy"`
-		}
-		if e := json.Unmarshal(b, &old); e != nil {
-			return Intent{}, ErrNotReady
-		}
-		v.legacy = &old.Policy
+	if v.Policy.legacy == nil && v.Policy.Layout < planLayout {
+		v.Policy.legacy = &legacyPolicy{}
 	}
 	return v, nil
 }

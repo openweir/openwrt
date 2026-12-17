@@ -39,9 +39,12 @@ const icons = {
 	direct: 'M7 17L17 7 M9 7h8v8',
 	block: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M5.6 5.6l12.8 12.8',
 	bolt: 'M13 3L5 14h6l-1 7 8-11h-6l1-7z',
+	gauge: 'M5.6 18.4a9 9 0 1 1 12.8 0 M12 13l3.5-3.5 M12 13h.01',
 	up: 'M12 19V5 M6 11l6-6 6 6',
 	down: 'M12 5v14 M6 13l6 6 6-6',
 	grip: 'M9 6h.01 M15 6h.01 M9 12h.01 M15 12h.01 M9 18h.01 M15 18h.01',
+	lock: 'M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+	routes: 'M6 3v8a4 4 0 0 0 4 4h8 M15 12l3 3-3 3 M6 21a2 2 0 1 0 0-4a2 2 0 1 0 0 4',
 	user: 'M12 12a4 4 0 1 0 0-8a4 4 0 1 0 0 8 M4 21a8 8 0 0 1 16 0',
 	link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
 	file: 'M14 3H6v18h12V7z M14 3v4h4',
@@ -270,18 +273,6 @@ export function bytes(n) {
 	}
 	return n.toLocaleString(undefined, { maximumFractionDigits: i ? 1 : 0 }) + ' ' + units[i];
 }
-// Used of a quota in the quota's unit: 186 / 500 GB.
-export function usedOf(used, total) {
-	const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-	let i = 0;
-	while (total >= 1024 && i < units.length - 1) {
-		total /= 1024;
-		used /= 1024;
-		i++;
-	}
-	const fmt = (n) => n.toLocaleString(undefined, { maximumFractionDigits: n < 10 && i ? 1 : 0 });
-	return fmt(used) + ' / ' + fmt(total) + ' ' + units[i];
-}
 export function clock(t) {
 	if (!t) return '—';
 	const d = new Date(t < 1e11 ? t * 1000 : t);
@@ -325,6 +316,13 @@ export function setLabel(name) {
 	return Object.hasOwn(routerSets, core) ? routerSets[core] : name;
 }
 // The rule sets a rule's text names (RULE-SET,name), as the pages show them.
+// A node or group name as shown: flags and other emoji are left out, as the flag is drawn beside it.
+const pictograph = (code) => (code >= 0x1f000 && code <= 0x1faff) || (code >= 0x2600 && code <= 0x27bf) || (code >= 0x2300 && code <= 0x23ff)
+	|| (code >= 0x2b00 && code <= 0x2bff) || (code >= 0xe0020 && code <= 0xe007f) || code === 0xfe0e || code === 0xfe0f || code === 0x200d || code === 0x20e3;
+export function nodeLabel(name = '') {
+	const text = [...name].filter((c) => !pictograph(c.codePointAt(0))).join('').split(/\s+/).filter(Boolean).join(' ');
+	return text || name;
+}
 export const setRefs = (text) => text.replace(/(RULE-SET,)([^,()]+)/gi, (_, kind, name) => kind + setLabel(name));
 export const resultName = { routed: t('已分流'), failed: t('失败') };
 export async function pages(ui, source, action) {

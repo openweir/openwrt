@@ -246,6 +246,19 @@ func copyRouting(p subscription.Profile) (groups []LocalGroup, rules []CustomRul
 	return groups, rules, ids[p.Final]
 }
 
+// RoutedGroups are the plan's groups as it routes by them: Proxy and Auto are there even where the
+// plan leaves them out.
+func (p Plan) RoutedGroups() []LocalGroup {
+	groups := slices.Clone(p.Groups)
+	if !slices.ContainsFunc(groups, func(g LocalGroup) bool { return g.ID == proxyGroup }) {
+		groups = append(groups, LocalGroup{ID: proxyGroup, Name: "Proxy", Kind: "selector", All: true, Others: []string{autoGroup, regionAll, subscription.Direct}})
+	}
+	if !slices.ContainsFunc(groups, func(g LocalGroup) bool { return g.ID == autoGroup }) {
+		groups = append(groups, LocalGroup{ID: autoGroup, Name: "Auto", Kind: "urltest", All: true})
+	}
+	return groups
+}
+
 // SubscriptionCopy is a subscription's own routing as a plan, to show or to copy.
 func SubscriptionCopy(p subscription.Profile) Plan {
 	plan := Plan{ID: SubscriptionPlan}
@@ -277,6 +290,15 @@ func LoadProfile(i Intent, s profileStore) (subscription.Profile, error) {
 		}
 	}
 	return compose(i, p, pool, readRouting()), nil
+}
+
+// ShowProfile is LoadProfile for showing a plan: without the subscription in use, the plan's groups
+// have no nodes.
+func ShowProfile(i Intent, s profileStore) subscription.Profile {
+	if p, e := LoadProfile(i, s); e == nil {
+		return p
+	}
+	return compose(i, subscription.Profile{}, nil, readRouting())
 }
 
 const probeURL = "https://www.gstatic.com/generate_204"
@@ -348,18 +370,10 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 	if plan.followsTemplate() {
 		plan.Groups, plan.Rules, plan.Final = templatePlan(r)
 	}
-	groups := slices.Clone(plan.Groups)
+	groups := plan.RoutedGroups()
 	ids := map[string]bool{}
 	for _, g := range groups {
 		ids[g.ID] = true
-	}
-	if !ids[proxyGroup] {
-		groups = append(groups, LocalGroup{ID: proxyGroup, Name: "Proxy", Kind: "selector", All: true, Others: []string{autoGroup, regionAll, subscription.Direct}})
-		ids[proxyGroup] = true
-	}
-	if !ids[autoGroup] {
-		groups = append(groups, LocalGroup{ID: autoGroup, Name: "Auto", Kind: "urltest", All: true})
-		ids[autoGroup] = true
 	}
 
 	// A group for each region the pool's nodes are in, by their names, but those hidden.
@@ -373,11 +387,8 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 			byRegion[code] = append(byRegion[code], n.ID)
 		}
 	}
+	// The plan's groups first, as the pages list them, then the regions'.
 	out := make([]subscription.Group, 0, len(regions)+len(groups)+len(chains))
-	for _, code := range regions {
-		out = append(out, subscription.Group{ID: "region:" + code, Name: code, Kind: "urltest", Members: byRegion[code],
-			Options: map[string]any{"url": probeURL, "interval": "300s", "lazy": true}})
-	}
 	for _, g := range groups {
 		var members []string
 		add := func(id string) {
@@ -424,6 +435,10 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 			opts[k] = v
 		}
 		out = append(out, subscription.Group{ID: g.ID, Name: g.Name, Kind: kind, Members: members, Options: opts, Hidden: g.Hidden})
+	}
+	for _, code := range regions {
+		out = append(out, subscription.Group{ID: "region:" + code, Name: code, Kind: "urltest", Members: byRegion[code],
+			Options: map[string]any{"url": probeURL, "interval": "300s", "lazy": true}})
 	}
 	p.Groups = append(out, chains...)
 	p.Rules = nil

@@ -242,7 +242,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 	case "network_preferences":
 		return router.ReadPreferences(ctx)
 	case "custom_rules":
-		return items(status.Intent.CurrentPlan().Rules), nil
+		return items(status.Intent.CurrentPlan().Editable().Rules), nil
 	case "latencies":
 		return s.tests.snapshot(status.Intent.Source, r.Method)
 	case "status":
@@ -294,7 +294,12 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			return nil, errors.New("operation already in progress")
 		}
 		defer s.traces.Unlock()
-		return router.TraceRules(ctx, status.Intent, r.Query)
+		// The plan the rules page shows, which need not be the one in use.
+		view := status.Intent
+		if r.ID != "" {
+			view.Policy.PlanID = r.ID
+		}
+		return router.TraceRules(ctx, view, r.Query)
 	case "task":
 		return s.task(r.Task)
 	case "notify_clock":

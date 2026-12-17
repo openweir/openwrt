@@ -69,21 +69,34 @@ func (s *app) change(ctx context.Context, method string, r request) (any, error)
 		}
 		next.Source = r.Source
 	case "policy":
+		kept := next.Policy.Plans
 		next.Policy = r.Policy
+		if r.Policy.Legacy() {
+			// A backup from an older release: its plans join the router's, and win where both
+			// have one.
+			next = router.Upgrade(next)
+			for _, p := range kept {
+				if !slices.ContainsFunc(next.Policy.Plans, func(q router.Plan) bool { return q.ID == p.ID }) {
+					next.Policy.Plans = append(next.Policy.Plans, p)
+				}
+			}
+		}
 	case "pool":
-		var pool []string
-		if json.Unmarshal(r.Args, &pool) != nil || len(pool) > 32 {
+		// Every subscription to use: the first leads, the others' nodes join its.
+		var used []string
+		if json.Unmarshal(r.Args, &used) != nil || len(used) == 0 || len(used) > 33 {
 			return nil, errors.New("invalid pool")
 		}
 		next.Pool = nil
-		for _, id := range pool {
-			if id == next.Source || slices.Contains(next.Pool, id) {
-				continue
-			}
+		for i, id := range used {
 			if _, e := router.Sources().Load(id); e != nil {
 				return nil, errors.New("source unavailable")
 			}
-			next.Pool = append(next.Pool, id)
+			if i == 0 {
+				next.Source = id
+			} else if id != next.Source && !slices.Contains(next.Pool, id) {
+				next.Pool = append(next.Pool, id)
+			}
 		}
 	case "save_rules":
 		var rules []router.CustomRule

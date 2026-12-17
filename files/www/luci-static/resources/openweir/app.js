@@ -1,5 +1,6 @@
-import { h, knownNames, pages, feedback, feedbackFor, say, hush, diagnosticMessage, nameMembers, logo, icon, emptyState } from './dom.js';
+import { h, knownNames, nodeLabel, pages, feedback, feedbackFor, say, hush, diagnosticMessage, nameMembers, logo, icon, emptyState } from './dom.js';
 import { lang, t } from './i18n.js';
+import { region } from './regions.js';
 import { overview } from './pages/overview.js';
 import { subscriptions } from './pages/sources.js';
 import { accounts } from './pages/accounts.js';
@@ -723,37 +724,34 @@ export function mount(root, invoke) {
 			};
 			let kernelState;
 			ui.kernelStatus = () => kernelState ||= rpc('kernel_read', { action: 'status' });
+			// The plan in use as it routes: its groups over the nodes of the subscriptions used together.
 			ui.catalog = async () => {
 				const source = status.intent.source;
 				const selectedKernel = (await ui.kernelStatus()).selected || '';
+				const pool = [source, ...(status.intent.pool || [])].filter((id) => sources.some((s) => s.source === id && s.ready));
 				const key = JSON.stringify([
-					selectedKernel, source,
+					selectedKernel, source, pool,
 					sources.map((x) => [x.source, x.generation, x.epoch]),
-					status.intent.policy?.groups,
+					status.intent.policy?.plan_id, status.intent.policy?.plans,
 				]);
 				if (catalogKey !== key) {
 					catalogKey = key;
 					names = new Map();
 					const primary = sources.find((s) => s.source === source);
-					catalogRequest = Promise.all(
-						primary?.ready ? [pages({ rpc }, source, 'nodes'), pages({ rpc }, source, 'groups')] : [[], []],
-					)
-						.then(([nodes, groups]) => {
-							const local = (status.intent.policy?.groups || []).map((g) => ({
-								...g,
-								kind: g.kind || 'selector',
-								members: g.members.map((m) => m.node),
-							}));
-							const g = [...groups, ...local];
-							if (primary?.local)
+					catalogRequest = Promise.all([rpc('routing', {}), ...pool.map((id) => pages({ rpc }, id, 'nodes'))])
+						.then(([view, ...lists]) => {
+							const seen = new Set();
+							const nodes = lists.flat().filter((n) => !seen.has(n.id) && seen.add(n.id));
+							const g = (view.groups || []).map((x) => ({ ...x, name: x.id.startsWith('region:') ? region(x.id.slice(7))?.name || x.name : x.name, members: x.members || [] }));
+							if (primary?.local && !g.length)
 								g.unshift({
 									id: '@default',
 									name: t('默认代理'),
 									kind: 'selector',
 									members: nodes.map((n) => n.id),
 								});
-							if (catalogKey === key) names = new Map([...nodes, ...g].map((x) => [x.id, x.name]));
-							return { nodes, groups: g, primary };
+							if (catalogKey === key) names = new Map([...nodes, ...g].map((x) => [x.id, nodeLabel(x.name)]));
+							return { nodes, groups: g, primary, scope: view.scope };
 						})
 						.catch((e) => {
 							if (catalogKey === key) catalogKey = '';

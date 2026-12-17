@@ -99,7 +99,12 @@ async function choose(page, trigger, item) {
 	await menu.getByRole('menuitem', { name: item, exact: true }).or(menu.getByRole('menuitemradio', { name: item, exact: true })).click();
 }
 const sourceRow = (page, name) => page.locator('.ow-source-row').filter({ has: page.locator('.ow-source-title > strong', { hasText: new RegExp('^' + name + '$') }) });
-const rowMore = (row) => row.getByRole('button', { name: /的操作$/ });
+const rowMore = (row) => row.getByRole('button', { name: /的(更多)?操作$/ });
+// The rules of the plan in use, as the router keeps them.
+const planRules = (page) => page.evaluate(() => {
+	const p = window.model.saved.policy;
+	return p.plans.find((x) => x.id === p.plan_id).rules;
+});
 const rowAction = (row) => row.locator('.ow-actions > button').first();
 // A dialog sits in the middle of a wide page at 400, 480 or 600 px; on a phone it is a sheet along
 // the bottom of the screen.
@@ -331,7 +336,7 @@ async function checkNarrowPhone(browser, base) {
 	} finally { await page.close(); }
 }
 // Between a phone and a wide page, at 800 px: the rail and the pages fit, subscriptions are rows
-// under their kinds, and the rule columns stack.
+// under their kinds, and the plan is picked from a list above it.
 async function checkMiddleWidth(browser, base) {
 	const width = 800,
 		page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: 'light' });
@@ -340,7 +345,7 @@ async function checkMiddleWidth(browser, base) {
 	try {
 		await page.goto(base + '/');
 		await stateTitle(page, '全屋已保护').waitFor();
-		assert.ok(await rail(page).evaluate((el) => el.getBoundingClientRect().width === 76), 'the rail keeps its width');
+		assert.ok(await rail(page).evaluate((el) => el.getBoundingClientRect().width === 80), 'the rail keeps its width');
 		assert.equal(await overflows(page), false, 'horizontal overflow on 首页');
 		await page.screenshot({ path: path.join(output, '首页-' + width + '.png') });
 		await go(page, '订阅');
@@ -349,8 +354,7 @@ async function checkMiddleWidth(browser, base) {
 		assert.equal(await overflows(page), false, 'horizontal overflow in 订阅');
 		await page.screenshot({ path: path.join(output, '订阅-' + width + '.png'), fullPage: true });
 		await go(page, '规则');
-		const [sets, custom] = await page.locator('.ow-rules > .ow-set-group').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
-		assert.ok(sets.bottom <= custom.top && Math.abs(sets.width - custom.width) < 1, 'rule columns stack across the page');
+		assert.ok(await page.locator('.ow-plan-side').isHidden() && await page.getByRole('combobox', { name: '方案' }).isVisible(), 'a narrow page picks the plan from a list');
 		assert.equal(await overflows(page), false, 'horizontal overflow in 规则');
 		await page.screenshot({ path: path.join(output, '规则-' + width + '.png'), fullPage: true });
 		for (const name of ['账号', '设备', '活动', '设置']) {
@@ -364,9 +368,9 @@ async function checkMiddleWidth(browser, base) {
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
-// In the 940 px LuCI's Bootstrap theme leaves the plugin, the home page keeps its panel beside the map
-// and fits the window, which loses the scrollbar the theme keeps; leaving it, its content holds still
-// until the next page takes its place.
+// In the 940 px LuCI's Bootstrap theme leaves the plugin, the home page's panel floats on the map, as
+// on macOS, and the page fits the window, which loses the scrollbar the theme keeps; leaving it, its
+// content holds still until the next page takes its place.
 async function checkBootstrapWidth(browser, base) {
 	for (const viewport of [{ width: 1440, height: 800 }, { width: 1280, height: 720 }]) {
 		const page = await browser.newPage({ viewport, colorScheme: 'dark' });
@@ -378,10 +382,12 @@ async function checkBootstrapWidth(browser, base) {
 			const home = await page.evaluate(() => {
 				const panel = document.querySelector('.ow-panel').getBoundingClientRect(),
 					map = document.querySelector('.ow-map-card').getBoundingClientRect(),
+					rail = document.querySelector('.ow-rail').getBoundingClientRect(),
+					status = document.querySelector('.ow-map-status').getBoundingClientRect(),
 					pane = document.querySelector('.ow-page');
 				return {
 					width: document.querySelector('.ow').getBoundingClientRect().width,
-					beside: panel.right <= map.left && panel.top < map.bottom,
+					beside: map.left <= rail.left && rail.right < panel.left && panel.right < status.left && panel.right < map.right,
 					inside: pane.scrollHeight - pane.clientHeight,
 					window: document.documentElement.scrollHeight - innerHeight,
 					scrollbar: getComputedStyle(document.body).overflowY,
@@ -390,15 +396,15 @@ async function checkBootstrapWidth(browser, base) {
 			const size = viewport.width + '×' + viewport.height;
 			assert.ok(home.width === 940 && home.beside && home.inside <= 0 && home.window <= 0 && home.scrollbar === 'auto', size + ' home in 940 px: ' + JSON.stringify(home));
 			await page.screenshot({ path: path.join(output, '首页-940-' + viewport.height + '.png') });
-			// The state and its line keep clear of the period's usage, in either language.
+			// The state's lines stay on the map, in either language.
 			for (const lang of ['zh-CN', 'en']) {
 				await page.goto(base + '/?narrow&lang=' + lang);
-				await page.locator('.ow-map-usage').waitFor();
+				await page.locator('.ow-map-line').waitFor();
 				const clear = await page.evaluate(() => {
-					const line = document.querySelector('.ow-map-line'), usage = document.querySelector('.ow-map-usage').getBoundingClientRect();
-					return line.getBoundingClientRect().left + line.scrollWidth <= usage.left;
+					const line = document.querySelector('.ow-map-line'), map = document.querySelector('.ow-map-card').getBoundingClientRect();
+					return line.getBoundingClientRect().left + line.scrollWidth <= map.right;
 				});
-				assert.ok(clear, size + ' ' + lang + ' the state line keeps clear of the usage card');
+				assert.ok(clear, size + ' ' + lang + ' the state line stays on the map');
 			}
 			await page.goto(base + '/?narrow');
 			await stateTitle(page, '全屋已保护').waitFor();
@@ -435,7 +441,7 @@ async function checkMapMoves(browser, base) {
 		await page.mouse.up();
 		assert.equal(await land(), home, 'a drag on the frosted panel leaves the map');
 		const map = await page.locator('.ow-map').boundingBox();
-		const x = map.x + map.width * 0.15, y = map.y + map.height * 0.5;
+		const x = map.x + map.width * 0.72, y = map.y + map.height * 0.3;
 		await page.mouse.move(x, y);
 		await page.mouse.down();
 		await page.mouse.move(x + 120, y + 40, { steps: 8 });
@@ -512,19 +518,18 @@ async function checkWide(browser, base) {
 		const [panel] = await boxes('.ow-panel');
 		assert.equal(Math.round(panel.width), 400, 'the policy panel widens on a wide screen');
 		const [map] = await boxes('.ow-map-card');
-		const [usage] = await boxes('.ow-map-usage');
 		assert.ok(map.bottom <= viewport.height && map.height > 1200, 'the map fills the screen');
-		assert.ok(usage.right <= map.right && usage.right > map.right - 40 && usage.top < map.top + 40, 'the usage card sits at the map\'s top right');
+		assert.ok(map.left < panel.left && panel.right < map.right, 'the panel floats on the map');
 		await page.screenshot({ path: path.join(output, '首页-2560.png') });
 		await go(page, '订阅');
 		const kinds = await boxes('.ow-source-group');
-		assert.ok(kinds.length === 3 && kinds.every((box) => Math.abs(box.top - kinds[0].top) < 1 && box.width >= 560), 'the kinds of subscriptions sit side by side');
+		const [pane] = await boxes('.ow-page');
+		assert.ok(kinds.length === 3 && kinds.every((box) => Math.round(box.width) === 720 && Math.abs(box.left + box.width / 2 - (pane.left + pane.width / 2)) < 40), 'the subscriptions are one column in the middle');
 		await page.screenshot({ path: path.join(output, '订阅-2560.png') });
 		await go(page, '规则');
-		const [, custom] = await boxes('.ow-rules > .ow-set-group');
-		assert.equal(Math.round(custom.width), 560, 'custom rules keep a 560 column');
-		const tiles = await boxes('.ow-set-row');
-		assert.ok(tiles.length === 4 && tiles.every((box) => box.width >= 320) && Math.abs(tiles[1].top - tiles[0].top) < 1, 'rule sets lay out as tiles');
+		const [plansColumn] = await boxes('.ow-plan-side');
+		const [planColumn] = await boxes('.ow-plan-main');
+		assert.ok(Math.round(plansColumn.width) === 280 && plansColumn.right <= planColumn.left && Math.abs(plansColumn.top - planColumn.top) < 1, 'the plans sit in a 280 column beside the plan');
 		await page.screenshot({ path: path.join(output, '规则-2560.png') });
 		await go(page, '设备');
 		const cards = await boxes('.ow-device');
@@ -568,7 +573,8 @@ async function checkWide(browser, base) {
 		await page.screenshot({ path: path.join(output, '活动-2560.png') });
 		await go(page, '设置');
 		const settingGroups = await boxes('.ow-set-group');
-		assert.ok(Math.abs(settingGroups[1].top - settingGroups[0].top) < 1 && settingGroups.every((box) => box.width >= 520), 'settings groups sit side by side');
+		const [settingsPane] = await boxes('.ow-page');
+		assert.ok(settingGroups[1].top > settingGroups[0].bottom && settingGroups.every((box) => Math.round(box.width) === 720 && Math.abs(box.left + box.width / 2 - (settingsPane.left + settingsPane.width / 2)) < 40), 'settings are one column in the middle');
 		await page.screenshot({ path: path.join(output, '设置-2560.png') });
 		assert.equal(await overflows(page), false);
 		assert.deepEqual(errors, []);
@@ -821,7 +827,7 @@ async function checkSteadiness(browser, base) {
 		await page.evaluate(() => {
 			const m = window.model;
 			m.controls.addNodes(14);
-			m.choices['group:watch'] = { state: 'applied', saved: 'node:' + '113'.padStart(32, '0'), applied: 'node:' + '113'.padStart(32, '0') };
+			m.choices['local:watch'] = { state: 'applied', saved: 'node:' + '113'.padStart(32, '0'), applied: 'node:' + '113'.padStart(32, '0') };
 		});
 		await go(page, '首页');
 		await panel.getByRole('button', { name: /^香港 15 [^个]/ }).waitFor();
@@ -911,7 +917,7 @@ async function checkSteadiness(browser, base) {
 // A router in the states real ones are in: an account without plan data, an unlimited plan, usage
 // without a quota, only a link or a file, the proxy off. Under the Bootstrap and Argon layouts the home
 // fills the space between the theme's header and footer, and neither the window nor the page scrolls;
-// the usage card shows when there is period data; no page writes a value that is missing.
+// no page writes a value that is missing.
 const missing = () => {
 	const found = [];
 	const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -921,10 +927,10 @@ const missing = () => {
 	return found;
 };
 async function checkRealStates(browser, base) {
-	const states = { '': true, noplan: false, unlimited: true, usageonly: true, external: false, noaccount: false, stopped: true };
+	const states = ['', 'noplan', 'unlimited', 'usageonly', 'external', 'noaccount', 'stopped'];
 	for (const theme of ['bootstrap', 'argon'])
 		for (const [width, height] of [[1280, 720], [1366, 768], [1440, 900], [1920, 1080]])
-			for (const [state, usage] of Object.entries(states)) {
+			for (const state of states) {
 				const page = await browser.newPage({ viewport: { width, height } });
 				const errors = [];
 				page.on('pageerror', (e) => errors.push(e.message));
@@ -942,7 +948,6 @@ async function checkRealStates(browser, base) {
 						frame: Math.round(frame.height),
 						main: Math.round(main.height),
 						footer: Math.round(document.querySelector('footer').getBoundingClientRect().top - frame.bottom),
-						usage: !!document.querySelector('.ow-map-usage'),
 					};
 				});
 				assert.deepEqual(await page.evaluate(missing), [], 'no missing value written on the home: ' + at);
@@ -950,16 +955,9 @@ async function checkRealStates(browser, base) {
 				assert.ok(r.main >= r.frame - 1, 'the home fills its frame: ' + at + ' ' + JSON.stringify(r));
 				// What is left between the frame and the footer is the theme's own spacing, not free space.
 				assert.ok(r.footer >= 0 && r.footer <= 24, 'the frame reaches the footer: ' + at + ' ' + JSON.stringify(r));
-				assert.equal(r.usage, usage, 'the usage card: ' + at);
 				assert.deepEqual(errors, [], at);
 				await page.close();
 			}
-	// The unlimited plan's card says so instead of drawing a bar.
-	const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-	await page.goto(base + '/?dark&theme=bootstrap&state=unlimited#overview');
-	await page.locator('.ow-map-usage').getByText('不限流量', { exact: true }).waitFor();
-	assert.equal(await page.locator('.ow-map-usage .ow-meter').count(), 0);
-	await page.close();
 	// Every page, on a phone and wide, in the states that leave values out.
 	for (const [width, height] of [[390, 844], [1280, 900]])
 		for (const state of ['noplan', 'external', 'noaccount', 'stopped']) {
@@ -1075,19 +1073,19 @@ async function checkInPlace(browser, base) {
 		await page.evaluate(() => { window.model.saved.revision += 3; });
 		await go(page, '规则');
 		// Tab out of a menu goes on from its button: the plan's ⋯ to the tabs after it.
-		await page.getByRole('button', { name: '方案的操作' }).focus();
+		await page.locator('.ow-plan-head').getByRole('button', { name: '方案的更多操作' }).focus();
 		await page.keyboard.press('Enter');
 		await page.getByRole('menu').waitFor();
 		await page.keyboard.press('Tab');
 		await page.getByRole('menu').waitFor({ state: 'detached' });
-		assert.equal(await page.evaluate(() => document.activeElement.textContent), '规则', 'Tab leaves a menu for what follows its button');
+		assert.match(await page.evaluate(() => document.activeElement.textContent), /^规则 \d+$/, 'Tab leaves a menu for what follows its button');
 		await page.evaluate(() => { window.model.saved.revision += 1; });
-		await page.getByRole('button', { name: '添加规则' }).click();
+		await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).click();
 		const adding = page.getByRole('dialog', { name: '添加规则' });
 		await adding.getByLabel('匹配内容').fill('example.org');
 		await adding.getByRole('button', { name: '添加', exact: true }).click();
 		await adding.waitFor({ state: 'detached' });
-		await page.waitForFunction(() => window.model.saved.policy.rules.some((r) => [r.match?.domain_suffix].flat().includes('example.org')));
+		await page.waitForFunction(() => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).rules.some((r) => [r.match?.domain_suffix].flat().includes('example.org')));
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 	// A question says what it will do; a flow's next step takes the focus; provider cards answer the
@@ -1167,7 +1165,7 @@ async function checkRedesign(browser, base) {
 		assert.equal(await rows.count(), 2, 'only the device\'s connections');
 		await page.getByRole('button', { name: '清除设备筛选' }).click();
 		await page.waitForFunction(() => document.querySelectorAll('.ow-connections tbody tr').length === 4);
-		// A connection's details add a rule for its target, first among the custom rules; 代理 asks
+		// A connection's details add a rule for its target, first in the plan in use; 代理 asks
 		// which group, and the preview shows the rule.
 		await rows.filter({ hasText: 'www.baidu.com:443' }).click();
 		const drawer = page.getByRole('dialog', { name: '连接详情' });
@@ -1182,25 +1180,25 @@ async function checkRedesign(browser, base) {
 		await drawer.locator('.ow-rule-preview').getByText('DOMAIN www.baidu.com · SRC-IP 192.168.1.31/32 → 拦截').waitFor();
 		await page.screenshot({ path: path.join(output, 'connection-detail-1280.png') });
 		await drawer.getByRole('button', { name: '添加规则' }).click();
-		await drawer.getByText(/已加在自定义规则第 1 条/).waitFor();
-		const added = await page.evaluate(() => window.model.saved.policy.rules[0]);
-		assert.deepEqual([added.match, added.target, (await page.evaluate(() => window.model.saved.policy.rules.length))],
-			[{ domain: ['www.baidu.com'], source_ip_cidr: ['192.168.1.31/32'] }, '@reject', 4]);
+		await drawer.getByText(/已加在方案的第 1 条/).waitFor();
+		const added = (await planRules(page))[0];
+		assert.deepEqual([added.match, added.target, (await planRules(page)).length],
+			[{ domain: ['www.baidu.com'], source_ip_cidr: ['192.168.1.31/32'] }, '@reject', 8]);
 		await page.keyboard.press('Escape');
 		await drawer.waitFor({ state: 'hidden' });
-		// The hit test shows the checks in order, the rule that matched and where it leads.
+		// The tester names the rule that matched and where it leads; 定位 marks it in the list. A rule
+		// for one device is passed over, as a lookup has no device.
 		await go(page, '规则');
-		const test = page.getByRole('searchbox', { name: '命中测试' });
+		const test = page.getByRole('searchbox', { name: '测试分流' });
 		await test.fill('www.baidu.com');
 		await test.press('Enter');
-		const chain = page.locator('.ow-hit-chain');
-		await chain.getByText('自定义规则 4 条 · 未命中', { exact: true }).waitFor();
-		await chain.getByText('大陆域名 · 命中', { exact: true }).waitFor();
-		assert.equal(await chain.locator('strong').textContent(), '直连');
+		const hit = page.locator('.ow-hit-banner');
+		await hit.getByText('www.baidu.com 匹配第 7 条「大陆域名」→ 直连', { exact: true }).waitFor();
 		await test.fill('stream.example');
 		await page.getByRole('button', { name: '测试', exact: true }).click();
-		await chain.getByText('Streaming · 命中', { exact: true }).waitFor();
-		assert.equal(await chain.locator('strong').textContent(), '流媒体');
+		await hit.getByText('stream.example 匹配第 5 条「Streaming」→ 流媒体', { exact: true }).waitFor();
+		await hit.getByRole('button', { name: '定位' }).click();
+		await page.locator('.ow-rule-row.is-hit').getByText('Streaming', { exact: true }).waitFor();
 		await page.screenshot({ path: path.join(output, 'hit-test-1280.png') });
 		// Adding a rule: what it matches is checked as it is typed, the preview shows the rules it
 		// writes, and the new rule goes first.
@@ -1219,17 +1217,17 @@ async function checkRedesign(browser, base) {
 		await adding.locator('.ow-preview').getByText('DOMAIN-SUFFIX openai.com → 流媒体\nDOMAIN-SUFFIX chatgpt.com → 流媒体').waitFor();
 		await adding.getByRole('button', { name: '添加', exact: true }).click();
 		await adding.waitFor({ state: 'detached' });
-		assert.deepEqual(await page.evaluate(() => window.model.saved.policy.rules[0].match), { domain_suffix: ['openai.com', 'chatgpt.com'] });
-		// A custom rule's ⋯ turns it off, and deleting asks, in red, as it cannot be had back.
-		const first = page.locator('.ow-custom .ow-rule-row').first();
-		await choose(page, rowMore(first), '停用');
-		await page.waitForFunction(() => window.model.saved.policy.rules[0].enabled === false);
-		await page.locator('.ow-custom .ow-rule-row').first().getByText('已停用').waitFor();
-		await choose(page, rowMore(page.locator('.ow-custom .ow-rule-row').first()), '删除…');
+		assert.deepEqual((await planRules(page))[0].match, { domain_suffix: ['openai.com', 'chatgpt.com'] });
+		// A rule's ⋯ turns it off, and deleting asks, in red, as it cannot be had back.
+		const ruleRow = () => page.locator('.ow-rule-table .ow-rule-row').first();
+		await choose(page, rowMore(ruleRow()), '停用');
+		await page.waitForFunction(() => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).rules[0].enabled === false);
+		await ruleRow().getByText('已停用').waitFor();
+		await choose(page, rowMore(ruleRow()), '删除…');
 		const sure = page.getByRole('dialog', { name: '删除规则「openai.com、chatgpt.com」？' });
 		assert.ok(await sure.getByRole('button', { name: '删除', exact: true }).evaluate((el) => el.classList.contains('ow-danger')), 'deleting is red');
 		await sure.getByRole('button', { name: '删除', exact: true }).click();
-		await page.waitForFunction(() => window.model.saved.policy.rules.length === 4);
+		await page.waitForFunction(() => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).rules.length === 8);
 		// A batch of tests counts up in the panel's head, over a bar, and can be cancelled.
 		await go(page, '首页');
 		const panel = page.getByRole('complementary', { name: '策略组与节点' });
@@ -1297,18 +1295,18 @@ async function checkRedesign(browser, base) {
 		await rewrite.click();
 		await stateTitle(page, '全屋已保护').waitFor();
 		assert.deepEqual(await page.evaluate(() => window.model.controls.repairs), ['rules']);
-		// A custom group: 规则 › 策略组 › 新建策略组 makes one in a 600px form: a name, its type, a name filter
-		// and nodes by region.
+		// A group: 规则 › 策略组 › 新建策略组 makes one in a 600px form: a name, its type, a name filter and
+		// nodes by region.
 		await go(page, '规则');
-		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: '策略组' }).click();
+		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: /^策略组/ }).click();
 		await page.locator('.ow-groups-tab').waitFor();
 		await page.locator('.ow-page-head').getByRole('button', { name: '新建策略组' }).click();
 		const fresh = page.getByRole('dialog', { name: '新建策略组' });
 		await placed(fresh, viewport, 600);
-		await fresh.getByText('加进方案「日常」，订阅更新时保留').waitFor();
+		await fresh.getByText('加进方案「日常」').waitFor();
 		await fresh.getByLabel('名称', { exact: true }).fill('LAN QA');
 		await fresh.getByRole('combobox', { name: '类型' }).selectOption('fallback');
-		await fresh.getByText('按列表顺序使用第一个可用的节点').waitFor();
+		await fresh.getByText('按顺序用第一个可用的').waitFor();
 		await fresh.locator('.ow-region-head').filter({ hasText: '香港' }).getByText(/^已选 0 \/ \d+$/).waitFor();
 		assert.equal(await fresh.locator('.ow-region-head .ow-flag').count() > 0, true, 'regions show their flags');
 		await fresh.getByRole('searchbox', { name: '搜索节点或地区' }).fill('JP');
@@ -1319,28 +1317,23 @@ async function checkRedesign(browser, base) {
 		});
 		await fresh.getByRole('searchbox', { name: '搜索节点或地区' }).fill('');
 		await fresh.locator('.ow-region-head').filter({ hasText: '香港' }).waitFor();
-		await fresh.getByRole('checkbox').first().check();
-		await fresh.getByText('已选 1 个 · 按顺序转移').waitFor();
+		await fresh.locator('label.ow-pick').first().getByRole('checkbox').check();
+		await fresh.getByText('已选 1 个', { exact: true }).waitFor();
 		await page.screenshot({ path: path.join(output, 'local-group-1280.png') });
 		await fresh.getByRole('button', { name: '创建' }).click();
 		await fresh.waitFor({ state: 'detached' });
-		assert.equal(await page.evaluate(() => window.model.saved.policy.groups[0].kind), 'fallback');
-		// Its row under 自建 carries ⋯: 编辑… opens the same form, whose 删除 asks in its place; 取消
-		// goes back to the form.
-		await choose(page, page.getByRole('button', { name: 'LAN QA 的操作' }), '编辑…');
+		const planGroups = () => page.evaluate(() => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).groups);
+		assert.equal((await planGroups()).find((g) => g.name === 'LAN QA').kind, 'fallback');
+		// Its row under 服务 carries ⋯: 编辑… opens the same form; 删除… asks first.
+		await choose(page, page.getByRole('button', { name: '「LAN QA」的更多操作' }), '编辑…');
 		const editing = page.getByRole('dialog', { name: '编辑策略组' });
 		await editing.getByText('LAN QA · 故障转移').waitFor();
-		const before = await editing.boundingBox();
-		await editing.getByRole('button', { name: '删除', exact: true }).click();
+		await editing.getByRole('button', { name: '取消' }).click();
+		await choose(page, page.getByRole('button', { name: '「LAN QA」的更多操作' }), '删除…');
 		const asked = page.getByRole('dialog', { name: '删除策略组「LAN QA」？' });
 		await asked.getByText('删除后无法找回。').waitFor();
-		assert.equal(await page.locator('dialog[open]').count(), 1, 'the question takes the dialog\'s place');
-		assert.equal(Math.round((await asked.boundingBox()).width), Math.round(before.width), 'the question keeps the dialog\'s width');
-		await asked.getByRole('button', { name: '取消' }).click();
-		await editing.getByRole('button', { name: '保存' }).waitFor();
-		await editing.getByRole('button', { name: '删除', exact: true }).click();
 		await asked.getByRole('button', { name: '删除', exact: true }).click();
-		await page.waitForFunction(() => !(window.model.saved.policy.groups || []).length);
+		await page.waitForFunction(() => !window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).groups.some((g) => g.name === 'LAN QA'));
 		await asked.waitFor({ state: 'detached' });
 		// A provider already signed in shows 已添加 and cannot be picked again.
 		await page.evaluate(() => { window.model.sources[0].origin = 'https://platform.example'; });
@@ -1624,19 +1617,26 @@ async function checkActivity(browser, base) {
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
-// 规则: 订阅自带 or 我的方案, several plans, the groups tab with the regions, custom groups, chained exits
-// and networks, and the one-time note about the upgrade.
+// 规则: the plans beside the plan shown: the default one on the routing template, the subscription's
+// own to look at and copy, the user's; the groups tab with the regions, groups, chained exits and
+// networks; and the one-time note about the upgrade.
 async function checkPlans(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	const errors = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	const policy = () => page.evaluate(() => window.model.saved.policy);
+	const daily = () => page.evaluate(() => window.model.saved.policy.plans.find((p) => p.id === 'daily'));
 	try {
 		await page.goto(base + '/#rules');
-		await page.getByText('使用我的方案「日常」', { exact: true }).waitFor();
-		// Once after the upgrade: the router's own rules became the plan in use.
-		const note = page.locator('.ow-banner').filter({ hasText: '原来的规则已经放进我的方案「日常」' });
-		await note.getByText(/原来的 3 条自定义规则和 4 个规则集变成了这套方案/).waitFor();
+		const side = page.getByRole('complementary', { name: '分流方案' });
+		const head = page.locator('.ow-plan-head');
+		const more = head.getByRole('button', { name: '方案的更多操作' });
+		await head.getByRole('heading', { name: '日常' }).waitFor();
+		assert.deepEqual(await side.locator('.ow-plan-row strong').allTextContents(), ['默认', '示例服务商 · 标准套餐', '日常'], 'the default, the subscription\'s, then the user\'s');
+		await side.locator('.ow-plan-row[aria-current="true"]').getByText('使用中').waitFor();
+		await side.getByText('默认方案基于 2026-12-15 的分流模板').waitFor();
+		// Once after the upgrade: the old rules became a plan, which is in use.
+		const note = page.locator('.ow-banner').filter({ hasText: '原来的规则已经放进方案「日常」' });
 		await note.getByRole('button', { name: '知道了' }).click();
 		await note.waitFor({ state: 'detached' });
 		assert.equal((await policy()).upgraded, undefined, 'the note shows once');
@@ -1646,68 +1646,92 @@ async function checkPlans(browser, base) {
 		const heads = await adding.getByRole('combobox', { name: '去向' }).locator('optgroup').evaluateAll((els) => els.map((el) => el.label));
 		assert.deepEqual(heads, ['策略组', '地区', '链式出口'], 'targets under their heads');
 		await page.keyboard.press('Escape');
-		// The plan's ⋯: the last plan cannot be deleted; a new one can be used at once.
-		const plans = page.getByRole('button', { name: '方案的操作' });
-		await plans.click();
-		const remove = page.getByRole('menuitem', { name: /^删除方案…/ });
-		assert.equal(await remove.getAttribute('aria-disabled'), 'true');
-		await remove.getByText('至少要有一套方案').waitFor();
-		await page.keyboard.press('Escape');
-		await choose(page, plans, '新建方案…');
+		// 检查模板更新 says when the template is the newest.
+		await side.getByRole('button', { name: '检查模板更新' }).click();
+		await side.getByText('分流模板已是最新（2026-12-15）').waitFor();
+		// The default plan follows the template until it is changed; 恢复默认 brings it back.
+		await side.getByRole('button', { name: /^默认/ }).click();
+		await head.getByRole('heading', { name: '默认' }).waitFor();
+		await head.getByText(/跟随分流模板/).waitFor();
+		await page.locator('.ow-rule-table').getByText('OpenAI', { exact: true }).waitFor();
+		await page.getByRole('combobox', { name: '其他流量的去向' }).selectOption({ label: 'Proxy' });
+		await page.waitForFunction(() => {
+			const d = window.model.saved.policy.plans.find((p) => p.id === 'default');
+			return d?.edited && d.final === 'local:Proxy' && d.rules.length === 8;
+		});
+		await head.getByText(/已修改，不再跟随分流模板/).waitFor();
+		await choose(page, more, '恢复默认…');
+		await page.getByRole('dialog', { name: '恢复默认方案？' }).getByRole('button', { name: '恢复默认' }).click();
+		await page.waitForFunction(() => !window.model.saved.policy.plans.find((p) => p.id === 'default')?.edited);
+		await head.getByRole('button', { name: '使用「默认」' }).click();
+		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'default');
+		await side.locator('.ow-plan-row').filter({ hasText: '默认' }).getByText('使用中').waitFor();
+		// The subscription's own routing is only listed; a copy of it is a plan to change.
+		await side.getByRole('button', { name: /^示例服务商/ }).click();
+		await head.getByText('只读', { exact: true }).waitFor();
+		await head.getByText(/来自订阅「示例服务商 · 标准套餐」，随订阅更新。要修改，请复制一份。/).waitFor();
+		assert.equal(await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).count(), 0, 'no rule is added to the subscription\'s own');
+		await page.locator('.ow-rule-table').getByText('RULE-SET Streaming', { exact: true }).waitFor();
+		await choose(page, more, '复制方案…');
+		const copying = page.getByRole('dialog', { name: '复制方案' });
+		await copying.getByLabel('名称').fill('订阅副本');
+		await copying.getByRole('checkbox', { name: '创建后改用这套方案' }).uncheck();
+		await copying.getByRole('button', { name: '复制', exact: true }).click();
+		await copying.waitFor({ state: 'detached' });
+		let saved = await policy();
+		const copy = saved.plans.find((p) => p.name === '订阅副本');
+		assert.deepEqual([saved.plan_id, copy.rules.length, copy.final], ['default', 4, 'local:watch'], 'the copy waits, with the subscription\'s rules');
+		await head.getByRole('heading', { name: '订阅副本' }).waitFor();
+		// A new plan from the template, used at once; renamed; deleted, which goes back to the default.
+		await side.getByRole('button', { name: '新建方案…' }).click();
 		const naming = page.getByRole('dialog', { name: '新建方案' });
 		assert.equal(await naming.getByLabel('名称').inputValue(), '新方案');
 		assert.ok(await naming.getByRole('checkbox', { name: '创建后改用这套方案' }).isChecked());
-		await naming.getByRole('button', { name: '保存' }).click();
+		await naming.getByRole('button', { name: '创建' }).click();
 		await naming.waitFor({ state: 'detached' });
-		let saved = await policy();
-		assert.ok(saved.plan_id.startsWith('plan-') && saved.plan_name === '新方案' && !saved.rules?.length, 'the new plan is in use');
-		assert.deepEqual([saved.plans[0].id, saved.plans[0].rules.length], ['daily', 3], 'the old plan waits whole');
-		await page.getByText('使用我的方案「新方案」', { exact: true }).waitFor();
-		await choose(page, plans, '重命名…');
+		saved = await policy();
+		const fresh = saved.plans.find((p) => p.id === saved.plan_id);
+		assert.ok(fresh.id.startsWith('plan-') && fresh.name === '新方案' && fresh.rules.length === 8, 'the new plan starts from the template and is in use');
+		await choose(page, more, '重命名…');
 		const renaming = page.getByRole('dialog', { name: '重命名方案' });
 		await renaming.getByLabel('名称').fill('游戏');
-		await renaming.getByRole('button', { name: '保存' }).click();
-		await page.getByText('使用我的方案「游戏」', { exact: true }).waitFor();
-		await page.getByRole('combobox', { name: '方案' }).selectOption({ label: '日常' });
-		await page.getByText('使用我的方案「日常」', { exact: true }).waitFor();
-		saved = await policy();
-		assert.deepEqual([saved.plan_id, saved.rules.length, saved.plans[0].name], ['daily', 3, '游戏'], 'plans swap whole');
-		// 订阅自带: read only, the subscription's groups and rules.
-		await page.getByRole('group', { name: '规则来源' }).getByRole('button', { name: '订阅自带' }).click();
-		await page.getByText('使用「示例服务商 · 标准套餐」自带的规则', { exact: true }).waitFor();
-		assert.equal((await policy()).routing, 'subscription');
-		await page.locator('.ow-own').getByText('流媒体', { exact: true }).waitFor();
-		await page.locator('.ow-own-rules').getByText('RULE-SET,Streaming', { exact: true }).waitFor();
-		await page.locator('.ow-page-head').getByRole('button', { name: '以此创建我的方案' }).waitFor();
-		assert.equal(await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).count(), 0, 'no rule is added to the subscription\'s own');
-		await page.getByRole('group', { name: '规则来源' }).getByRole('button', { name: '我的方案' }).click();
-		await page.getByText('使用我的方案「日常」', { exact: true }).waitFor();
-		assert.equal((await policy()).routing, undefined);
-		// 策略组: built-in, regions, custom, chained exits and networks.
-		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: '策略组' }).click();
+		await renaming.getByRole('button', { name: '重命名' }).click();
+		await head.getByRole('heading', { name: '游戏' }).waitFor();
+		await choose(page, more, '删除方案…');
+		const removing = page.getByRole('dialog', { name: '删除「游戏」？' });
+		await removing.getByText(/这是正在使用的方案，删除后改用默认方案/).waitFor();
+		await removing.getByRole('button', { name: '删除', exact: true }).click();
+		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'default' && !window.model.saved.policy.plans.some((p) => p.name === '游戏'));
+		await side.getByRole('button', { name: /^日常/ }).click();
+		await head.getByRole('button', { name: '使用「日常」' }).click();
+		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'daily');
+		// 策略组: the basics and the services, the regions, the networks and chained exits.
+		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: /^策略组/ }).click();
 		const tab = page.locator('.ow-groups-tab');
 		await tab.waitFor();
-		assert.deepEqual(await tab.locator('.ow-group-section-head > strong').allTextContents(), ['内置', '地区', '自建', '链式出口', '组网']);
+		assert.deepEqual(await tab.locator('.ow-group-section-head > strong').allTextContents(), ['基础', '服务', '地区', '组网', '链式出口']);
+		assert.deepEqual(await tab.locator('section[aria-label="基础"] .ow-group-open-text > strong').allTextContents(), ['Proxy', 'Auto'], 'Proxy and Auto are there in every plan');
 		await page.screenshot({ path: path.join(output, 'plan-groups-1280.png'), fullPage: true });
-		await choose(page, page.getByRole('button', { name: '香港 的操作' }), '隐藏');
-		await page.waitForFunction(() => JSON.stringify(window.model.saved.policy.hidden_regions) === '["HK"]');
-		await tab.getByText('已隐藏 · 自动选择 · 0 个节点').waitFor();
-		// A custom group by its nodes' names.
+		await choose(page, page.getByRole('button', { name: '「香港」的更多操作' }), '隐藏');
+		await page.waitForFunction(() => JSON.stringify(window.model.saved.policy.plans.find((p) => p.id === 'daily').hidden_regions) === '["HK"]');
+		await tab.locator('.ow-group-item.is-off').getByText('已隐藏').waitFor();
+		// A group by its nodes' names.
 		await page.locator('.ow-page-head').getByRole('button', { name: '新建策略组' }).click();
 		const group = page.getByRole('dialog', { name: '新建策略组' });
-		await group.getByLabel('名称', { exact: true }).fill('香港');
+		await group.getByLabel('名称', { exact: true }).fill('香港节点');
 		await group.getByLabel('按名称匹配（可选）').fill('(?i)香港');
-		await group.getByText(/现在匹配 1 个$/).waitFor();
+		await group.getByText('现在匹配 1 个节点').waitFor();
 		await group.getByRole('button', { name: '创建' }).click();
 		await group.waitFor({ state: 'detached' });
-		assert.deepEqual(await page.evaluate(() => window.model.saved.policy.groups.map((g) => [g.name, g.filter, g.members.length])), [['香港', '(?i)香港', 0]]);
+		const made = (await daily()).groups.find((g) => g.name === '香港节点');
+		assert.deepEqual([made.filter, made.members.length], ['(?i)香港', 0]);
 		// WARP: switched on, the router registers a device; each change acts at once.
 		await tab.getByRole('button', { name: /^WARP 出口/ }).click();
 		const warp = page.getByRole('dialog', { name: 'WARP 出口' });
 		await warp.getByText('还没有注册').waitFor();
 		await warp.getByRole('switch', { name: '启用' }).click();
 		await warp.getByText('已注册', { exact: true }).waitFor();
-		await page.waitForFunction(() => window.model.saved.policy.exits?.warp?.enabled === true);
+		await page.waitForFunction(() => window.model.saved.policy.plans.find((p) => p.id === 'daily').exits?.warp?.enabled === true);
 		assert.ok((await page.evaluate(() => window.model.controls.exitWrites)).includes('warp_register'));
 		await warp.getByRole('button', { name: '完成' }).click();
 		await warp.waitFor({ state: 'detached' });
@@ -1728,7 +1752,7 @@ async function checkPlans(browser, base) {
 		await mesh.getByLabel('授权密钥').fill('tskey-auth-abc');
 		await mesh.getByRole('button', { name: '添加', exact: true }).click();
 		await mesh.waitFor({ state: 'detached' });
-		const net = (await policy()).mesh[0];
+		const net = (await daily()).mesh[0];
 		assert.deepEqual([net.name, net.kind, net.hostname], ['家里', 'tailscale', 'openwrt']);
 		assert.equal(JSON.stringify(net).includes('tskey'), false, 'the key stays out of the plan');
 		assert.ok((await page.evaluate(() => window.model.controls.exitWrites)).includes('mesh_secret'));
@@ -1736,11 +1760,44 @@ async function checkPlans(browser, base) {
 		// The plan's networks and exits are ways out for its rules.
 		await go(page, '首页');
 		await go(page, '规则');
-		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: '规则' }).click();
+		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: /^规则/ }).click();
 		await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).click();
 		const heads2 = await page.getByRole('dialog', { name: '添加规则' }).getByRole('combobox', { name: '去向' }).locator('optgroup').evaluateAll((els) => els.map((el) => el.label));
 		assert.deepEqual(heads2, ['策略组', '地区', '组网', '链式出口']);
 		await page.keyboard.press('Escape');
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
+// 订阅 › 同时使用多个订阅: on, each usable subscription has its switch and the ones in use say 已启用;
+// one always stays; off, only the first stays in use.
+async function checkCombine(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	const used = () => page.evaluate(() => [window.model.saved.source, ...(window.model.saved.pool || [])]);
+	try {
+		await page.goto(base + '/#subscriptions');
+		const combine = page.getByRole('switch', { name: '同时使用多个订阅' });
+		assert.equal(await combine.getAttribute('aria-checked'), 'false');
+		assert.equal(await page.getByRole('switch', { name: '启用' }).count(), 0, 'no switch on a subscription until several are used');
+		await combine.click();
+		await page.getByText('在订阅上启用或停用，至少保留一个').waitFor();
+		const offline = page.locator('.ow-source-row').filter({ hasText: '离线配置' });
+		await offline.getByRole('switch', { name: '启用' }).click();
+		await page.waitForFunction(() => window.model.saved.pool?.length === 1);
+		const first = (await used())[0];
+		await offline.getByText('已启用', { exact: true }).waitFor();
+		assert.equal(await offline.getByRole('switch', { name: '启用' }).getAttribute('aria-checked'), 'true');
+		// The leading one, a provider's on 账号, can leave: the other leads alone, and its switch stays.
+		await go(page, '账号');
+		await page.locator('.ow-source-row[data-source="' + first + '"]').getByRole('switch', { name: '启用' }).click();
+		await page.waitForFunction(() => !window.model.saved.pool?.length);
+		assert.deepEqual((await used()).length, 1);
+		assert.notEqual((await used())[0], first);
+		await go(page, '订阅');
+		assert.equal(await offline.getByRole('switch', { name: '启用' }).getAttribute('aria-disabled'), 'true', 'the last one in use stays');
+		await page.getByRole('switch', { name: '同时使用多个订阅' }).click();
+		await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="同时使用多个订阅"]')?.getAttribute('aria-checked') === 'false');
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
@@ -1765,7 +1822,7 @@ async function checkBackup(browser, base) {
 		assert.match(file.suggestedFilename(), /^openweir-backup-\d{4}-\d{2}-\d{2}\.json$/);
 		const backup = JSON.parse(await fs.readFile(await file.path(), 'utf8'));
 		assert.equal(backup.format, 'openweir-backup');
-		assert.equal(backup.policy.rules.length, 3);
+		assert.equal(backup.policy.plans.find((p) => p.id === 'daily').rules.length, 7);
 		assert.ok(backup.subscriptions.every((x) => x.kind === 'external' && !('token' in x)), 'no sign-in in the backup');
 		// A file that is not a backup is named so, and 恢复 waits.
 		const restoreRow = page.locator('.ow-kv').filter({ hasText: '从文件恢复' });
@@ -2013,22 +2070,15 @@ try {
 			fixed = (await hero.boundingBox()).height;
 		await page.screenshot({ path: path.join(output, 'home-' + width + '.png'), fullPage: true });
 		await actionShows(page, '断开', { danger: true });
-		// Over the switch, this session's traffic and how fast it moves now; at the top right, the
-		// period's use of the plan, except on a phone. One status line, without the mode and devices.
-		const session = page.locator('.ow-map-today');
-		assert.equal(await session.locator('strong').textContent(), '本次 17.3 GB');
-		assert.equal(await session.locator('small').textContent(), '↓ 36.4 MB/s · ↑ 2 MB/s');
-		const usage = page.locator('.ow-map-usage');
-		if (width > 650) {
-			assert.equal(await usage.locator('strong').textContent(), '42 / 200 GB');
-			await usage.getByText('本期流量', { exact: true }).waitFor();
-		} else assert.ok(await usage.isHidden(), 'no usage card on a phone');
-		assert.equal(await page.locator('.ow-summary, .ow-map-stats').count(), 0, 'no summary cards or traffic figures');
+		// Under the state, how long it has run and how fast it moves now; as on macOS, no traffic cards.
+		const note = page.locator('.ow-map-note');
+		assert.equal(await note.textContent(), '已运行 1 天 · ↓ 36.4 MB/s ↑ 2 MB/s');
+		assert.equal(await page.locator('.ow-summary, .ow-map-stats, .ow-map-usage, .ow-map-today').count(), 0, 'no summary cards or traffic figures');
 		assert.doesNotMatch(await page.locator('.ow-map-status').innerText(), /智能模式|台设备经过代理/, 'no second status line');
 		const modes = page.getByRole('group', { name: '代理模式' });
 		await modes.getByRole('button', { name: '直连', exact: true }).click();
 		await stateTitle(page, '直连模式').waitFor();
-		assert.ok(await session.isHidden(), 'the session row waits while the proxy carries nothing');
+		assert.doesNotMatch(await note.textContent(), /↓/, 'no rates while the proxy carries nothing');
 		await actionShows(page, '断开', { danger: true });
 		await modes.getByRole('button', { name: '智能', exact: true }).click();
 		await stateTitle(page, '全屋已保护').waitFor();
@@ -2403,38 +2453,30 @@ try {
 				await page.keyboard.press('Escape');
 			}
 			if (name === '规则') {
-				// Rule sets and custom rules show together: side by side when wide, stacked on a phone.
-				await page.getByRole('heading', { name: '规则集', exact: true }).waitFor();
-				const [sets, custom] = await page.locator('.ow-rules > .ow-set-group').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
-				if (width > 900) assert.ok(sets.right <= custom.left && Math.abs(sets.width - custom.width) < 1, 'rule sets sit left of custom rules');
-				else assert.ok(sets.bottom <= custom.top, 'rule columns stack on a phone');
-				// One row per rule set: its name and origin, entries and hits, then where it goes.
-				const setRow = (name) => page.locator('.ow-set-row').filter({ has: page.locator('.ow-set-title > strong', { hasText: new RegExp('^' + name + '$') }) });
-				// Custom rules fill the right column, or follow the rule sets on a phone: a long match ends
-				// in an ellipsis with the whole of it as its title, and each rule's ⋯ stays beside it.
-				const ruleRows = await page.locator('.ow-custom .ow-rule-row').evaluateAll((rows) => rows.map((row) => {
-					const match = row.querySelector('.ow-rule-match'),
-						name = match.querySelector('strong'),
-						box = row.getBoundingClientRect(),
-						more = row.querySelector(':scope > button.ow-more').getBoundingClientRect();
+				// The plan's rules in order and 其他流量 last: a long match ends in an ellipsis inside the
+				// list, with the whole of it as its title, and each rule's ⋯ ends its row.
+				const table = page.locator('.ow-rule-table');
+				await table.waitFor();
+				const ruleRows = await table.locator('.ow-rule-row').evaluateAll((rows) => rows.map((row) => {
+					const open = row.querySelector('.ow-rule-open'),
+						name = open.querySelector('strong'),
+						edge = row.parentElement.getBoundingClientRect();
 					return {
-						left: box.left,
-						right: box.right,
 						cut: name.scrollWidth > name.clientWidth && name.title === name.textContent,
-						overflow: match.scrollWidth > match.clientWidth,
-						beside: more.left >= match.getBoundingClientRect().right && more.top < match.getBoundingClientRect().bottom,
-						buttons: row.querySelectorAll('button').length,
+						overflow: open.scrollWidth > open.clientWidth + 1,
+						inside: row.getBoundingClientRect().right <= edge.right + 1,
+						more: !!row.querySelector('button.ow-more, button[aria-haspopup]'),
 					};
 				}));
-				assert.equal(ruleRows.length, 3, 'one row per custom rule');
-				assert.ok(ruleRows.every((row) => custom.left <= row.left && row.right <= custom.right), 'custom rules sit in their column');
-				assert.ok(ruleRows[1].cut && ruleRows.every((row) => !row.overflow), 'a long match ends in an ellipsis inside the column');
-				assert.ok(ruleRows.every((row) => row.beside && row.buttons === 1), 'only ⋯ sits beside the match');
+				assert.equal(ruleRows.length, 8, 'the plan\'s seven rules, then 其他流量');
+				assert.ok(ruleRows[1].cut && ruleRows.every((row) => !row.overflow && row.inside), 'a long match ends in an ellipsis inside the list');
+				assert.ok(ruleRows.slice(0, 7).every((row) => row.more) && !ruleRows[7].more, 'each rule has its ⋯; 其他流量 has none');
 				// A move that fails to save says so on the line under its rule, which describes the ⋯.
-				await page.evaluate(() => { window.model.controls.fail = { save_rules: 'configuration revision changed' }; });
-				const more = rowMore(page.locator('.ow-custom .ow-rule-row').first());
+				await page.evaluate(() => { window.model.controls.fail = { policy: 'configuration revision changed' }; });
+				const first = page.locator('.ow-rule-table .ow-rule-row').first();
+				const more = rowMore(first);
 				await choose(page, more, '下移');
-				const moveLine = page.locator('.ow-custom .ow-rule-row').first().locator('.ow-feedback');
+				const moveLine = first.locator('.ow-feedback');
 				await moveLine.filter({ hasText: '配置已被其他操作修改，请刷新后重试' }).waitFor();
 				assert.equal(await moveLine.getAttribute('role'), 'status');
 				assert.equal(await more.getAttribute('aria-describedby'), await moveLine.getAttribute('id'));
@@ -2444,30 +2486,20 @@ try {
 				await more.click();
 				assert.equal(await page.getByRole('menuitem', { name: '上移' }).getAttribute('aria-disabled'), 'true');
 				await page.keyboard.press('Escape');
-				await setRow('Streaming').getByText('订阅', { exact: true }).waitFor();
-				await setRow('Streaming').getByText('二进制', { exact: true }).waitFor();
-				assert.match(await setRow('Streaming').innerText(), /1 条 · 命中 3 次[\s\S]*→ 直连/);
-				assert.match(await setRow('Domestic').innerText(), /命中 —/);
-				// GEOSITE,CN uses the plugin's mainland domain list: a built-in row under its Chinese
-				// name, with the hits the core counts for that list.
-				const china = setRow('大陆域名');
-				await china.getByText('内置', { exact: true }).waitFor();
-				assert.match(await china.innerText(), /每周自动更新 · 命中 2 次[\s\S]*→ 直连/);
-				assert.equal(await page.locator('.ow-set-row').filter({ hasText: 'openweir' }).count(), 0, 'no rule set shows by an internal name');
-				// GEOIP,CN uses the mainland IP list, the other built-in row.
-				const chinaIP = setRow('大陆 IP');
-				await chinaIP.getByText('内置', { exact: true }).waitFor();
-				assert.match(await chinaIP.innerText(), /每周自动更新 · 命中 —[\s\S]*→ 直连/);
+				// A rule set's row counts its hits; the mainland list shows by its Chinese name.
+				const setRule = (title) => page.locator('.ow-rule-table .ow-rule-row').filter({ has: page.locator('.ow-rule-name > strong', { hasText: new RegExp('^' + title + '$') }) });
+				assert.match(await setRule('Streaming').innerText(), /规则集[\s\S]*流媒体[\s\S]*命中 3/);
+				assert.match(await setRule('大陆域名').innerText(), /规则集[\s\S]*直连[\s\S]*命中 2/);
+				assert.equal(await table.getByText(/openweir/).count(), 0, 'no rule set shows by an internal name');
 				// A mainland list's details look a name up in the list by its tag, list the rules that
 				// use it by its Chinese name, and lead to the connections the core reports for it.
-				await china.click();
+				await choose(page, rowMore(setRule('大陆域名')), '规则集详情…');
 				const chinaDetail = page.getByRole('dialog', { name: '大陆域名' });
-				await chinaDetail.getByText('内置 · 智能模式下生效').waitFor();
-				assert.match(await chinaDetail.locator('.ow-set-facts').innerText(), /来源\s*内置\s*条目\s*每周自动更新/);
+				assert.match(await chinaDetail.locator('.ow-set-facts').innerText(), /来源\s*内置，每周自动更新\s*命中\s*2 次/);
 				await chinaDetail.getByRole('searchbox', { name: '检查是否命中' }).fill('www.baidu.com');
 				await chinaDetail.getByRole('button', { name: '检查', exact: true }).click();
 				await chinaDetail.locator('.ow-set-answer').filter({ hasText: 'www.baidu.com 命中这个规则集' }).waitFor();
-				await chinaDetail.locator('.ow-rule-row').filter({ hasText: '规则集 大陆域名' }).filter({ hasText: '→ 直连' }).waitFor();
+				await chinaDetail.locator('.ow-rule-ref').filter({ hasText: '#6 大陆域名' }).filter({ hasText: '→ 直连' }).waitFor();
 				assert.doesNotMatch(await chinaDetail.innerText(), /openweir/);
 				await chinaDetail.getByRole('button', { name: '查看命中的连接' }).click();
 				await page.locator('.ow-connections').getByText('www.baidu.com:443').waitFor();
@@ -2477,17 +2509,9 @@ try {
 				assert.equal(await ruleSets.inputValue(), 'openweir-dns-cn');
 				assert.equal(await ruleSets.locator('option:checked').textContent(), '大陆域名');
 				assert.equal(await page.locator('.ow-connections tbody tr').count(), 1, 'only the mainland list\'s connections');
-				await go(page, '规则');
-				await page.getByRole('heading', { name: '规则集', exact: true }).waitFor();
-				await setRow('Streaming').click();
-				const detail = page.getByRole('dialog', { name: 'Streaming' });
-				await detail.getByText('引用这个规则集的规则').waitFor();
-				await detail.getByRole('button', { name: '查看命中的连接' }).click();
-				await page.locator('.ow-filter-chip').filter({ hasText: '规则集：Streaming' }).waitFor();
-				assert.equal(await page.locator('select[aria-label="命中规则集"]').inputValue(), 'Streaming');
 				// Back to the page this view's screenshot is named after.
 				await go(page, '规则');
-				await page.getByRole('heading', { name: '规则集', exact: true }).waitFor();
+				await page.locator('.ow-rule-table').waitFor();
 			}
 			if (name === '日志') {
 				const row = page.locator('.ow-log').filter({ has: page.getByText('内核发起连接时，系统报告网络不可达 ×3', { exact: true }) });
@@ -2568,7 +2592,7 @@ try {
 	await checkBootstrapWidth(browser, base);
 	console.log('1440×800 and 1280×720 in 940 px: the panel beside the map, nothing scrolls, no window scrollbar, and the home page still until the next one shows passed');
 	await checkWide(browser, base);
-	console.log('2560×1440 the map filling the screen with its usage card, kinds side by side, rule tiles beside a 560 column, device cards, connection columns that sort and details beside the table passed');
+	console.log('2560×1440 the map filling the screen under the panel, subscriptions in one middle column, plans beside the plan, device cards, connection columns that sort, details beside the table and settings in one middle column passed');
 	await checkTheme(browser, base);
 	console.log('the LuCI theme\'s flag, its colour and the system each set light or dark, in the web apps\' blues, passed');
 	await checkProviderLogo(browser, base);
@@ -2590,10 +2614,11 @@ try {
 	await checkSubscriptions(browser, base);
 	await checkActivity(browser, base);
 	await checkPlans(browser, base);
+	await checkCombine(browser, base);
 	await checkBackup(browser, base);
-	console.log('1280 region chips and flags, 账号 with email codes and two-factor, pasted nodes, overrides, closing and sorting connections, plans, exits, networks, backups and diagnostics passed');
+	console.log('1280 region chips and flags, 账号 with email codes and two-factor, pasted nodes, overrides, closing and sorting connections, plans, exits, networks, several subscriptions together, backups and diagnostics passed');
 	await checkRealStates(browser, base);
-	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in seven router states: the home fits without scrolling, the usage card when there is period data, and no page shows null, undefined or NaN passed');
+	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in seven router states: the home fits without scrolling, and no page shows null, undefined or NaN passed');
 } finally {
 	await browser.close();
 	await new Promise((resolve) => server.close(resolve));

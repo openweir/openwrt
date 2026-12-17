@@ -86,7 +86,9 @@ export async function records(ui) {
 	}
 	const ruleSetOf = (rule) => /^RuleSet,(.+)$/.exec(rule || '')?.[1] || '';
 	// A custom rule reads as its place in the list; another rule by its type in Chinese.
-	const custom = ui.status.intent.policy?.rules || [];
+	// The rules of the plan in use, as the router keeps them.
+	const policy = ui.status.intent.policy || {};
+	const custom = (policy.plans || []).find((p) => p.id === (policy.plan_id || 'default'))?.rules || [];
 	const ruleLabel = (rule) => {
 		if (!rule) return '—';
 		if (Object.hasOwn(routerRules, rule)) return routerRules[rule];
@@ -97,7 +99,7 @@ export async function records(ui) {
 		if (type === 'Match') return t('兜底');
 		const field = customFields[type];
 		const at = field ? custom.findIndex((r) => [r.match?.[field]].flat().includes(payload)) : -1;
-		if (at >= 0) return t('自定义规则 #{position}', { position: at + 1 });
+		if (at >= 0) return t('规则 #{position}', { position: at + 1 });
 		// A logical rule names its rule sets inside its conditions.
 		return (mihomoRules[type] || type) + (payload ? ' ' + setRefs(payload) : '');
 	};
@@ -463,7 +465,7 @@ export async function records(ui) {
 		const matchPick = segment(ui, t('匹配'), matches, match, (v) => {
 			match = v;
 		}, { full: true });
-		groupTargets ||= ruleTargets(ui, ui.status.intent?.source, catalog?.primary?.local).catch((e) => {
+		groupTargets ||= ruleTargets(ui).catch((e) => {
 			groupTargets = null;
 			throw e;
 		});
@@ -502,7 +504,7 @@ export async function records(ui) {
 			const current = (await ui.rpc('custom_rules')).items || [];
 			await ui.run('save_rules', { args: [rule, ...current], revision: saved.revision });
 			ui.status.intent.revision = (await ui.rpc('status')).saved.revision;
-			say(line, tn('已加在自定义规则第 1 条 {view}', { view: ui.button(t('查看规则'), () => ui.go('rules'), 'ow-link') }), { tone: 'done', control: add });
+			say(line, tn('已加在方案的第 1 条 {view}', { view: ui.button(t('查看规则'), () => ui.go('rules'), 'ow-link') }), { tone: 'done', control: add });
 		}, 'ow-primary');
 		attach(add, line);
 		const silent = c.result === 'failed' && c.outbound?.startsWith('node:');
@@ -526,7 +528,7 @@ export async function records(ui) {
 				h('div', { class: 'ow-rule-preview' }, h('small', {}, t('规则预览')), preview),
 				add,
 				line,
-				h('p', { class: 'ow-hint' }, t('加在自定义规则最前面，立即生效；之后在规则页调整顺序或删除')),
+				h('p', { class: 'ow-hint' }, t('加在正在用的方案最前面，立即生效；之后在规则页调整顺序或删除')),
 			),
 		);
 		drawPreview();

@@ -20,7 +20,6 @@
 	display: flex;
 	flex-direction: column;
 	gap: 20px;
-	max-width: 720px;
 }
 .ow .ow-set-group {
 	display: flex;
@@ -308,14 +307,6 @@
 	padding: 32px 16px;
 }
 
-@container (min-width: 1500px) {
-	.ow .ow-settings {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(520px, 1fr));
-		align-items: start;
-		max-width: none;
-	}
-}
 @container (min-width: 1600px) {
 	.ow .ow-device-list {
 		display: grid;

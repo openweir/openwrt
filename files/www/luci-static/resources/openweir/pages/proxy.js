@@ -1,4 +1,4 @@
-import { h, planExpired, icon, tag, attach, emptyState, regionFlag, latencyTone, protocolNames, providerMark, siteLogo, probeMethod, diagnosticMessage } from '../dom.js';
+import { h, nodeLabel, planExpired, icon, tag, attach, emptyState, regionFlag, latencyTone, protocolNames, providerMark, siteLogo, probeMethod, diagnosticMessage } from '../dom.js';
 import { regionOf } from '../regions.js';
 import { t } from '../i18n.js';
 
@@ -39,7 +39,7 @@ export function groupPanel(ui, cat, net, changed) {
 	if (ui.detail) state.open.add(ui.detail);
 	const method = probeMethod();
 	const data = new Map([...nodes, ...allGroups].map((x) => [x.id, x]));
-	const label = (id) => (id === '@direct' ? t('直连') : id === '@reject' ? t('拦截') : data.get(id)?.name || ui.name(id));
+	const label = (id) => (id === '@direct' ? t('直连') : id === '@reject' ? t('拦截') : data.get(id) ? nodeLabel(data.get(id).name) : ui.name(id));
 	const matches = (s) => String(s).toLocaleLowerCase().includes(state.query.trim().toLocaleLowerCase());
 	const running = ui.status.phase === 'running';
 	const preferred = (id) => (running ? net.live.get(id) || net.picks[id]?.applied : '');
@@ -141,7 +141,7 @@ export function groupPanel(ui, cat, net, changed) {
 	// The head: the subscription, its node count and when it was measured, and 测速 or its progress.
 	const head = h('div', { class: 'ow-panel-head' });
 	const progress = h('div', { class: 'ow-meter ow-probe-progress', role: 'progressbar', 'aria-label': t('测速进度'), hidden: true }, h('i'));
-	const testAll = ui.button('', () => measure(visibleIds()), 'ow-sm');
+	const testAll = ui.button('', () => measure(visibleIds()), 'ow-icon-button ow-sm');
 	testAll.dataset.focusKey = 'panel:test';
 	const cancel = ui.button(t('取消'), () => ui.run('cancel_tests', {}), 'ow-sm');
 	cancel.dataset.focusKey = 'panel:cancel';
@@ -151,7 +151,8 @@ export function groupPanel(ui, cat, net, changed) {
 	const stamp = h('small', { class: 'ow-num' });
 	const avatar = providerMark({ name: primary?.name || t('订'), logo: primary?.kind === 'platform' ? siteLogo(primary.origin) : '' }, 40),
 		title = h('span', { class: 'ow-panel-title' }, h('strong', {}, primary?.name || primary?.source || t('当前订阅')), stamp);
-	testAll.append(icon('bolt', 14), t('测速'));
+	testAll.append(icon('gauge', 16));
+	testAll.setAttribute('aria-label', t('测速'));
 	// 刚刚测速 turns into minutes as they pass.
 	ui.poll(() => {
 		if (!probeJob) drawHead();
@@ -161,8 +162,10 @@ export function groupPanel(ui, cat, net, changed) {
 		const total = probeJob?.candidates.size || 0;
 		const last = Math.max(0, ...Object.values(net.speeds).map((s) => s?.latency?.measured_at || 0));
 		testAll.disabled = !canMeasure();
-		testAll.title = canMeasure() ? '' : unmeasurable;
-		stamp.textContent = probeJob ? t('正在测速 {done} / {total}', { done, total }) : [t('{n} 个节点', { n: nodes.length }), since(last)].filter(Boolean).join(' · ');
+		testAll.title = canMeasure() ? t('测速') : unmeasurable;
+		const together = (ui.status.intent.pool || []).length;
+		stamp.textContent = probeJob ? t('正在测速 {done} / {total}', { done, total })
+			: [!global && t('{n} 个策略组', { n: groups.length }), t('{n} 个节点', { n: nodes.length }), together && t('{n} 份订阅一起用', { n: together + 1 }), since(last)].filter(Boolean).join(' · ');
 		reason.hidden = canMeasure() || !!probeJob;
 		// 测速 and 取消 take each other's place, and the focus with it.
 		const action = probeJob ? cancel : testAll;
@@ -323,12 +326,10 @@ export function groupPanel(ui, cat, net, changed) {
 		return h('span', { class: 'ow-group-choice' }, regionFlag(place(end)), h('span', { class: 'ow-truncate' }, end ? label(end) : t('未选择')), end && latency(end, { dash: false }));
 	}
 	function groupBlock(g, { found, open, note }) {
-		const local = g.id.startsWith('local:');
 		const toggle = h('button', { type: 'button', class: 'ow-group-toggle', 'aria-expanded': String(open), 'data-focus-key': 'group:' + g.id },
 			icon(open ? 'chevron' : 'right', 16, 2),
-			h('strong', {}, g.name),
-			open ? tag((kindName[g.kind] || g.kind) + ' · ' + g.members.length) : null,
-			local ? tag(t('自建'), true) : null);
+			h('strong', {}, nodeLabel(g.name)),
+			open ? tag((kindName[g.kind] || g.kind) + ' · ' + g.members.length) : null);
 		toggle.addEventListener('click', () => {
 			if (state.query.trim()) return;
 			state.touched = true;
@@ -374,7 +375,11 @@ export function groupPanel(ui, cat, net, changed) {
 		if (focusKey && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected))
 			panel.querySelector('[data-focus-key="' + CSS.escape(focusKey) + '"]')?.focus({ preventScroll: true });
 	}
-	const panel = h('aside', { class: 'ow-panel', 'aria-label': t('策略组与节点') }, h('div', { class: 'ow-panel-inner' }, head, reason, progress, notice, tools, list));
+	// The latency colours, at the panel's foot.
+	const legend = h('p', { class: 'ow-latency-legend' }, h('span', {}, t('延迟')),
+		h('span', { class: 'ow-latency', 'data-tone': 'good' }, '<100'), h('span', { class: 'ow-latency', 'data-tone': 'slow' }, '100–300'),
+		h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('>300 / 超时')));
+	const panel = h('aside', { class: 'ow-panel', 'aria-label': t('策略组与节点') }, h('div', { class: 'ow-panel-inner' }, head, reason, progress, notice, tools, list, legend));
 	panel.redraw = draw;
 	draw();
 	return panel;

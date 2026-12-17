@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -428,18 +429,30 @@ func nonNil[T any](items []T) []T {
 }
 
 func setMatch(store *sub.Store, in input) (any, []string, error) {
-	p, e := store.Load(in.Source)
-	if e != nil {
-		return nil, nil, e
-	}
 	answer := func(ok bool, e error) (any, []string, error) {
 		if e != nil {
 			return nil, nil, e
 		}
 		return map[string]bool{"matched": ok}, nil, nil
 	}
+	var p sub.Profile
+	if in.Source != "" {
+		var e error
+		if p, e = store.Load(in.Source); e != nil {
+			return nil, nil, e
+		}
+	}
 	for _, set := range p.BinarySets {
 		if set.Tag == in.RuleSet {
+			return answer(sub.SetMatch(set, in.Query))
+		}
+	}
+	// The routing template's sets, in the rule set directory once its refresh wrote them.
+	if r, e := sub.ReadRouting(); e == nil {
+		if set, ok := r.Sets[in.RuleSet]; ok {
+			if set.Data, e = os.ReadFile(filepath.Join(sub.RuleSetDir, set.Filename())); e != nil {
+				return nil, nil, errors.New("routing_unavailable")
+			}
 			return answer(sub.SetMatch(set, in.Query))
 		}
 	}

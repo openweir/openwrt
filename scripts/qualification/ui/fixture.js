@@ -57,14 +57,47 @@ export function fixture(empty = false, preparing = false, state = '') {
 	if (state === 'unlimited') sources[0].plan = { ...sources[0].plan, total: null, expireAt: null };
 	if (state === 'usageonly') sources[0].usage = { upload: 1e9, download: 2e10 };
 	if (state === 'external' || state === 'noaccount') sources.splice(0, 1);
-	// Custom rules as the policy keeps them: a match, a target, and an optional note or off switch.
-	// The second matches one long name, which has to wrap in the rules page's narrow column.
+	// The routing template the router bundles, cut short, as a plan holds it (router references.go
+	// templatePlan): Proxy, Auto and the regions, groups for services, and the rules that use them.
+	const template = { version: 1797516670, generated: '2026-12-15T02:00:00Z' };
+	const services = ['AdBlock', 'OpenAI', 'YouTube', 'Netflix', 'Telegram', 'GitHub'];
+	const templateGroups = [
+		{ id: 'local:Proxy', name: 'Proxy', kind: 'selector', all: true, others: ['local:Auto', 'region:*', '@direct'], members: [] },
+		{ id: 'local:Domestic', name: 'Domestic', kind: 'selector', others: ['@direct', 'local:Proxy'], members: [] },
+		{ id: 'local:Others', name: 'Others', kind: 'selector', others: ['local:Proxy', '@direct'], members: [] },
+		...services.map((name) => ({ id: 'local:' + name, name, kind: 'selector', members: [],
+			others: name === 'AdBlock' ? ['@reject', '@direct'] : ['local:Proxy', 'region:*', '@direct'] })),
+		{ id: 'local:Auto', name: 'Auto', kind: 'urltest', all: true, members: [] },
+	];
+	const templateRules = [
+		{ id: 't1', match: { clash: 'DST-PORT,22' }, target: '@direct' },
+		...services.map((set, i) => ({ id: 't' + (i + 2), match: { clash: 'RULE-SET,' + set }, rule_set: set, target: 'local:' + set })),
+		{ id: 't8', match: { clash: 'RULE-SET,@openweir-geoip-cn' }, rule_set: '@openweir-geoip-cn', target: 'local:Domestic' },
+	];
+	const templatePlan = () => ({ id: 'default', groups: structuredClone(templateGroups), rules: structuredClone(templateRules), final: 'local:Others', template: template.version, edited: true });
+	// The subscription's own routing, and the copy of it the routing page shows (copyRouting).
+	const ownRules = [
+		{ match: { rule_set: 'Streaming' }, rule_set: 'Streaming', target: 'group:watch' },
+		{ match: { rule_set: 'Domestic' }, rule_set: 'Domestic', target: 'group:domestic' },
+		{ match: { clash: 'RULE-SET,@openweir-geosite-cn' }, rule_set: '@openweir-geosite-cn', target: '@direct' },
+		{ match: { clash: 'RULE-SET,@openweir-geoip-cn' }, rule_set: '@openweir-geoip-cn', target: '@direct' },
+	];
+	const copied = { 'group:watch': 'local:watch', 'group:domestic': 'local:Domestic', '@direct': '@direct' };
+	const subscriptionPlan = () => ({ id: 'subscription',
+		groups: groups.map((g) => ({ id: copied[g.id], name: g.name, kind: g.kind, members: g.members.filter((m) => !m.startsWith('@')).map((node) => ({ source: saved.source, node })),
+			...(g.members.some((m) => m.startsWith('@')) ? { others: g.members.filter((m) => m.startsWith('@')) } : {}) })),
+		rules: ownRules.map((r, i) => ({ ...r, id: 's' + (i + 1), target: copied[r.target] })), final: 'local:watch' });
+	// Custom rules as the plan keeps them: a match, a target, and an optional note or off switch.
+	// The second matches one long name, which has to wrap in the rules page's narrow column. The
+	// upgrade put them before a copy of the subscription's routing, as the plan 日常.
 	const customRules = [
 		{ id: 'rule-1', match: { domain_suffix: ['example.com', 'example.net'] }, target: '@direct', note: '工作网站' },
-		{ id: 'rule-2', match: { domain: ['mediaassetsdeliverynetworkforstreamingvideosegments.edgecachenodesacrosstheasiapacificregion.originshieldtier.cdn.example.org'] }, target: 'group:watch' },
+		{ id: 'rule-2', match: { domain: ['mediaassetsdeliverynetworkforstreamingvideosegments.edgecachenodesacrosstheasiapacificregion.originshieldtier.cdn.example.org'] }, target: 'local:watch' },
 		{ id: 'rule-3', match: { ip_cidr: ['192.0.2.0/24'] }, target: '@reject', enabled: false },
 	];
-	const saved = { revision: 5, mode: 'smart', enabled: !empty, source: empty ? '' : 'p0', policy: empty ? { plan_id: 'daily' } : { rules: customRules, plan_id: 'daily', upgraded: true }, choices: {} };
+	const daily = () => { const copy = subscriptionPlan(); return { ...copy, id: 'daily', name: '日常', rules: [...customRules, ...copy.rules] }; };
+	const saved = { revision: 5, mode: 'smart', enabled: !empty, source: empty ? '' : 'p0', policy: { layout: 2, plan_id: empty ? 'default' : 'daily', ...(empty ? {} : { upgraded: true }) }, choices: {} };
+	if (!empty) saved.policy.plans = [daily()];
 	if (state === 'external') saved.source = 'p3';
 	if (state === 'noaccount') saved.source = 'p4';
 	if (state === 'stopped') saved.enabled = false;
@@ -113,7 +146,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 				created_at: Date.now(),
 				device: '192.168.1.23',
 				destination: 'media.example:443',
-				chain: [nodes[0].id, 'group:watch'],
+				chain: [nodes[0].id, 'local:watch'],
 				outbound: nodes[0].id,
 				network: 'tcp',
 				rule: 'DomainSuffix,media.example',
@@ -127,7 +160,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 			// that would leave through the proxy, refused (router config.go).
 			{
 				id: 'c-play', created_at: Date.now(), device: '192.168.1.31', destination: 'play.googleapis.cn:443',
-				chain: [nodes[1].id, 'group:watch'], outbound: nodes[1].id, network: 'tcp',
+				chain: [nodes[1].id, 'local:watch'], outbound: nodes[1].id, network: 'tcp',
 				rule: 'RuleSet,openweir-cn-proxied', result: 'traffic_observed', download: 86 * 2 ** 10, upload: 4 * 2 ** 10, down_rate: 12 * 2 ** 10,
 			},
 			{
@@ -153,12 +186,15 @@ export function fixture(empty = false, preparing = false, state = '') {
 		saved.policy = { ...saved.policy, elsewhere: (saved.policy.elsewhere || 0) + 1 };
 		saved.revision++;
 	};
-	// controls.addNodes(n) gives the first subscription n more nodes in 香港, all in 流媒体.
+	// controls.addNodes(n) gives the first subscription n more nodes in 香港, all in 流媒体: its own and
+	// the plans' copies of it.
 	controls.addNodes = (n) => {
 		for (let i = 0; i < n; i++) {
 			const node = { name: '香港 ' + String(i + 2).padStart(2, '0'), id: id(100 + i), protocol: 'trojan', tcp_probe: true };
 			nodes.push(node);
 			groups[0].members.push(node.id);
+			for (const plan of saved.policy.plans || [])
+				plan.groups.find((g) => g.id === 'local:watch')?.members.push({ source: sources[0].source, node: node.id });
 		}
 		sources[0].node_count = nodes.length;
 		sources[0].generation++;
@@ -186,6 +222,49 @@ export function fixture(empty = false, preparing = false, state = '') {
 			controls.phase || (releasing ? 'releasing'
 				: saved.enabled && saved.mode !== 'direct' ? (starting ? 'starting' : 'running') : 'direct'),
 		activeSince = Date.now() - 86400000;
+	// The plan a view shows, as the router keeps it: the default one follows the template until it
+	// is edited; the subscription's is a copy of its routing (router references.go Editable).
+	const stored = (id) => (saved.policy.plans || []).find((p) => p.id === id);
+	const planOf = (id) => {
+		if (id === 'subscription') return subscriptionPlan();
+		if (id === 'default' && !stored(id)?.edited) return { ...stored(id), ...templatePlan() };
+		return stored(id);
+	};
+	const currentPlan = () => {
+		const id = saved.policy.plan_id || 'default';
+		return id === 'subscription' || id === 'default' || stored(id) ? id : 'default';
+	};
+	const scopeOf = (id) => (id === 'subscription' ? saved.source : 'plan:' + id);
+	// The plan's groups over the nodes, then a group for each region the nodes are in (compose).
+	const regionCodes = { 香港: 'HK', 日本: 'JP', 美国: 'US', 新加坡: 'SG' };
+	const allNodes = nodes;
+	const composed = (plan, nodes = saved.source ? allNodes : []) => {
+		if (plan.id === 'subscription') return groups.map((g) => ({ id: g.id, name: g.name, kind: g.kind, members: g.members }));
+		const all = [...plan.groups];
+		if (!all.some((g) => g.id === 'local:Proxy')) all.push({ id: 'local:Proxy', name: 'Proxy', kind: 'selector', all: true, others: ['local:Auto', 'region:*', '@direct'], members: [] });
+		if (!all.some((g) => g.id === 'local:Auto')) all.push({ id: 'local:Auto', name: 'Auto', kind: 'urltest', all: true, members: [] });
+		const ids = new Set(all.map((g) => g.id)), regions = [], by = {};
+		for (const n of nodes) {
+			const code = regionCodes[n.name.split(' ')[0]];
+			if (!code || (plan.hidden_regions || []).includes(code)) continue;
+			if (!by[code]) regions.push(code);
+			(by[code] ||= []).push(n.id);
+		}
+		return [...all.map((g) => {
+			const members = [];
+			const add = (x) => members.includes(x) || members.push(x);
+			for (const o of g.others || []) {
+				if (o === 'region:*') regions.forEach((c) => add('region:' + c));
+				else if (o !== g.id && !(o.startsWith('local:') && !ids.has(o))) add(o);
+			}
+			for (const ref of g.members || []) if (nodes.some((n) => n.id === ref.node)) add(ref.node);
+			if (g.all || g.filter) {
+				const match = g.filter && new RegExp(g.filter), exclude = g.exclude && new RegExp(g.exclude);
+				for (const n of nodes) if ((g.all || match.test(n.name)) && !(exclude && exclude.test(n.name))) add(n.id);
+			}
+			return { id: g.id, name: g.name, kind: g.kind || 'selector', members, ...(g.hidden ? { hidden: true } : {}) };
+		}), ...regions.map((c) => ({ id: 'region:' + c, name: c, kind: 'urltest', members: by[c] }))];
+	};
 	const job = (result) => {
 		const task = 'job-' + ++serial;
 		tasks.set(task, { stage: 'done', result });
@@ -230,28 +309,52 @@ export function fixture(empty = false, preparing = false, state = '') {
 				}
 				return job({ providers: controls.providers });
 			case 'rule_test': {
-				// The router's order: custom rules, the subscription's sets, the mainland lists, then
-				// the default route (router config.go); a lookup the way set_match answers it.
+				// The plan's rules in order, then where everything else goes (router config.go): a
+				// plan's rule by its ID, the subscription's by its place; a set as set_match answers.
 				const q = String(r.query || '').trim().toLowerCase();
 				if (!q || /[\s/:@*+,]/.test(q)) throw Error('invalid_set_query');
 				const ip = /^[\d.]+$/.test(q);
+				const plan = planOf(r.id || currentPlan());
+				const sets = { Streaming: /stream/i, OpenAI: /openai|chatgpt/, YouTube: /youtube/, '@openweir-geosite-cn': /(\.cn|baidu\.com)$/ };
 				const steps = [];
-				for (const [i, rule] of (saved.policy?.rules || []).entries()) {
+				for (const [i, rule] of plan.rules.entries()) {
 					const m = rule.match || {}, off = rule.enabled === false;
-					const hit = !off && ((m.domain || []).includes(q) || (m.domain_suffix || []).some((d) => q === d || q.endsWith('.' + d)) ||
-						(ip && (m.ip_cidr || []).some((c) => q.startsWith(c.split('/')[0].split('.').slice(0, 3).join('.') + '.'))));
+					if (off) continue;
+					const set = rule.rule_set || (m.clash?.startsWith('RULE-SET,') ? m.clash.slice(9) : '');
+					const hit = set ? !!sets[set]?.test(q) : (m.domain || []).includes(q) || (m.domain_suffix || []).some((d) => q === d || q.endsWith('.' + d)) ||
+						(ip && (m.ip_cidr || []).some((c) => q.startsWith(c.split('/')[0].split('.').slice(0, 3).join('.') + '.')));
 					// A rule for one device needs the connection's source: a lookup skips it.
 					const sourced = !!m.source_ip_cidr;
-					steps.push({ kind: 'custom', index: i + 1, id: rule.id, target: rule.target, matched: hit && !sourced, ...(sourced ? { skipped: 'source' } : {}) });
+					steps.push({ kind: plan.id === 'subscription' ? 'rule' : 'custom', index: i + 1, ...(plan.id === 'subscription' ? {} : { id: rule.id }),
+						...(set ? { set } : {}), target: rule.target, matched: hit && !sourced, ...(sourced ? { skipped: 'source' } : {}) });
 				}
-				const sets = [['Streaming', /stream/i, 'group:watch'], ['Domestic', /^$/, '@direct'],
-					['openweir-dns-cn', /(\.cn|baidu\.com)$/, '@direct'], ['openweir-ip-cn', /^$/, '@direct']];
-				for (const [i, [set, re, target]] of sets.entries())
-					steps.push({ kind: 'rule', index: i + 1, set, target, matched: re.test(q) });
-				steps.push({ kind: 'final', rule: 'MATCH,group:watch', target: 'group:watch', matched: true });
+				steps.push({ kind: 'final', rule: 'MATCH,' + plan.final, target: plan.final, matched: true });
 				const matched = steps.findIndex((x) => x.matched);
 				return { query: q, kind: ip ? 'ip' : 'domain', mode: saved.mode, steps: steps.slice(0, matched + 1), matched, target: steps[matched].target };
 			}
+			case 'routing': {
+				const current = currentPlan(), id = r.id || current;
+				const entryOf = (p) => {
+					const e = planOf(p.id);
+					const groups = e.groups.length + ['local:Proxy', 'local:Auto'].filter((id) => !e.groups.some((g) => g.id === id)).length;
+					return { id: p.id, ...(p.name ? { name: p.name } : {}), ...(p.edited ? { edited: true } : {}), ...(p.template ? { template: p.template } : {}), rules: e.rules.length, groups };
+				};
+				const plans = [entryOf(stored('default') || { id: 'default' })];
+				if (saved.source || current === 'subscription') plans.push({ id: 'subscription', read_only: true, rules: ownRules.length, groups: groups.length });
+				for (const p of saved.policy.plans || []) if (p.id !== 'default') plans.push(entryOf(p));
+				if (!plans.some((p) => p.id === id)) throw Error('plan unavailable');
+				const plan = planOf(id);
+				return { template, template_plan: templatePlan(), current, plans, plan, groups: composed(plan),
+					nodes: saved.source ? Object.fromEntries(nodes.map((n) => [n.id, n.name])) : {}, final: plan.final || 'local:Proxy',
+					pool: saved.pool || [], scope: scopeOf(id), choices: saved.choices[scopeOf(id)] || {} };
+			}
+			case 'template_check':
+				return job({ ok: true, data: { updated: false } });
+			case 'pool':
+				if (r.revision !== saved.revision) throw Error('configuration revision changed');
+				saved.source = r.args[0];
+				saved.pool = r.args.slice(1).filter((x) => x !== saved.source);
+				break;
 			case 'repair':
 				controls.repairs.push(r.action);
 				controls.repair = null;
@@ -557,16 +660,18 @@ export function fixture(empty = false, preparing = false, state = '') {
 				}
 				return { cancelled: true };
 			case 'live_groups':
-				return { items: groups.map((g) => ({ tag: g.id, selected: choices[g.id]?.saved || g.members[0] })) };
-			case 'select_node':
-				// The router keeps the choice with the settings and bumps their revision.
-				saved.choices = { ...saved.choices, [saved.source]: { ...saved.choices?.[saved.source], [r.group]: r.node } };
+				return { items: composed(planOf(currentPlan())).map((g) => ({ tag: g.id, selected: choices[g.id]?.saved || g.members[0] })) };
+			case 'select_node': {
+				// The router keeps the choice with the settings, by the plan in use, and bumps their revision.
+				const scope = scopeOf(currentPlan());
+				saved.choices = { ...saved.choices, [scope]: { ...saved.choices?.[scope], [r.group]: r.node } };
 				choices[r.group] = {
 					state: phase() === 'running' ? 'applied' : 'saved',
 					saved: r.node,
 					applied: phase() === 'running' ? r.node : '',
 				};
 				break;
+			}
 			case 'start':
 				if (r.revision !== undefined && r.revision !== saved.revision) throw Error('configuration revision changed');
 				saved.enabled = true;
@@ -585,10 +690,14 @@ export function fixture(empty = false, preparing = false, state = '') {
 				if (r.revision !== saved.revision) throw Error('configuration revision changed');
 				saved.policy = r.policy;
 				break;
-			case 'save_rules':
+			case 'save_rules': {
 				if (r.revision !== saved.revision) throw Error('configuration revision changed');
-				saved.policy.rules = r.args;
+				const id = currentPlan();
+				if (id === 'subscription') throw Error('plan is read only');
+				const plan = { ...planOf(id), rules: r.args };
+				saved.policy = { ...saved.policy, plans: [...(saved.policy.plans || []).filter((p) => p.id !== id), plan] };
 				break;
+			}
 			case 'source':
 				if (r.revision !== saved.revision) throw Error('configuration revision changed');
 				probes.url = {};
@@ -600,7 +709,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 				saved.mode = r.mode;
 				break;
 			case 'custom_rules':
-				return { items: saved.policy.rules || [] };
+				return { items: currentPlan() === 'subscription' ? [] : planOf(currentPlan()).rules };
 			// Each list comes whole in one read, up to 512 records; logs take no filters.
 			case 'logs':
 				return { items: logs.slice(r.offset || 0, (r.offset || 0) + Math.min(r.limit || 100, 512)) };
@@ -615,7 +724,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 				return {
 					warp: controls.warp || { registered: false },
 					vpngate: controls.vpngate || { in_use: [], servers: 0 },
-					mesh: Object.fromEntries((saved.policy.mesh || []).map((m) => [m.id, m.kind === 'zerotier' ? { node_id: '8f2a91c3d0' } : {}])),
+					mesh: Object.fromEntries((saved.policy.plans || []).flatMap((p) => p.mesh || []).map((m) => [m.id, m.kind === 'zerotier' ? { node_id: '8f2a91c3d0' } : {}])),
 					platform: { tailscale: { supported: true }, zerotier: { supported: true }, easytier: controls.easytier || { supported: true } },
 				};
 			case 'exit_write':

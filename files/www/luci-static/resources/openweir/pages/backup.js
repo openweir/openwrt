@@ -1,15 +1,18 @@
 import { h, fill, icon, bytes, download, datetime } from '../dom.js';
 import { t } from '../i18n.js';
 import { write, sourceURL, importSource, importLater, ids } from './sources.js';
-import { planName } from './plans.js';
 
 const FORMAT = 'openweir-backup';
 const VERSION = 1;
 // What of the network settings a backup carries; the LAN networks and the capture method stay the router's.
 const settingKeys = ['dns', 'dns_domestic', 'dns_foreign', 'region_bypass', 'fail_open', 'update_hours', 'enabled'];
-const policyKeys = ['default_direct', 'auto_failover', 'record_connections', 'devices', 'routing', 'plan_id', 'plan_name', 'rules', 'groups', 'hidden_regions', 'exits', 'mesh', 'plans', 'override', 'overrides'];
+const policyKeys = ['default_direct', 'auto_failover', 'record_connections', 'devices', 'plan_id', 'plans', 'layout', 'override', 'overrides'];
+// What an older release's backup held of its plans, beside them.
+const legacyKeys = ['routing', 'plan_name', 'rules', 'groups', 'hidden_regions', 'exits', 'mesh'];
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
-const plansOf = (p) => 1 + (p?.plans?.length || 0);
+const legacy = (p) => !(p?.layout >= 2);
+// The plans a policy holds, the default one among them.
+const plansOf = (p) => (legacy(p) ? 1 + (p?.plans?.length || 0) : 1 + (p.plans || []).filter((x) => x.id !== 'default').length);
 
 // The backup itself: the plugin's settings, the subscriptions without an account (links and pasted
 // nodes), the plans and the overrides. Sign-ins, network keys and the WARP device stay on the router.
@@ -138,8 +141,14 @@ export function restoreDialog(ui) {
 async function apply(ui, backup, mode) {
 	const status = await ui.rpc('status');
 	const newer = Date.parse(backup.created_at) > (status.saved?.saved_at || 0);
-	const theirs = backup.policy || {};
-	await ui.savePolicy((now) => (mode === 'replace' ? { ...pick(theirs, policyKeys), plan_id: theirs.plan_id || now.plan_id } : mergePolicy(now, theirs, newer)));
+	const before = status.saved?.policy || {};
+	let theirs = backup.policy || {};
+	// An older release's backup: the router moves its plans into whole ones first, beside its own.
+	if (legacy(theirs)) {
+		await ui.savePolicy(() => pick(theirs, [...policyKeys, ...legacyKeys]));
+		theirs = (await ui.rpc('status')).saved?.policy || {};
+	}
+	await ui.savePolicy((now) => (mode === 'replace' ? { ...pick(theirs, policyKeys), plan_id: theirs.plan_id || now.plan_id } : mergePolicy(before, theirs, newer)));
 	if (mode === 'replace' || newer) await ui.run('save_network', { args: pick(backup.settings, settingKeys) });
 	const sources = (ui.sources || []).filter((s) => !s.revoked);
 	const urls = new Map();
@@ -177,7 +186,6 @@ async function apply(ui, backup, mode) {
 			const out = { ...now };
 			if (now.overrides) out.overrides = Object.fromEntries(Object.entries(now.overrides).map(([k, v]) => [ids2.get(k) || k, v]));
 			const moveGroups = (groups) => groups?.map((g) => ({ ...g, members: (g.members || []).map((m) => ({ ...m, source: ids2.get(m.source) || m.source })) }));
-			if (now.groups) out.groups = moveGroups(now.groups);
 			if (now.plans) out.plans = now.plans.map((x) => (x.groups ? { ...x, groups: moveGroups(x.groups) } : x));
 			return out;
 		});
@@ -196,21 +204,11 @@ async function apply(ui, backup, mode) {
 
 function mergePolicy(now, theirs, newer) {
 	const out = { ...now };
-	if (newer) for (const k of ['default_direct', 'auto_failover', 'record_connections', 'routing']) if (k in theirs) out[k] = theirs[k];
+	if (newer) for (const k of ['default_direct', 'auto_failover', 'record_connections']) if (k in theirs) out[k] = theirs[k];
 	// Plans by id: the router's own, unless the backup is newer.
-	const planOf = (p) => ({ id: p.plan_id, name: p.plan_name, ...pick(p, ['rules', 'groups', 'hidden_regions', 'exits', 'mesh']) });
-	const mine = new Map([[now.plan_id, planOf(now)], ...(now.plans || []).map((x) => [x.id, x])]);
-	for (const x of [planOf(theirs), ...(theirs.plans || [])]) {
-		if (!x.id) continue;
-		if (!mine.has(x.id) || newer) mine.set(x.id, { ...x, name: x.name || planName(theirs) });
-	}
-	const using = mine.get(now.plan_id);
-	for (const k of ['rules', 'groups', 'hidden_regions', 'exits', 'mesh']) {
-		if (using[k] === undefined) delete out[k];
-		else out[k] = using[k];
-	}
-	out.plan_name = using.name;
-	out.plans = [...mine.values()].filter((x) => x.id !== now.plan_id);
+	const mine = new Map((now.plans || []).map((x) => [x.id, x]));
+	for (const x of theirs.plans || []) if (x.id && (!mine.has(x.id) || newer)) mine.set(x.id, x);
+	out.plans = [...mine.values()];
 	if (!out.plans.length) delete out.plans;
 	// Devices by address, overrides by subscription.
 	const devices = new Map((now.devices || []).map((d) => [d.address, d]));

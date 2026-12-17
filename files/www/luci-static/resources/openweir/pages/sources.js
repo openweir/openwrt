@@ -1,4 +1,4 @@
-import { fill, planExpired, bytes, tlsMessage, datetime, day, attach, diagnosticMessage, providerErrors, icon, providerMark, siteLogo, emptyState, badge as statusBadge, modeNames } from '../dom.js';
+import { fill, kv, planExpired, bytes, tlsMessage, datetime, day, attach, diagnosticMessage, providerErrors, icon, providerMark, siteLogo, emptyState, badge as statusBadge, modeNames } from '../dom.js';
 import { installLatest, kernelVersion } from './versions.js';
 import { environmentRows, environmentReady, firewallName } from './environment.js';
 import { t, tc } from '../i18n.js';
@@ -795,10 +795,10 @@ export function logout(u, account, plans) {
 function useSource(u, s, current) {
     const facts = u.h('dl', { class: 'ow-facts' },
         u.h('div', {}, u.h('dt', {}, t('节点')), u.h('dd', { class: 'ow-num' }, (current?.node_count ?? 0) + ' → ' + (s.node_count ?? 0))),
-        ...((u.status.intent.policy?.groups || []).length ? [u.h('div', {}, u.h('dt', {}, t('自建策略组'), u.h('small', {}, t('{groups} 保留，节点重新匹配', { groups: u.status.intent.policy.groups.map((g) => g.name).join(t('、')) }))), u.h('dd'))] : []),
+        u.h('div', {}, u.h('dt', {}, t('分流方案'), u.h('small', {}, t('不变，策略组按名称重新匹配节点'))), u.h('dd')),
         u.h('div', {}, u.h('dt', {}, t('设备'), u.h('small', {}, t('正在进行的连接断开重连，约 2 秒'))), u.h('dd')));
     return u.confirm(t('改用「{name}」？', { name: s.name || untitled }),
-        current ? t('全屋改用它的节点和规则，替换现在的「{current}」；可以随时换回。', { current: current.name || untitled }) : t('全屋改用它的节点和规则；可以随时换回。'),
+        current ? t('全屋改用它的节点，替换现在的「{current}」；可以随时换回。', { current: current.name || untitled }) : t('全屋改用它的节点；可以随时换回。'),
         t('设为当前'),
         async () => {
             if (!s.ready && !(await importSource(u, s.source))) return false;
@@ -808,12 +808,43 @@ function useSource(u, s, current) {
         },
         { tone: 'primary', detail: facts });
 }
+// 同时使用多个订阅: the subscriptions in use, the current one first, whose nodes join for the plans'
+// groups and regions. A subscription joins or leaves; one always stays.
+const usedSources = (u) => [u.status.intent?.source, ...(u.status.intent?.pool || [])].filter(Boolean);
+export const combined = (u) => (u.status.intent?.pool || []).length > 0 || !!u.memory.combine;
+async function useTogether(u, list) {
+    await u.write((saved) => u.run('pool', { args: list, revision: saved.revision }));
+    await u.refresh();
+}
+function toggleUsed(u, s) {
+    const used = usedSources(u);
+    const next = used.includes(s.source) ? used.filter((x) => x !== s.source) : [...used, s.source];
+    return next.length ? useTogether(u, next) : null;
+}
+function combineSwitch(u) {
+    const on = combined(u);
+    const b = u.button('', async () => {
+        if (!on) {
+            u.memory.combine = true;
+            return u.refresh();
+        }
+        u.memory.combine = false;
+        if ((u.status.intent?.pool || []).length) await useTogether(u, usedSources(u).slice(0, 1));
+        else await u.refresh();
+    }, 'ow-switch');
+    b.setAttribute('role', 'switch');
+    b.setAttribute('aria-checked', String(on));
+    b.setAttribute('aria-label', t('同时使用多个订阅'));
+    b.dataset.focusKey = 'combine';
+    return u.h('div', { class: 'ow-list ow-combine' }, kv(t('同时使用多个订阅'), on ? t('在订阅上启用或停用，至少保留一个') : t('同时启用多个订阅，节点按地区合并'), b));
+}
 // The rows of subscriptions the 订阅 and 账号 pages share: each row's state, line and actions, and
 // 全部更新 over the rows given.
 export async function rowKit(u, sources) {
     // The catalog names the groups an update's review lists.
     const [agents, prefs] = await Promise.all([read(u, 'agents'), u.rpc('network_preferences').catch(() => ({})), u.catalog().catch(() => null)]);
     const current = u.status.intent?.source;
+    const combine = combined(u);
     const currentSource = (u.sources || []).find((s) => s.source === current);
     const overrides = u.status.intent?.policy?.overrides || {};
     const feedback = new Map();
@@ -878,6 +909,8 @@ export async function rowKit(u, sources) {
         const pending = !s.last_failure && canRefresh(s) ? s.pending_update : null;
         const importing = !!u.memory.importing?.has(s.source);
         const isCurrent = current === s.source;
+        const together = !isCurrent && (u.status.intent.pool || []).includes(s.source);
+        const using = isCurrent || together;
         // A plan that ran out fails its updates until it is renewed on the provider's site.
         const expired = planExpired(s);
         // The row's state: in use, waiting, failing, fetching.
@@ -888,6 +921,7 @@ export async function rowKit(u, sources) {
             : pending?.code === 'confirmation_required' ? badge(u, t('变更待确认'), 'warning')
             : pending ? badge(u, t('新版本无法使用'), 'warning')
             : s.suspended ? badge(u, t('套餐暂不可用'), 'warning')
+            : using && combine ? badge(u, t('已启用'), 'success')
             : isCurrent ? badge(u, t('使用中'), 'info')
             : s.kind === 'file' ? badge(u, t('文件')) : null;
         // Its line: what it holds, its plan, when it was updated and what that changed, or why it failed.
@@ -971,6 +1005,7 @@ export async function rowKit(u, sources) {
         const removable = !isCurrent;
         const more = u.menu(t('{name} 的操作', { name: s.name || untitled }), () => [
             !isCurrent && [t('设为当前订阅…'), () => useSource(u, s, currentSource), { disabled: !!s.login_required || !!s.suspended || (!s.ready && s.kind === 'file') || importing }],
+            !isCurrent && current && [t('和当前订阅一起用'), () => toggleUsed(u, s), { on: together, disabled: !together && (!s.ready || !!s.login_required || !!s.suspended || importing) }],
             s.kind !== 'platform' && [t('编辑…'), () => editSource(u, s), { disabled: importing }],
             s.kind !== 'file' && !pending && (!s.last_failure || renewal) && !s.login_required && [t('立即更新'), runUpdate, { disabled: importing }],
             s.kind !== 'file' && [t('自动更新'), () => autoUpdate(u, s), { on: !s.manual }],
@@ -985,11 +1020,24 @@ export async function rowKit(u, sources) {
         // unless the line above already shows the failure the router recorded.
         const rowLine = u.feedback(null, 'source:' + s.source, { covered: !!s.last_failure });
         const heading = 'ow-source-' + ids();
-        const row = u.h('div', { class: 'ow-source-row' + (isCurrent ? ' is-current' : ''), 'data-kind': s.kind, 'data-source': s.source },
+        // Using several, each subscription has its own switch; the last one in use keeps its place.
+        let use = null;
+        if (combine && (using || (s.ready && !s.login_required && !s.suspended))) {
+            use = u.button('', () => toggleUsed(u, s), 'ow-switch');
+            use.setAttribute('role', 'switch');
+            use.setAttribute('aria-checked', String(using));
+            use.setAttribute('aria-label', t('启用'));
+            use.dataset.action = 'use';
+            if (using && usedSources(u).length === 1) {
+                use.setAttribute('aria-disabled', 'true');
+                use.title = t('至少保留一个');
+            }
+        }
+        const row = u.h('div', { class: 'ow-source-row' + (using ? ' is-current' : ''), 'data-kind': s.kind, 'data-source': s.source },
             u.h('div', { class: 'ow-source-main' },
                 u.h('div', { class: 'ow-source-title' }, u.h('strong', { id: heading, title: s.name || untitled }, planName(s)), state),
                 meter, line, message),
-            u.h('div', { class: 'ow-actions' }, main, more),
+            u.h('div', { class: 'ow-actions' }, main, more, use),
             rowLine);
         // Every row has the same buttons; the subscription's name tells them apart.
         for (const b of row.querySelectorAll('button')) b.setAttribute('aria-describedby', heading);
@@ -1032,23 +1080,24 @@ export async function subscriptions(u) {
         [[icon('layers', 16), t('导入节点…')], () => nodesDialog(u)],
     ], { trigger: u.h('button', { type: 'button', class: 'ow-primary', 'data-focus-key': 'add-source' }, icon('plus', 16), t('添加'), icon('chevron', 14, 2)) });
     const toolbar = u.h('div', { class: 'ow-page-head' },
-        u.h('div', { class: 'ow-page-title' }, u.h('h1', {}, t('订阅')), u.h('span', { class: 'ow-page-note' }, t('当前订阅决定首页的节点和规则'))),
+        u.h('div', { class: 'ow-page-title' }, u.h('h1', {}, t('订阅')), u.h('span', { class: 'ow-page-note' }, t('订阅提供节点，分流按规则页的方案'))),
         actions(u, kit.updateAll, add));
     const accounts = (u.sources || []).some((s) => s.kind === 'platform' && !s.revoked);
     const foot = inUse?.kind === 'platform'
-        ? t('服务商的订阅在账号页。同一时间只用一个订阅，现在用的是账号里的「{name}」；在 ⋯ 菜单里「设为当前订阅」，确认后全屋改用它的节点和规则', { name: inUse.name || untitled })
-        : accounts ? t('服务商的订阅在账号页。同一时间只用一个订阅；在 ⋯ 菜单里「设为当前订阅」，确认后全屋改用它的节点和规则')
-        : t('同一时间只用一个订阅；在 ⋯ 菜单里「设为当前订阅」，确认后全屋改用它的节点和规则');
+        ? t('服务商的订阅在账号页，现在用的是账号里的「{name}」。', { name: inUse.name || untitled })
+        : accounts ? t('服务商的订阅在账号页。') : '';
+    const several = (u.sources || []).filter((s) => !s.revoked).length > 1;
     const body = u.h(
         'div',
         { class: 'ow-stack ow-sources-page' },
         toolbar,
         kit.allBanner,
         u.feedback(toolbar, 'update-all'),
+        several && combineSwitch(u),
         sources.length
             ? u.h('div', { class: 'ow-source-groups' }, ...groups)
             : emptyState({ icon: 'inbox', title: t('还没有外部订阅'), text: t('从链接导入、导入文件或粘贴节点；服务商的订阅在账号页。'), action: u.button(t('添加'), () => linkDialog(u), 'ow-primary') }),
-        (sources.length || accounts) && u.h('p', { class: 'ow-muted ow-page-foot' }, foot),
+        foot && u.h('p', { class: 'ow-muted ow-page-foot' }, foot),
     );
     // #subscriptions/link opens the link import, as the 账号 page's 「在订阅页从链接导入」 does.
     if (u.detail === 'link' || u.detail === 'add') u.afterRender = () => {
