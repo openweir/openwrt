@@ -20,8 +20,9 @@ concurrency:
 # download needs room for its attempts, so a hang fails in minutes instead of GitHub's six hours.
 jobs:
   # On main, semantic-release's dry run names the next release from the conventional commits since
-  # the newest release tag, or nothing. The GitHub Release job publishes it once every check has
-  # passed. The dry run checks that it may push, so only this job can write.
+  # the newest release tag, or nothing, and writes its notes as the other repositories' releases
+  # open: Features, Bug Fixes, Performance Improvements and Reverts. The GitHub Release job publishes
+  # it once every check has passed. The dry run checks that it may push, so only this job can write.
   version:
     name: Next release
     runs-on: ubuntu-24.04
@@ -41,11 +42,19 @@ jobs:
           "plugins": [
             ["@semantic-release/commit-analyzer", {"preset": "conventionalcommits", "releaseRules": [
               {"breaking": true, "release": "major"}, {"type": "revert", "release": false}, {"revert": true, "release": false}]}],
-            ["@semantic-release/exec", {"verifyReleaseCmd": "echo tag=${nextRelease.gitTag} >> \"$GITHUB_OUTPUT\""}]
+            ["@semantic-release/release-notes-generator", {"preset": "conventionalcommits", "presetConfig": {"types": [
+              {"type":"feat","section":"Features"},{"type":"fix","section":"Bug Fixes"},{"type":"perf","section":"Performance Improvements"},{"type":"revert","section":"Reverts"},
+              {"type":"build","effect":"hidden"},{"type":"ci","effect":"hidden"},{"type":"docs","effect":"hidden"},{"type":"chore","effect":"hidden"},
+              {"type":"refactor","effect":"hidden"},{"type":"test","effect":"hidden"},{"type":"style","effect":"hidden"}]}}],
+            ["@semantic-release/exec", {
+              "verifyReleaseCmd": "echo tag=${nextRelease.gitTag} >> \"$GITHUB_OUTPUT\"",
+              "generateNotesCmd": "echo notes=<%= Buffer.from(nextRelease.notes).toString('base64') %> >> \"$GITHUB_OUTPUT\""}]
           ]
         }
     outputs:
       tag: ${{ steps.next.outputs.tag }}
+      # The commit sections, base64-encoded.
+      notes: ${{ steps.next.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -441,7 +450,7 @@ jobs:
   release:
     name: GitHub Release
     if: needs.test.outputs.release_tag != '' || startsWith(github.ref, 'refs/tags/v')
-    needs: [test, published-core, web, build, install]
+    needs: [version, test, published-core, web, build, install]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -472,15 +481,21 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # Exactly the release's names, which the routers' updater checks one by one.
-      - name: Verify both tested installers and render installation notes
+      # Exactly the release's names, which the routers' updater checks one by one. The notes open
+      # with the commit sections of the dry run, when main named the release.
+      - name: Verify both tested installers and render the notes
         if: steps.release-target.outputs.publish == 'true'
+        env:
+          COMMIT_NOTES: ${{ needs.version.outputs.notes }}
         run: |
           set -eu
           version="${RELEASE_TAG#v}"
           go run ./cmd/openweir-release assets "$version-r1" dist/tested dist/assets
           (cd dist/assets && sha256sum --check ../SHA256SUMS)
-          go run ./cmd/openweir-release notes "$GITHUB_REPOSITORY" "$version" dist/assets > dist/notes.md
+          {
+            if [ -n "$COMMIT_NOTES" ]; then printf '%s' "$COMMIT_NOTES" | base64 -d; printf '\n\n'; fi
+            go run ./cmd/openweir-release notes "$GITHUB_REPOSITORY" "$version" dist/assets
+          } > dist/notes.md
 
       - name: Recheck main before publishing
         id: publish-target
