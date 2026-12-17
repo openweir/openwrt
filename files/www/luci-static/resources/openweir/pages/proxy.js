@@ -85,7 +85,9 @@ export function groupPanel(ui, cat, net, changed) {
 	};
 	const endOf = (g) => route(g.id).slice(1).at(-1) || '';
 	const sample = (id) => net.speeds[id];
-	const pending = (id) => probeJob?.candidates.has(id) && JSON.stringify(sample(id) ?? null) === probeJob.before.get(id);
+	// A node of the batch is measured once it has a new result: the router drops its old one as the
+	// batch starts.
+	const pending = (id) => probeJob?.candidates.has(id) && (sample(id) == null || JSON.stringify(sample(id)) === probeJob.before.get(id));
 	const direct = method === 'tcp' || method === 'icmp';
 	// A latency in its colour; 未响应 without an answer.
 	function latency(id, { dash = true } = {}) {
