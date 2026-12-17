@@ -24,6 +24,8 @@ A LuCI app that turns an OpenWrt router into a transparent proxy for the whole n
 
 ![Home: proxy groups beside a map of the exit, the mode and the switch](docs/screenshots/en/home.jpg)
 
+![Subscriptions: a provider account with its plan, subscription links and files, several used together](docs/screenshots/en/subscriptions.jpg)
+
 ![Devices: each device's route and its traffic today](docs/screenshots/en/devices.jpg)
 
 ![Rules: the routing plans, the rule test and the plan's rules](docs/screenshots/en/rules.jpg)

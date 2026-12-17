@@ -24,6 +24,8 @@
 
 ![首页：策略组、出口地图、模式和开关](docs/screenshots/zh/home.jpg)
 
+![订阅：服务商账户和它的套餐、链接订阅和本地文件，多个订阅同时使用](docs/screenshots/zh/subscriptions.jpg)
+
 ![设备：每台设备的去向和当天流量](docs/screenshots/zh/devices.jpg)
 
 ![规则：分流方案、测试分流和方案的规则](docs/screenshots/zh/rules.jpg)
