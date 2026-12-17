@@ -35,10 +35,11 @@ export function region(code) {
 }
 
 // Where a node is: the region its traffic was seen leaving from, given its ID; else where its name
-// says, read as subconv's Table.Of reads it: a flag of any region but the last ones (a flag no
-// region's code is counts for the region whose codes hold it); then the longest place name of those
-// regions, never read across the name's spaces, a Latin one standing as a word; then a code like HK
-// standing alone; then the last regions' place names, and last their flags; null when it says none.
+// says, read as subconv's Table.Of reads it: a flag of any region but the last ones (a flag counts
+// for the region whose codes hold it, else for the region with its code); then the longest place
+// name of those regions, never read across the name's spaces, a Latin one standing as a word; then
+// a code like HK standing alone; then the last regions' place names, and last their flags; null
+// when it says none.
 const letter = (c, digits) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (digits && c >= 48 && c <= 57);
 function standsAlone(text, code, strict) {
 	if (!code) return false;
@@ -74,7 +75,7 @@ function flag(name, last) {
 	for (let i = 0; i + 1 < chars.length; i++) {
 		if (indicator(chars[i]) && indicator(chars[i + 1])) {
 			const code = String.fromCharCode(chars[i] - 0x1f1e6 + 65, chars[i + 1] - 0x1f1e6 + 65);
-			const r = byCode.get(code) || table.find((x) => x.codes?.includes(code));
+			const r = table.find((x) => x.codes?.includes(code)) || byCode.get(code);
 			if (r && Boolean(r.last) === last) return r.code;
 			i++;
 		}
