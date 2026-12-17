@@ -241,6 +241,8 @@ func run(ctx context.Context, store *sub.Store, method string, in input, f sub.F
 			}
 			return nil, nil, e
 		}
+		// Every fetch of a subscription, changed or not, brings the rules branch's region table.
+		f.RefreshRegions(ctx)
 		c.Notices = append(c.Notices, nodeAvailability(ctx, c.Profile.Summary().Nodes)...)
 		changes := []string{}
 		if c.Decision == "ready" && !c.Unchanged() {

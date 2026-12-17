@@ -4,33 +4,90 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/router"
+	"github.com/openweir/subconv/regions"
 )
 
-func TestReadTrace(t *testing.T) {
-	for _, tt := range []struct {
-		name, body string
-		ok         bool
-		want       router.Exit
-	}{
-		{"good", "fl=12f1\nh=www.cloudflare.com\nip=203.0.113.8\nts=1765250000.1\nloc=hk\ntls=TLSv1.3\n", true, router.Exit{IP: "203.0.113.8", Country: "HK"}},
-		{"crlf ipv6", "ip=2001:db8::8\r\nloc=US\r\n", true, router.Exit{IP: "2001:db8::8", Country: "US"}},
-		{"missing ip", "fl=12f1\nloc=HK\n", false, router.Exit{}},
-		{"bad ip", "ip=203.0.113\nloc=HK\n", false, router.Exit{}},
-		{"unknown country", "ip=203.0.113.8\nloc=XX\n", true, router.Exit{IP: "203.0.113.8"}},
-		{"tor", "ip=203.0.113.8\nloc=T1\n", true, router.Exit{IP: "203.0.113.8"}},
-		{"not a code", "ip=203.0.113.8\nloc=HKG\n", true, router.Exit{IP: "203.0.113.8"}},
-		{"oversized", "ip=203.0.113.8\nloc=HK\n" + strings.Repeat("x", maxTrace), false, router.Exit{}},
-	} {
-		got, ok := readTrace(strings.NewReader(tt.body))
-		if ok != tt.ok || ok && got != tt.want {
-			t.Errorf("%s: %+v %v", tt.name, got, ok)
+// The router's own address: the race starts the next address at once when one fails, and every
+// Stagger while one hangs; the first valid answer wins and stops the rest.
+func TestLocalTraceRace(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	hung := make(chan struct{})
+	c := &http.Client{Transport: providerTransport(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		asked = append(asked, r.URL.String())
+		mu.Unlock()
+		switch r.URL.String() {
+		case exitplace.LocalTraces[0]:
+			return answer(503, "")
+		case exitplace.LocalTraces[1]:
+			<-r.Context().Done()
+			close(hung)
+			return nil, r.Context().Err()
+		}
+		return answer(200, "ip=198.51.100.2\nloc=CN\n")
+	})}
+	start := time.Now()
+	e, ok := localTrace(t.Context(), c)
+	if !ok || e != (exitplace.Exit{IP: "198.51.100.2", Country: "CN"}) {
+		t.Fatal(e, ok)
+	}
+	if waited := time.Since(start); waited < exitplace.Stagger {
+		t.Fatalf("the third address started after %v", waited)
+	}
+	select {
+	case <-hung:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the hanging request was not stopped")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(asked, exitplace.LocalTraces[:3]) {
+		t.Fatal(asked)
+	}
+}
+
+func TestLocalTraceFailsWhenNoAddressAnswers(t *testing.T) {
+	var asked atomic.Int32
+	c := &http.Client{Transport: providerTransport(func(r *http.Request) (*http.Response, error) {
+		asked.Add(1)
+		return answer(200, "ip=198.51.100.2\nloc=XX\n")
+	})}
+	if e, ok := localTrace(t.Context(), c); ok {
+		t.Fatal(e)
+	}
+	if asked.Load() != int32(len(exitplace.LocalTraces)) {
+		t.Fatal(asked.Load())
+	}
+}
+
+// Through a node, the second address is asked only when the first gives no country of the table.
+func TestNodeTraceFallsBackOnAnUnknownCountry(t *testing.T) {
+	for _, first := range []string{"ip=203.0.113.7\nloc=QQ\n", "ip=203.0.113.7\nloc=T1\n", ""} {
+		var asked []string
+		c := &http.Client{Transport: providerTransport(func(r *http.Request) (*http.Response, error) {
+			asked = append(asked, r.URL.String())
+			if r.URL.String() == exitplace.NodeTraces[0] {
+				if first == "" {
+					return answer(502, "")
+				}
+				return answer(200, first)
+			}
+			return answer(200, "ip=203.0.113.8\nloc=JP\n")
+		})}
+		table := regions.Default()
+		e, ok := traces(t.Context(), c, exitplace.NodeTraces[:], time.Second, func(e exitplace.Exit) bool { return exitplace.Placeable(table, e.Country) })
+		if !ok || e.Country != "JP" || !slices.Equal(asked, exitplace.NodeTraces[:]) {
+			t.Fatal(first, e, ok, asked)
 		}
 	}
 }
@@ -169,8 +226,8 @@ func TestStatusReportsTheExitOfTheWayOut(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			paths = append(paths, path)
-			if r.URL.String() != exitTrace {
-				t.Error(r.URL)
+			if want := map[string][]string{"direct": {exitplace.LocalTraces[0], exitplace.LocalCityURL("en")}, "proxy": {exitplace.NodeTraces[0]}}[path]; !slices.Contains(want, r.URL.String()) {
+				t.Error(path, r.URL)
 			}
 			return answer(200, body())
 		})

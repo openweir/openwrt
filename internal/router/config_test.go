@@ -3,6 +3,7 @@ package router
 import (
 	"encoding/json"
 	"errors"
+	"github.com/openweir/openwrt/internal/control"
 	"github.com/openweir/openwrt/internal/kernel"
 	"github.com/openweir/openwrt/internal/subscription"
 	"go.yaml.in/yaml/v3"
@@ -136,7 +137,7 @@ func TestProbeConfigurationPreservesTargetsAndPolicy(t *testing.T) {
 	if !slices.ContainsFunc(cfg.Proxies, func(p struct{ Name, Type string }) bool { return p.Name == node.ID && p.Type == "nowhere" }) {
 		t.Fatal("unchecked node omitted")
 	}
-	if len(cfg.Groups) != 1 || cfg.Groups[0].Name != group || !slices.Equal(cfg.Groups[0].Proxies, members) || cfg.Groups[0].Default != node.ID {
+	if len(cfg.Groups) != 1+len(control.ExitProbes) || cfg.Groups[0].Name != group || !slices.Equal(cfg.Groups[0].Proxies, members) || cfg.Groups[0].Default != node.ID {
 		t.Fatal("lost selector or saved choice", cfg.Groups)
 	}
 	if !slices.Contains(cfg.Rules, "SRC-IP-CIDR,192.168.3.4/32,"+group) || !slices.Contains(cfg.Rules, "DOMAIN-SUFFIX,test.invalid,"+group) {
@@ -171,7 +172,7 @@ func TestRejectSelectableInImportedPolicyGroup(t *testing.T) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Groups) != 2 || !slices.Equal(cfg.Groups[0].Proxies, []string{"REJECT", p.Nodes[0].ID, "DIRECT"}) || cfg.Groups[1].Type != "url-test" || cfg.Groups[1].Interval != 600 {
+	if len(cfg.Groups) != 2+len(control.ExitProbes) || !slices.Equal(cfg.Groups[0].Proxies, []string{"REJECT", p.Nodes[0].ID, "DIRECT"}) || cfg.Groups[1].Type != "url-test" || cfg.Groups[1].Interval != 600 {
 		t.Fatal("lost native group selection or interval", cfg.Groups)
 	}
 }

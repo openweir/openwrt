@@ -9,7 +9,7 @@
 - 支持服务商账户（密码、邮箱验证码或两步验证登录，可看套餐、用量、续费和设备）、订阅链接、本地文件和粘贴的分享链接，常见格式（Clash、sing-box、Surge、Quantumult X、分享链接等）都由 [subconv](https://github.com/openweir/subconv) 统一转换
 - 订阅只提供节点，可以多份一起用；分流按方案：默认方案用内置分流模板（来自 dler-io/Rules，每日更新，校验后才用），也可以用订阅自带的或自己的
 - 智能分流或全局代理，可按设备分流，节点失联自动切换
-- 自己的方案：规则和策略组（手选、按名称，按节点名称自动生成地区组），经 Cloudflare WARP 或 VPN Gate 的链式出口，以及作为规则去向的 Tailscale、ZeroTier、EasyTier 组网
+- 自己的方案：规则和策略组（手选、按名称，按节点的实际出口地区、否则按名称自动生成地区组），经 Cloudflare WARP 或 VPN Gate 的链式出口，以及作为规则去向的 Tailscale、ZeroTier、EasyTier 组网
 - 全局或单个订阅的 YAML 覆写，保存前由内核检查
 - 设置、订阅、方案和覆写可以备份到文件，恢复时合并或替换
 - 每台设备的当天流量，代理和直连都算在内
@@ -69,7 +69,9 @@ apk add --no-network --allow-untrusted ./luci-app-openweir-*.apk  # 25.12+
 
 **用的是谁的规则？** 「规则」页正在使用的方案。默认方案跟随内置分流模板，改过之后可以「恢复默认」。订阅自带的规则在那里是一套只读方案，可以直接用，也可以复制一份再改。换订阅不换方案，策略组按名称重新匹配新节点。
 
-**首页会访问哪些地址？** 为了显示出口 IP 和所在地区，会请求 `www.cloudflare.com/cdn-cgi/trace`：已连接时经代理，未连接时直连；最多两分钟一次，而且只在打开 OpenWeir 页面时。地图在本地绘制，地区的国旗从 jsDelivr 加载。
+**首页会访问哪些地址？** 为了显示出口 IP、所在地区和城市，会请求 Cloudflare 的 trace，最多两分钟一次，而且只在打开 OpenWeir 页面时。已连接时经代理请求 `http://cp.cloudflare.com/cdn-cgi/trace`（失败再请求 `http://openweir.org/cdn-cgi/trace`），Cloudflare 看到的是当前节点的出口 IP。未连接时直连请求 `https://1.1.1.1/cdn-cgi/trace`、`https://1.0.0.1/…`、`https://[2606:4700:4700::1111]/…`、`https://[2606:4700:4700::1001]/…`、`https://openweir.org/…` 和 `https://www.openweir.org/…`，每隔四分之一秒多发一个，先答的为准，Cloudflare 看到的是路由器自己的 IP；同时直连 `http://ip-api.com/json/` 查路由器自己所在的城市，这是 ip-api.com 唯一一次看到这个 IP。地图在本地绘制，地区的国旗从 jsDelivr 加载。
+
+**节点按什么分地区？** 先看节点流量实际从哪里出去，否则看节点名称。路由器经节点本身请求 `http://cp.cloudflare.com/cdn-cgi/trace`（失败再请求 `http://openweir.org/cdn-cgi/trace`），Cloudflare 只看到这个节点的出口 IP：名称看不出地区的节点在测速有结果后、订阅更新后各查一次，连接或切换时查正在使用的节点。这些出口 IP 所在的城市向 `http://ip-api.com`（`/batch` 和 `/json/`）查询，一律经节点发出，从不直连，ip-api.com 看到的是出口 IP，而不是路由器的。节点列表不会发往任何地方，也不会下载 GeoIP 数据库；查到的结果只留在路由器上，节点删除后一并删除，一周后再查一次。
 
 **下载从哪里来？** 放在 GitHub 上的内容（内核、地理数据、大陆列表、分流模板和它的地区表、服务商列表、插件更新）按 OpenWeir 各端共用的地址表下载：仓库文件先走 jsDelivr 和它的镜像，再走 GitHub；发行文件先走 GitHub，再走 gh-proxy.com。哪个地址最快就先用哪个，失败了换下一个。每次下载都先校验再使用：核对固定的 SHA-256、发行版摘要或分流模板清单里的哈希；大陆列表则检查内容是否完整可用。
 

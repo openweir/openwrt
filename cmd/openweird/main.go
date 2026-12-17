@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/openweir/openwrt/internal/cnlist"
+	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/router"
 	"github.com/openweir/openwrt/internal/subscription"
 )
@@ -63,6 +64,7 @@ type request struct {
 	Token     string          `json:"token,omitempty"`
 	Args      json.RawMessage `json:"args,omitempty"`
 	Policy    router.Policy   `json:"policy,omitempty"`
+	Lang      string          `json:"lang,omitempty"`
 }
 type job struct {
 	ID     string          `json:"id"`
@@ -81,6 +83,7 @@ type app struct {
 	refreshes       refreshWork
 	tests           probeSet
 	exits           exitCache
+	places          *placer
 	traces          sync.Mutex
 	m               *router.Manager
 	sys             *router.System
@@ -133,7 +136,12 @@ func serve(ctx context.Context) error {
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	defer stopJobs()
 	s := &app{clockEvents: make(chan struct{}, 1), m: m, sys: sys, usage: router.NewUsage(), ctx: jobsCtx, stopJobs: stopJobs, busy: map[string]bool{}, jobs: map[string]job{}, exits: exitCache{lookup: lookupExit}}
-	m.AfterLoad = s.followRegions
+	s.places = newPlacer(exitplace.Default, s.through)
+	m.AfterLoad = func(ctx context.Context) error {
+		s.places.coreLoaded()
+		return s.followRegions(ctx)
+	}
+	m.Switched = s.places.switched
 	s.journalError = s.loadJobs()
 	// The capture method follows the firewall; store it before the first takeover.
 	router.EnsureMethod(ctx)
@@ -159,6 +167,8 @@ func serve(ctx context.Context) error {
 	go s.schedule(jobsCtx)
 	go s.keepChinaLists(jobsCtx)
 	go s.keepRouting(jobsCtx)
+	go s.passes(jobsCtx)
+	go s.followUse(jobsCtx)
 	countCtx, stopCounting := context.WithCancel(ctx)
 	counting := make(chan struct{})
 	go func() { s.usage.Run(countCtx); close(counting) }()
@@ -263,6 +273,9 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			status.Repair = router.Repairs(status, s.sys.AuditError())
 		}
 		status.Exit = s.exits.read(s.ctx, exitState(status, s.m), time.Now())
+		if s.places != nil {
+			status.Places = s.places.revision.Load()
+		}
 		return status, nil
 	case "groups":
 		return s.m.GroupState(status.Intent.Scope()), nil
@@ -286,7 +299,8 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		events.Viewed()
 		return events.RuleHits(), nil
 	case "regions":
-		return regionsView(), nil
+		s.setLang(r.Lang)
+		return regionsView(s.exitSpots()), nil
 	case "providers":
 		// A job: the list may need several addresses, longer than a page's call waits.
 		return s.runJob("providers", "providers", func(ctx context.Context) (json.RawMessage, error) {
@@ -329,15 +343,22 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			}
 			if selected {
 				s.tests.reset()
+				if s.places != nil {
+					s.places.arm()
+				}
 				return map[string]bool{"accepted": true}, nil
 			}
 		}
 		if r.Source == "" || status.Intent.ReferencesSource(r.Source) {
 			s.tests.reset()
+			if s.places != nil {
+				s.places.arm()
+			}
 		}
 		if p, err := router.Sources().Load(r.Source); err == nil {
 			s.m.PruneChoices(r.Source, p)
 		}
+		s.pruneExits()
 		s.m.Refresh(r.Source)
 		return map[string]bool{"accepted": true}, nil
 	case "exits":

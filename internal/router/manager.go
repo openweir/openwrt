@@ -41,13 +41,16 @@ type Status struct {
 	ChinaLists int64 `json:"china_lists,omitempty"`
 	// Unset until a lookup made in the current connection state succeeded.
 	Exit *Exit `json:"exit,omitempty"`
+	// Changes whenever where a node's traffic leaves changes as the pages show it.
+	Places uint64 `json:"places,omitempty"`
 }
 
-// Exit is the public address and country the household's traffic leaves from; Via is "proxy"
-// through the core or "direct".
+// Exit is the public address, country and city the household's traffic leaves from; Via is
+// "proxy" through the core or "direct".
 type Exit struct {
 	IP      string `json:"ip"`
 	Country string `json:"country,omitempty"`
+	City    string `json:"city,omitempty"`
 	Via     string `json:"via"`
 }
 type Timing struct{ Start, Stop, Heartbeat, Retry time.Duration }
@@ -55,7 +58,10 @@ type Timing struct{ Start, Stop, Heartbeat, Retry time.Duration }
 var DefaultTiming = Timing{180 * time.Second, 15 * time.Second, 2 * time.Second, 30 * time.Second}
 
 type Manager struct {
-	AfterLoad   func(context.Context) error
+	AfterLoad func(context.Context) error
+	// Switched learns that the core applied a choice. It runs with the manager locked, so it
+	// must not wait or call the manager.
+	Switched    func()
 	instance    int64
 	mu          sync.Mutex
 	store       Store

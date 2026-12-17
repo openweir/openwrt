@@ -355,7 +355,7 @@ export async function groupDialog(u, v, id = '') {
 	const several = new Set(all.map(({ s }) => s.source)).size > 1;
 	const regions = new Map();
 	for (const { s, n } of all) {
-		const where = regionOf(n.name);
+		const where = regionOf(n.name, n.id);
 		const key = where?.code || '';
 		if (!regions.has(key)) regions.set(key, { key, where, rows: [] });
 		const choice = {

@@ -1,22 +1,28 @@
 import { locale } from './i18n.js';
 
 // The region table the router places nodes by (subconv's regions, or the newer one the rules
-// branch carried), from loadRegions, and the hosts a region's round flag comes from.
+// branch carried), from loadRegions, the hosts a region's round flag comes from, and where the
+// router saw each node's traffic leave, by node ID.
 let table = [],
 	byCode = new Map(),
 	read = new Map(),
-	flagHosts = [];
+	flagHosts = [],
+	exits = {};
 // The regions proxies usually sit in, for the map's spots.
 export let places = [];
 export async function loadRegions(rpc) {
-	const r = await rpc('regions');
+	const r = await rpc('regions', { lang: locale });
 	table = Array.isArray(r.regions) ? r.regions : [];
 	byCode = new Map(table.map((x) => [x.code, x]));
 	read = new Map();
 	flagHosts = r.flags || [];
+	exits = r.nodes && typeof r.nodes === 'object' ? r.nodes : {};
 	places = table.filter((x) => x.codes?.length).map(place);
 }
 export const flagSources = () => flagHosts;
+// Where a node's traffic was seen leaving: { country, city, lat, lon }, the city and its place
+// only when the router knows them; null while its exit is unknown or in no region of the table.
+export const exitPlace = (id) => (id && Object.hasOwn(exits, id) && byCode.has(exits[id]?.country) ? exits[id] : null);
 // A region's name in the page's language, as Region.Name reads a tag: Chinese by script, other
 // languages by their own key, English where the table has none.
 const nameKey = () => (locale.startsWith('zh') ? locale : locale.split('-')[0]);
@@ -26,11 +32,11 @@ export function region(code) {
 	return r ? place(r) : null;
 }
 
-// Where a node is, from its name, read as subconv's Table.Of reads it: a flag of any region but the
-// last ones (a flag no region's code is counts for the region whose codes hold it); then the longest
-// place name of those regions, never read across the name's spaces, a Latin one standing as a word;
-// then a code like HK standing alone; then the last regions' place names, and last their flags; null
-// when it says none.
+// Where a node is: the region its traffic was seen leaving from, given its ID; else where its name
+// says, read as subconv's Table.Of reads it: a flag of any region but the last ones (a flag no
+// region's code is counts for the region whose codes hold it); then the longest place name of those
+// regions, never read across the name's spaces, a Latin one standing as a word; then a code like HK
+// standing alone; then the last regions' place names, and last their flags; null when it says none.
 const letter = (c, digits) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (digits && c >= 48 && c <= 57);
 function standsAlone(text, code, strict) {
 	if (!code) return false;
@@ -73,7 +79,9 @@ function flag(name, last) {
 	}
 	return '';
 }
-export function regionOf(name) {
+export function regionOf(name, id) {
+	const seen = exitPlace(id);
+	if (seen) return region(seen.country);
 	const raw = String(name || '');
 	if (!read.has(raw)) {
 		const text = lower(raw).split(/\s+/).filter(Boolean).join(' ');

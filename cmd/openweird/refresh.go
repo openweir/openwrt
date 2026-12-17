@@ -132,7 +132,20 @@ func (s *app) runRefresh(body json.RawMessage, scheduled bool) (any, error) {
 				return nil, ctx.Err()
 			}
 		}
-		return child(ctx, "openweir-subscription", []string{"refresh"}, body)
+		// The helper also brings the rules branch's region table, which places the nodes.
+		table := subscription.Regions()
+		out, err := child(ctx, "openweir-subscription", []string{"refresh"}, body)
+		if s.tableChanged(table) {
+			s.m.Refresh("")
+		}
+		// A subscription read, changed or not, has its nodes' exits probed again once stale.
+		var done struct {
+			OK bool `json:"ok"`
+		}
+		if err == nil && json.Unmarshal(out, &done) == nil && done.OK && s.places != nil && s.m.Status().Intent.ReferencesSource(args.Source) {
+			s.places.arm()
+		}
+		return out, err
 	})
 	if err != nil {
 		release()

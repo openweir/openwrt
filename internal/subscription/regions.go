@@ -46,22 +46,43 @@ func Regions() *regions.Table {
 	return t
 }
 
+// RefreshRegions keeps the region table of the rules branch's latest version, after every fetch
+// of a subscription. It reports whether the router's table changed.
+func (f Fetcher) RefreshRegions(ctx context.Context) bool {
+	if len(TemplateHosts) == 0 {
+		return false
+	}
+	b := f.branch(ctx)
+	defer b.close()
+	regionCtx, cancel := context.WithDeadline(ctx, b.transport.until())
+	defer cancel()
+	return refreshRegions(regionCtx, b.Client)
+}
+
 // refreshRegions keeps the region table of the branch's latest version, when it lists one that
-// parses and differs from the router's.
-func refreshRegions(ctx context.Context, client *rules.Client) {
+// parses and differs from the router's. The manifest says whether it does: an unchanged table
+// is not downloaded. It reports whether the router's table changed.
+func refreshRegions(ctx context.Context, client *rules.Client) bool {
 	snap, err := client.Latest(ctx)
 	if err != nil {
-		return
+		return false
+	}
+	listed, ok := snap.Manifest.File(rules.RegionsPath)
+	if !ok {
+		return false
+	}
+	if current, err := os.ReadFile(RegionsFile); err == nil && listed.Matches(current) {
+		return false
 	}
 	data, err := snap.Fetch(ctx, rules.RegionsPath)
 	if err != nil {
-		return
+		return false
 	}
 	if _, err := regions.Parse(data); err != nil {
-		return
+		return false
 	}
 	if current, err := os.ReadFile(RegionsFile); err == nil && bytes.Equal(current, data) {
-		return
+		return false
 	}
-	_ = atomicfile.WriteFile(RegionsFile, data, 0o644, ".regions-*")
+	return atomicfile.WriteFile(RegionsFile, data, 0o644, ".regions-*") == nil
 }

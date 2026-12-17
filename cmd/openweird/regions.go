@@ -5,15 +5,17 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/mirror"
 	"github.com/openweir/openwrt/internal/subscription"
 	"github.com/openweir/subconv/mirrors"
 )
 
-// regionsView is the region table the router places nodes by, for the pages to place them the
-// same way, and where the pages get a region's round flag: circle-flags, from the hosts of the
-// repository's files, the one that served the router last first.
-func regionsView() map[string]any {
+// regionsView is the region table the router places nodes by, and where the router learned each
+// node's traffic leaves (nodes, by ID), for the pages to place them the same way; and where the
+// pages get a region's round flag: circle-flags, from the hosts of the repository's files, the
+// one that served the router last first.
+func regionsView(nodes map[string]*exitplace.Spot) map[string]any {
 	var flags []string
 	for _, h := range mirrors.FileHosts("HatScripts/circle-flags", "v2.9.0") {
 		flags = append(flags, h.URL+"/flags/")
@@ -23,5 +25,5 @@ func regionsView() map[string]any {
 			flags = append([]string{flags[i]}, slices.Delete(flags, i, i+1)...)
 		}
 	}
-	return map[string]any{"regions": json.RawMessage(subscription.Regions().JSON()), "flags": flags}
+	return map[string]any{"regions": json.RawMessage(subscription.Regions().JSON()), "flags": flags, "nodes": nodes}
 }

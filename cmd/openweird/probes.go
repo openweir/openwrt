@@ -182,6 +182,11 @@ func (p *probeSet) begin(parent context.Context, source, method string, ids []st
 }
 
 func (p *probeSet) run(ctx context.Context, seq uint64, method string, ids []string, measure func(context.Context, string) probeResult) error {
+	return p.runThen(ctx, seq, method, ids, measure, nil)
+}
+
+// runThen is run, with after called on each result kept before its slot takes the next node.
+func (p *probeSet) runThen(ctx context.Context, seq uint64, method string, ids []string, measure func(context.Context, string) probeResult, after func(context.Context, string, probeResult)) error {
 	queue := make(chan string)
 	var wg sync.WaitGroup
 	for range min(cap(p.slots), len(ids)) {
@@ -195,12 +200,16 @@ func (p *probeSet) run(ctx context.Context, seq uint64, method string, ids []str
 					return
 				}
 				r := measure(ctx, id)
-				<-p.slots
 				p.Lock()
-				if p.seq == seq && ctx.Err() == nil {
+				kept := p.seq == seq && ctx.Err() == nil
+				if kept {
 					p.results[method][id] = r
 				}
 				p.Unlock()
+				if kept && after != nil {
+					after(ctx, id, r)
+				}
+				<-p.slots
 			}
 		}()
 	}
@@ -271,7 +280,18 @@ func (s *app) probes(r request) (any, error) {
 		}
 		client := s.sys.Client()
 		duration := time.Duration(settings.Timeout) * time.Second
-		err = p.run(ctx, seq, method, ids, func(ctx context.Context, id string) probeResult {
+		if s.places != nil {
+			s.places.testing(1)
+			defer s.places.testing(-1)
+			defer s.settle()
+		}
+		// A node that answered and whose name places it nowhere learns its exit in its slot.
+		placeAnswered := func(ctx context.Context, id string, r probeResult) {
+			if r.Latency != nil {
+				s.placeTested(ctx, nodes[id], duration)
+			}
+		}
+		err = p.runThen(ctx, seq, method, ids, func(ctx context.Context, id string) probeResult {
 			if caps.Availability(nodes[id].CapabilityKey()) == "unsupported" {
 				return probeResult{Node: id, Error: "mihomo_protocol_unsupported"}
 			}
@@ -285,7 +305,7 @@ func (s *app) probes(r request) (any, error) {
 				return probeResult{Node: id, Error: "no confirmed measurement"}
 			}
 			return probeResult{Node: id, Latency: &latency}
-		})
+		}, placeAnswered)
 		if err == nil {
 			err = s.followRegions(ctx)
 		}

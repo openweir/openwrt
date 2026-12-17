@@ -731,7 +731,7 @@ export function mount(root, invoke) {
 				const key = JSON.stringify([
 					selectedKernel, source, pool,
 					sources.map((x) => [x.source, x.generation, x.epoch]),
-					status.intent.policy?.plan_id, status.intent.policy?.plans,
+					status.intent.policy?.plan_id, status.intent.policy?.plans, status.places,
 				]);
 				if (catalogKey !== key) {
 					catalogKey = key;
@@ -785,15 +785,21 @@ export function mount(root, invoke) {
 				const st = await rpc('status');
 				if (controller.signal.aborted) return;
 				each?.(st);
-				if (st.phase !== status.phase || settings(st.saved) !== settings(status.saved) || String(st.repair || '') !== String(status.repair || '')) {
-					if (!root.querySelector('dialog[open]')) await render();
+				// Where nodes' traffic leaves changed: the regions are read again, and place the nodes.
+				const placed = st.places !== status.places;
+				if (placed || st.phase !== status.phase || settings(st.saved) !== settings(status.saved) || String(st.repair || '') !== String(status.repair || '')) {
+					if (!root.querySelector('dialog[open]')) {
+						if (placed) regionsRequest = null;
+						await render();
+					}
 					return;
 				}
 				status.saved.revision = st.saved.revision;
 				status.saved.choices = st.saved.choices;
 				await steady?.(st);
 			}, interval);
-			// The pages place nodes by the router's region table: read once, again after a failure.
+			// The pages place nodes by the router's region table and the exits it saw: read once, again
+			// after a failure or a change of the exits.
 			await (regionsRequest ||= loadRegions(rpc).catch(() => (regionsRequest = null)));
 			if (controller.signal.aborted) return;
 			const content = await views[page][1](ui);

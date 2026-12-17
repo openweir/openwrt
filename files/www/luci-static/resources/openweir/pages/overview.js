@@ -1,5 +1,5 @@
 import { h, fill, icon, bytes, segment, modeNames, say, hush, attach, diagnosticMessage } from '../dom.js';
-import { places, region, regionOf } from '../regions.js';
+import { exitPlace, places, region, regionOf } from '../regions.js';
 import { dragged, worldMap } from '../map.js';
 import { installLatest, kernelSummary, watchKernel } from './versions.js';
 import { onboarding } from './sources.js';
@@ -195,7 +195,7 @@ export async function overview(ui) {
 					? t('已接管流量，确认中 {n} 秒', { n: Math.max(1, Math.ceil((confirmEnd - now) / 1000)) })
 					: dotted(t('正在启动代理服务'), node?.name)];
 			case 'off':
-				return [dotted(t('本机 IP {ip}', { ip: ip('direct') }), t('全屋流量直连'))];
+				return [dotted(t('本机 IP {ip}', { ip: ip('direct') }), exit?.via === 'direct' && exit.city, t('全屋流量直连'))];
 			case 'empty':
 				return [dotted(t('全屋流量直连'), !devices.unavailable && t('{n} 台局域网设备', { n: devices.items.length }))];
 			case 'kernel':
@@ -307,14 +307,16 @@ export async function overview(ui) {
 	const world = worldMap();
 	const nodeCount = new Map();
 	for (const n of cat.nodes) {
-		const r = regionOf(n.name);
+		const r = regionOf(n.name, n.id);
 		if (r?.lon != null) nodeCount.set(r.code, (nodeCount.get(r.code) || 0) + 1);
 	}
 	const label = (r, ...more) => dotted(r.name, nodeCount.get(r.code) && t('{n} 个节点', { n: nodeCount.get(r.code) }), ...more).join('');
 	const shown = () => {
-		const exitPlace = region(exit?.country);
-		const nodePlace = regionOf(byId.get(nodeId)?.name);
-		const place = (look === 'off' || state() === 'empty' || state() === 'kernel' ? exitPlace : nodePlace || exitPlace) || null;
+		const ownPlace = region(exit?.country);
+		// A node is drawn at the city its traffic was seen leaving from, when the router knows it.
+		const nodeRegion = regionOf(byId.get(nodeId)?.name, nodeId), seen = exitPlace(nodeId);
+		const nodePlace = nodeRegion && seen?.lat != null && seen.lon != null ? { ...nodeRegion, lat: seen.lat, lon: seen.lon, city: seen.city } : nodeRegion;
+		const place = (look === 'off' || state() === 'empty' || state() === 'kernel' ? ownPlace : nodePlace || ownPlace) || null;
 		return place?.lon != null ? place : null;
 	};
 	const hongKong = { lon: 114.17, lat: 22.32 };
@@ -334,7 +336,7 @@ export async function overview(ui) {
 			center: pan || place || hongKong,
 			...layout,
 			at: [(lead + (width - lead) * layout.at[0]) / width, layout.at[1]],
-			mark: place && { ...place, tone, label: label(place, t('当前出口')) },
+			mark: place && { ...place, tone, label: label(place, place.city, t('当前出口')) },
 			places: places.filter((r) => nodeCount.has(r.code) && r.code !== place?.code).map((r) => ({ ...r, label: label(r) })),
 			spots: places.filter((r) => !nodeCount.has(r.code) && r.code !== place?.code).map((r) => ({ ...r, label: r.name })),
 		});
@@ -448,7 +450,7 @@ export async function overview(ui) {
 		each: (st) => st.phase === ui.status.phase && confirming(st),
 		async steady(st) {
 			// The exit is looked up in the background; once known it moves the place on the map.
-			const moved = (st.exit?.country || '') !== (exit?.country || '');
+			const moved = (st.exit?.country || '') !== (exit?.country || '') || (st.exit?.city || '') !== (exit?.city || '');
 			exit = st.exit || null;
 			if (moved) drawMap();
 			if (running) {

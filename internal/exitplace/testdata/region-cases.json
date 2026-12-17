@@ -1,0 +1,129 @@
+{
+  "names": [
+    { "name": "🇭🇰 香港 01", "region": "HK" },
+    { "name": "HongKong", "region": "HK" },
+    { "name": "CN2 GIA 香港", "region": "HK" },
+    { "name": "日本东京 02", "region": "JP" },
+    { "name": "JP-Tokyo", "region": "JP" },
+    { "name": "USA 01", "region": "US" },
+    { "name": "🇺🇲 美西 02", "region": "US" },
+    { "name": "UK 01", "region": "GB" },
+    { "name": "Singapore Premium", "region": "SG" },
+    { "name": "台湾 01", "region": "TW" },
+    { "name": "南韓 01", "region": "KR" },
+    { "name": "🇰🇪 Nairobi", "region": "KE" },
+    { "name": "İstanbul", "region": "TR" },
+    { "name": "CN 01", "region": "CN" },
+    { "name": "CN2 GIA", "region": "ZZ" },
+    { "name": "Premium 100GB", "region": "ZZ" },
+    { "name": "Mars 1", "region": "ZZ" }
+  ],
+  "keys": [
+    { "protocol": "ss", "server": "203.0.113.7", "port": 8388, "key": "ss://203.0.113.7:8388" },
+    { "protocol": "vmess", "server": "2001:db8::1", "port": 443, "key": "vmess://[2001:db8::1]:443" },
+    { "protocol": "Trojan", "server": "Node.Example.COM.", "port": 443, "key": "trojan://node.example.com:443" }
+  ],
+  "traces": [
+    {
+      "status": 200,
+      "body": "fl=29f123\nh=cp.cloudflare.com\nip=203.0.113.7\nts=1765950000.123\nvisit_scheme=http\nuag=OpenWeir\ncolo=NRT\nsliver=none\nhttp=http/1.1\nloc=JP\ntls=off\nsni=off\nwarp=off\ngateway=off\nrbi=off\nkex=none\n",
+      "exit": { "ip": "203.0.113.7", "country": "JP" }
+    },
+    { "status": 200, "body": "ip=2001:db8::5\r\nloc=US\r\n", "exit": { "ip": "2001:db8::5", "country": "US" } },
+    { "status": 200, "body": "ip=203.0.113.8\nloc=XX\n", "exit": null },
+    { "status": 200, "body": "ip=203.0.113.9\nloc=T1\n", "exit": null },
+    { "status": 200, "body": "ip=203.0.113.10\nloc=jp\n", "exit": null },
+    { "status": 200, "body": "loc=JP\n", "exit": null },
+    { "status": 200, "body": "ip=not-an-address\nloc=JP\n", "exit": null },
+    { "status": 200, "body": "<html><body>blocked</body></html>", "exit": null },
+    { "status": 403, "body": "ip=203.0.113.11\nloc=JP\n", "exit": null }
+  ],
+  "cities": [
+    {
+      "body": "{\"status\":\"success\",\"countryCode\":\"JP\",\"city\":\"Tokyo\",\"lat\":35.6893,\"lon\":139.6899,\"query\":\"203.0.113.7\"}",
+      "city": { "ip": "203.0.113.7", "country": "JP", "city": "Tokyo", "lat": 35.6893, "lon": 139.6899 }
+    },
+    {
+      "body": "{\"status\":\"success\",\"countryCode\":\"US\",\"city\":\"\",\"lat\":37.751,\"lon\":-97.822,\"query\":\"203.0.113.9\"}",
+      "city": null
+    },
+    { "body": "{\"status\":\"fail\",\"message\":\"private range\",\"query\":\"10.0.0.1\"}", "city": null },
+    {
+      "body": "{\"status\":\"success\",\"countryCode\":\"JP\",\"city\":\"Tokyo\",\"lat\":135.0,\"lon\":139.6899,\"query\":\"203.0.113.7\"}",
+      "city": null
+    }
+  ],
+  "batch": {
+    "ips": ["203.0.113.7", "2001:db8::5", "10.0.0.1"],
+    "request": "[\"203.0.113.7\",\"2001:db8::5\",\"10.0.0.1\"]",
+    "body": "[{\"status\":\"success\",\"countryCode\":\"JP\",\"city\":\"東京\",\"lat\":35.6893,\"lon\":139.6899,\"query\":\"203.0.113.7\"},{\"status\":\"success\",\"countryCode\":\"US\",\"city\":\"Ashburn\",\"lat\":39.03,\"lon\":-77.5,\"query\":\"2001:db8::5\"},{\"status\":\"fail\",\"message\":\"private range\",\"query\":\"10.0.0.1\"}]",
+    "cities": [
+      { "ip": "203.0.113.7", "country": "JP", "city": "東京", "lat": 35.6893, "lon": 139.6899 },
+      { "ip": "2001:db8::5", "country": "US", "city": "Ashburn", "lat": 39.03, "lon": -77.5 }
+    ]
+  },
+  "urls": {
+    "lang": "zh-CN",
+    "batch": "http://ip-api.com/batch?fields=status,countryCode,city,lat,lon,query&lang=zh-CN",
+    "single": "http://ip-api.com/json/203.0.113.7?fields=status,countryCode,city,lat,lon,query&lang=zh-CN",
+    "local": "http://ip-api.com/json/?fields=status,countryCode,city,lat,lon,query&lang=zh-CN"
+  },
+  "langs": [
+    { "tag": "zh-CN", "lang": "zh-CN" },
+    { "tag": "zh-Hant-TW", "lang": "zh-CN" },
+    { "tag": "en-US", "lang": "en" },
+    { "tag": "ja", "lang": "ja" },
+    { "tag": "pt-BR", "lang": "pt-BR" },
+    { "tag": "pt", "lang": "pt-BR" },
+    { "tag": "de-DE", "lang": "de" },
+    { "tag": "fr", "lang": "fr" },
+    { "tag": "es-ES", "lang": "es" },
+    { "tag": "ru", "lang": "ru" },
+    { "tag": "ko-KR", "lang": "en" },
+    { "tag": "it", "lang": "en" }
+  ],
+  "limits": [
+    { "status": 429, "headers": { "X-Ttl": "42", "X-Rl": "0" }, "wait": 42 },
+    { "status": 200, "headers": { "X-Ttl": "30", "X-Rl": "0" }, "wait": 30 },
+    { "status": 200, "headers": { "X-Ttl": "30", "X-Rl": "5" }, "wait": 0 },
+    { "status": 429, "headers": {}, "wait": 60 }
+  ],
+  "regions": [
+    { "name": "Premium 01", "exit": "JP", "age_days": 1, "region": "JP", "probe": false },
+    { "name": "🇺🇸 US 01", "exit": "JP", "age_days": 1, "region": "JP", "probe": false },
+    { "name": "🇺🇸 US 01", "exit": null, "age_days": null, "region": "US", "probe": false },
+    { "name": "Premium 02", "exit": null, "age_days": null, "region": "ZZ", "probe": true },
+    { "name": "Premium 03", "exit": "SG", "age_days": 8, "region": "SG", "probe": true },
+    { "name": "Premium 04", "exit": "ZZ", "age_days": 1, "region": "ZZ", "probe": true },
+    { "name": "Premium 05", "exit": "QQ", "age_days": 1, "region": "ZZ", "probe": true }
+  ],
+  "learned": [
+    { "name": "IEPL 01", "loc": "SG", "region": "SG", "cached": true },
+    { "name": "🇭🇰 香港 01", "loc": "US", "region": "US", "cached": true },
+    { "name": "IEPL 01", "loc": "XX", "region": "ZZ", "cached": false },
+    { "name": "IEPL 01", "loc": "T1", "region": "ZZ", "cached": false },
+    { "name": "IEPL 01", "loc": "QQ", "region": "ZZ", "cached": false },
+    { "name": "IEPL 01", "loc": "ZZ", "region": "ZZ", "cached": false },
+    { "name": "🇭🇰 香港 01", "loc": "XX", "region": "HK", "cached": false },
+    { "name": "🇭🇰 香港 01", "loc": "T1", "region": "HK", "cached": false }
+  ],
+  "places": [
+    {
+      "exit": { "ip": "203.0.113.7", "country": "JP" },
+      "city": { "ip": "203.0.113.7", "country": "JP", "city": "Tokyo", "lat": 35.6893, "lon": 139.6899 },
+      "place": { "country": "JP", "city": "Tokyo", "lat": 35.6893, "lon": 139.6899 }
+    },
+    {
+      "exit": { "ip": "203.0.113.7", "country": "JP" },
+      "city": null,
+      "place": { "country": "JP", "city": null, "lat": null, "lon": null }
+    },
+    {
+      "exit": { "ip": "203.0.113.7", "country": "JP" },
+      "city": { "ip": "203.0.113.7", "country": "KR", "city": "Seoul", "lat": 37.56, "lon": 126.97 },
+      "place": { "country": "JP", "city": null, "lat": null, "lon": null }
+    },
+    { "exit": null, "city": null, "place": null },
+    { "exit": { "ip": "203.0.113.7", "country": "T1" }, "city": null, "place": null }
+  ]
+}

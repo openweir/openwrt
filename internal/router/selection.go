@@ -207,6 +207,9 @@ func (m *Manager) applyChoice(source, group, key string, lane choiceLane) {
 			r.Error = ""
 			m.groups[key] = r
 			m.acknowledgeChoices(source)
+			if m.Switched != nil {
+				m.Switched()
+			}
 			return
 		}
 		r.Error = "local core did not confirm the selection"

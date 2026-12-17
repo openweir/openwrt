@@ -770,6 +770,13 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 	if !targets[end] && targets[fallback] {
 		end = fallback
 	}
+	// Where a node's traffic leaves is asked through a loopback listener whose hidden selector
+	// the daemon points at the node, past the rules. Last, so that the core lists the plan's
+	// groups first.
+	for _, probe := range control.ExitProbes {
+		groups = append(groups, obj{"type": "select", "name": probe.Group, "proxies": slices.Clone(nodes), "hidden": true})
+		listeners = append(listeners, obj{"name": strings.TrimPrefix(probe.Group, "@"), "type": "http", "listen": "127.0.0.1", "port": probe.Port, "proxy": probe.Group})
+	}
 	config["proxy-groups"] = groups
 	var rules []string
 	emit := func(kind string, index int, lines ...string) {
@@ -780,9 +787,7 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			}
 		}
 	}
-	if len(listeners) > 0 {
-		config["listeners"] = listeners
-	}
+	config["listeners"] = listeners
 	for _, prefix := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"} {
 		emit("lan", 0, "IP-CIDR,"+prefix+",DIRECT,no-resolve")
 	}

@@ -33,8 +33,13 @@ func (s *app) keepRouting(ctx context.Context) {
 // checkRouting has the subscription helper fetch the template and its rule sets, and rebuilds
 // the configuration when a new version arrived.
 func (s *app) checkRouting(ctx context.Context) (json.RawMessage, error) {
+	table := subscription.Regions()
 	out, err := child(ctx, "openweir-subscription", []string{"routing"}, []byte("{}"))
+	moved := s.tableChanged(table)
 	if err != nil {
+		if moved {
+			s.m.Refresh("")
+		}
 		return nil, err
 	}
 	var r struct {
@@ -45,9 +50,12 @@ func (s *app) checkRouting(ctx context.Context) (json.RawMessage, error) {
 	}
 	// The helper's answer names why it failed.
 	if json.Unmarshal(out, &r) != nil || !r.OK {
+		if moved {
+			s.m.Refresh("")
+		}
 		return out, errRouting
 	}
-	if r.Data.Updated {
+	if r.Data.Updated || moved {
 		s.m.Refresh("")
 	}
 	return out, nil

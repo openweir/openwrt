@@ -50,7 +50,7 @@ export function groupPanel(ui, cat, net, changed) {
 	const places = new Map();
 	const place = (id) => {
 		if (!id?.startsWith('node:')) return null;
-		if (!places.has(id)) places.set(id, regionOf(label(id)));
+		if (!places.has(id)) places.set(id, regionOf(label(id), id));
 		return places.get(id);
 	};
 	const codeOf = (id) => place(id)?.code || OTHER;

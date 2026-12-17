@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/subscription"
 )
 
@@ -366,11 +367,12 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 		ids[g.ID] = true
 	}
 
-	// A group for each region the pool's nodes are in, by their names, but those hidden.
+	// A group for each region the pool's nodes are in, by their exits or names, but those hidden.
 	var regions []string
 	byRegion := map[string][]string{}
+	table, exits := subscription.Regions(), exitplace.Default.Read()
 	for _, n := range p.Nodes {
-		if code := regionOf(n.Name); code != "" && !slices.Contains(plan.Hidden, code) {
+		if code := regionOf(table, exits, n); code != exitplace.Other && !slices.Contains(plan.Hidden, code) {
 			if byRegion[code] == nil {
 				regions = append(regions, code)
 			}

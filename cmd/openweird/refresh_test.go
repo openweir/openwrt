@@ -7,21 +7,31 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"testing/iotest"
 	"time"
 
+	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/router"
 	"github.com/openweir/openwrt/internal/subscription"
 	"github.com/openweir/openwrt/internal/tlsdiag"
 )
 
-// The tests stay off the network: no subscription fetches subconv's routing template.
+// The tests stay off the network: no subscription fetches subconv's routing template. What the
+// daemon learns of nodes' exits stays in a directory of the tests' own.
 func TestMain(m *testing.M) {
 	subscription.TemplateHosts = nil
-	os.Exit(m.Run())
+	dir, err := os.MkdirTemp("", "openweird-exits-")
+	if err != nil {
+		panic(err)
+	}
+	exitplace.Default = exitplace.Open(filepath.Join(dir, "exits.json"))
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // Saved selections reach the refresh apart from the references it must keep, so that a

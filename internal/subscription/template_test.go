@@ -132,6 +132,23 @@ func TestRoutingRefreshKeepsTheBranchRegions(t *testing.T) {
 	}
 }
 
+// After every fetch of a subscription the router keeps the branch's region table; an unchanged
+// table costs the manifest alone.
+func TestSubscriptionFetchRefreshesTheRegions(t *testing.T) {
+	b := serveBranch(t, 42)
+	b.regions = strings.Replace(string(regions.JSON()), `"words":["香港"`, `"words":["atlantis","香港"`, 1)
+	if !b.fetcher().RefreshRegions(t.Context()) || Regions().Of("Atlantis 01") != "HK" {
+		t.Fatal("the branch's table is not kept")
+	}
+	before := b.requests.Load()
+	if b.fetcher().RefreshRegions(t.Context()) {
+		t.Fatal("an unchanged table changed")
+	}
+	if got := b.requests.Load() - before; got != 1 {
+		t.Fatalf("an unchanged table took %d requests", got)
+	}
+}
+
 // shipRouting points the router at fresh directories, with the package's copy at version.
 func shipRouting(t *testing.T, version int64) {
 	t.Helper()

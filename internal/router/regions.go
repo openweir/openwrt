@@ -3,12 +3,17 @@ package router
 import (
 	"errors"
 
+	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/subscription"
+	"github.com/openweir/subconv/regions"
 )
 
-// regionOf is the region a node's name says it is in, by the table the router places nodes by
-// (subscription.Regions), as the pages read it; empty when the name says none.
-func regionOf(name string) string { return subscription.Regions().Of(name) }
+// regionOf is the region a node is in, by the table the router places nodes by
+// (subscription.Regions), as the pages read it: where its traffic was seen to leave, else what
+// its name says, else exitplace.Other.
+func regionOf(t *regions.Table, c *exitplace.Cache, n subscription.Node) string {
+	return c.Region(t, exitplace.NodeKey(n), n.Name)
+}
 
 func fastest(p subscription.Profile, group, region string, delays map[string]uint64) string {
 	all := group == Global || group == Local && p.Local
@@ -23,17 +28,13 @@ func fastest(p subscription.Profile, group, region string, delays map[string]uin
 			}
 		}
 	}
-	table := subscription.Regions()
+	table, exits := subscription.Regions(), exitplace.Default.Read()
 	best := ""
 	for _, n := range p.Nodes {
 		if !all && !members[n.ID] {
 			continue
 		}
-		code := table.Of(n.Name)
-		if code == "" {
-			code = "ZZ"
-		}
-		if code != region {
+		if regionOf(table, exits, n) != region {
 			continue
 		}
 		d, measured := delays[n.ID]

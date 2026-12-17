@@ -338,7 +338,7 @@ func (c *collector) ports(proc string) {
 			if len(f) > 9 && c.own.sockets[f[9]] {
 				continue
 			}
-			if n >= 19761 && n <= 19764 && (strings.HasPrefix(proto, "tcp") || n == 19762 || n == 19764) {
+			if n >= 19761 && n <= 19766 && (strings.HasPrefix(proto, "tcp") || n == 19762 || n == 19764) {
 				c.add("listener", proto+"/"+strconv.FormatInt(n, 10), "")
 			}
 		}

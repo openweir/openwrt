@@ -1,26 +1,29 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"maps"
 	"net/http"
-	"net/netip"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/router"
 	"github.com/openweir/openwrt/internal/subscription"
 )
 
 const (
-	exitTrace   = "https://www.cloudflare.com/cdn-cgi/trace"
-	maxTrace    = 4 << 10
 	exitTimeout = 8 * time.Second
 	exitTTL     = 2 * time.Minute
-	exitRetry   = 30 * time.Second
+	exitRetry   = time.Minute
+	// cityTimeout bounds a request to ip-api.com, and maxCities its answer.
+	cityTimeout = 3 * time.Second
+	maxCities   = 64 << 10
 )
 
 // The router's own traffic is not always captured, so a lookup while the core runs goes through
@@ -37,58 +40,187 @@ var (
 	throughCore = subscription.ThroughCore
 )
 
+// lookupExit finds where the household's traffic leaves. While the core runs, Cloudflare's trace
+// through it (exitplace.NodeTraces), with the city the router learned of that address; otherwise
+// the race over Cloudflare's addresses (exitplace.LocalTraces), and alongside it ip-api.com's
+// city of the router's own address.
 func lookupExit(ctx context.Context, proxy bool) (router.Exit, bool) {
-	client, via := exitClient, "direct"
 	if proxy {
-		client, via = throughCore(*exitClient), "proxy"
+		e, ok := traces(ctx, throughCore(*exitClient), exitplace.NodeTraces[:], probeTimeout(router.ReadLatency(ctx)), nil)
+		if !ok {
+			return router.Exit{}, false
+		}
+		out := router.Exit{IP: e.IP, Country: e.Country, Via: "proxy"}
+		if p, ok := exitplace.Default.Read().Places[e.IP]; ok && p.Country == e.Country {
+			out.City = p.City
+		}
+		return out, true
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, exitTrace, nil)
-	if err != nil {
+	cityCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	var city exitplace.City
+	var named bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		city, named = localCity(cityCtx, exitClient, pagesLang(cityCtx))
+	}()
+	e, ok := localTrace(ctx, exitClient)
+	if !ok {
+		stop()
+		<-done
 		return router.Exit{}, false
 	}
-	res, err := client.Do(req)
+	<-done
+	out := router.Exit{IP: e.IP, Country: e.Country, Via: "direct"}
+	if named && city.Country == e.Country {
+		out.City = city.City
+	}
+	return out, true
+}
+
+// send makes one request with c, within timeout (none when 0), its answer cut at limit bytes.
+func send(ctx context.Context, c *http.Client, method, url string, body []byte, timeout time.Duration, limit int64) (int, http.Header, []byte, bool) {
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	var payload io.Reader
+	if body != nil {
+		payload = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, payload)
 	if err != nil {
-		return router.Exit{}, false
+		return 0, nil, nil, false
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		return 0, nil, nil, false
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return router.Exit{}, false
+	data, err := io.ReadAll(io.LimitReader(res.Body, limit))
+	if err != nil {
+		return 0, nil, nil, false
 	}
-	e, ok := readTrace(res.Body)
-	e.Via = via
-	return e, ok
+	return res.StatusCode, res.Header, data, true
 }
 
-// readTrace takes the ip and loc lines of a Cloudflare trace.
-func readTrace(r io.Reader) (router.Exit, bool) {
-	body, err := io.ReadAll(io.LimitReader(r, maxTrace+1))
-	if err != nil || len(body) > maxTrace {
-		return router.Exit{}, false
-	}
-	var e router.Exit
-	for _, line := range strings.Split(string(body), "\n") {
-		key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
-		switch key {
-		case "ip":
-			if a, err := netip.ParseAddr(value); err == nil {
-				e.IP = a.String()
-			}
-		case "loc":
-			e.Country = traceCountry(value)
+// traces asks the trace addresses in turn, each within timeout, until one gives an exit that
+// accept takes (any valid trace without accept).
+func traces(ctx context.Context, c *http.Client, urls []string, timeout time.Duration, accept func(exitplace.Exit) bool) (exitplace.Exit, bool) {
+	for _, u := range urls {
+		status, _, body, ok := send(ctx, c, http.MethodGet, u, nil, timeout, exitplace.MaxTrace)
+		if !ok {
+			continue
+		}
+		if e, ok := exitplace.ParseTrace(status, body); ok && (accept == nil || accept(e)) {
+			return e, true
 		}
 	}
-	return e, e.IP != ""
+	return exitplace.Exit{}, false
 }
 
-// traceCountry is a two-letter country code; Cloudflare's XX (unknown) and T1 (Tor) are none.
-func traceCountry(loc string) string {
-	if len(loc) != 2 || strings.Trim(loc, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") != "" {
-		return ""
+// localTrace races Cloudflare's addresses for the router's own: it starts the first, then the
+// next every exitplace.Stagger, or at once when one fails, until a valid answer comes; that one
+// wins and the others stop.
+func localTrace(ctx context.Context, c *http.Client) (exitplace.Exit, bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		exit exitplace.Exit
+		ok   bool
 	}
-	if loc = strings.ToUpper(loc); loc == "XX" {
-		return ""
+	urls := exitplace.LocalTraces
+	results := make(chan result, len(urls))
+	next := time.NewTimer(0)
+	defer next.Stop()
+	started, running := 0, 0
+	for {
+		select {
+		case <-ctx.Done():
+			return exitplace.Exit{}, false
+		case r := <-results:
+			running--
+			switch {
+			case r.ok:
+				return r.exit, true
+			case started < len(urls):
+				next.Reset(0)
+			case running == 0:
+				return exitplace.Exit{}, false
+			}
+		case <-next.C:
+			if started == len(urls) {
+				continue
+			}
+			u := urls[started]
+			started++
+			running++
+			go func() {
+				status, _, body, ok := send(ctx, c, http.MethodGet, u, nil, 0, exitplace.MaxTrace)
+				e, valid := exitplace.ParseTrace(status, body)
+				results <- result{e, ok && valid}
+			}()
+			if started < len(urls) {
+				next.Reset(exitplace.Stagger)
+			}
+		}
 	}
-	return loc
+}
+
+// localQuiet is until when ip-api.com gets no request for the router's own city.
+var localQuiet struct {
+	sync.Mutex
+	until time.Time
+}
+
+// localCity asks ip-api.com, directly, for the city of the router's own address.
+func localCity(ctx context.Context, c *http.Client, lang string) (exitplace.City, bool) {
+	localQuiet.Lock()
+	quiet := time.Now().Before(localQuiet.until)
+	localQuiet.Unlock()
+	if quiet {
+		return exitplace.City{}, false
+	}
+	status, header, body, ok := send(ctx, c, http.MethodGet, exitplace.LocalCityURL(lang), nil, cityTimeout, maxCities)
+	if !ok {
+		return exitplace.City{}, false
+	}
+	if wait := exitplace.Wait(status, header); wait > 0 {
+		localQuiet.Lock()
+		localQuiet.until = time.Now().Add(wait)
+		localQuiet.Unlock()
+	}
+	if status != http.StatusOK {
+		return exitplace.City{}, false
+	}
+	return exitplace.ParseCity(body)
+}
+
+// pagesLang is the language ip-api.com names cities in: the pages', as they last said, else
+// LuCI's.
+func pagesLang(ctx context.Context) string {
+	if lang := exitplace.Default.Read().Lang; lang != "" {
+		return lang
+	}
+	b, _ := exec.CommandContext(ctx, "uci", "-q", "get", "luci.main.lang").Output()
+	tag := strings.TrimSpace(string(b))
+	if tag == "auto" {
+		tag = ""
+	}
+	return exitplace.Lang(tag)
+}
+
+// probeTimeout is how long a request through a node may take: the latency tests' timeout.
+func probeTimeout(l router.LatencySettings) time.Duration {
+	if l.Timeout < 1 {
+		l.Timeout = router.DefaultLatency().Timeout
+	}
+	return time.Duration(l.Timeout) * time.Second
 }
 
 // exitKey is the connection state an exit was looked up in. While the core runs it includes the

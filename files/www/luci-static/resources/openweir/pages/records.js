@@ -228,7 +228,7 @@ export async function records(ui) {
 	];
 	// A node's exit starts with its region code.
 	const exitCell = (c, text) => {
-		const where = c.outbound?.startsWith('node:') ? regionOf(text) : null;
+		const where = c.outbound?.startsWith('node:') ? regionOf(text, c.outbound) : null;
 		return where ? h('span', { class: 'ow-exit' }, regionBadge(where), h('span', {}, text)) : text;
 	};
 	const typeOf = (v) => (v.result === 'failed' ? 'failed' : v.outbound === '@direct' ? 'direct' : v.outbound === '@reject' ? 'reject' : 'proxy');

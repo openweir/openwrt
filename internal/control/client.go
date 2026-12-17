@@ -19,6 +19,25 @@ import (
 const Address = "127.0.0.1:19761"
 const maxResponse = 8 << 20
 
+// An ExitProbe is a loopback listener whose traffic goes to the node its hidden selector holds,
+// whatever the rules say: how the router asks where a node's traffic leaves.
+type ExitProbe struct {
+	Group string
+	Port  int
+}
+
+// ExitProbes are the core's probe listeners, one for each node probed at once.
+var ExitProbes = [...]ExitProbe{{"@exit-probe-1", 19765}, {"@exit-probe-2", 19766}}
+
+func exitProbe(name string) bool {
+	for _, p := range ExitProbes {
+		if p.Group == name {
+			return true
+		}
+	}
+	return false
+}
+
 type Client struct{ Secret string }
 
 var transport = &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 4, IdleConnTimeout: 30 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -139,7 +158,7 @@ func (c Client) Groups(ctx context.Context) ([]Group, error) {
 	}
 	groups := []Group{}
 	for name, p := range ps {
-		if name == "GLOBAL" {
+		if name == "GLOBAL" || exitProbe(name) {
 			continue
 		}
 		kind := strings.ToLower(p.Type)
@@ -171,6 +190,19 @@ func (c Client) Select(ctx context.Context, group, node string) error {
 		return errors.New("core did not confirm selection")
 	}
 	return nil
+}
+
+// Now returns the member a selector holds.
+func (c Client) Now(ctx context.Context, group string) (string, error) {
+	name, e := segment(group)
+	if e != nil {
+		return "", e
+	}
+	var actual proxy
+	if e = c.call(ctx, "GET", "/proxies/"+name, nil, &actual); e != nil {
+		return "", e
+	}
+	return fromCore(actual.Now), nil
 }
 
 // ReloadPayload replaces the running configuration without recreating
