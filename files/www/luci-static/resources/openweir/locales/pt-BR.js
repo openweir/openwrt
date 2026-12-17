@@ -727,7 +727,7 @@ export default {
 	"当前订阅": "Assinatura atual",
 	"测速": "Teste de velocidade",
 	"正在测速 {done} / {total}": "Testando {done} de {total}",
-	"搜索节点或策略组": "Buscar nós",
+	"搜索国家、城市或节点": "Buscar países, cidades ou nós",
 	"当前内核不支持": "Não compatível com o núcleo atual",
 	"待选择内核后确认": "Confirmado depois que um núcleo for escolhido",
 	"策略组": "Grupo de proxy",

@@ -727,7 +727,7 @@ export default {
 	"当前订阅": "Current subscription",
 	"测速": "Speed test",
 	"正在测速 {done} / {total}": "Testing {done} of {total}",
-	"搜索节点或策略组": "Search nodes",
+	"搜索国家、城市或节点": "Search countries, cities or nodes",
 	"当前内核不支持": "Not supported by the current core",
 	"待选择内核后确认": "Confirmed once a core is chosen",
 	"策略组": "Proxy group",

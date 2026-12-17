@@ -727,7 +727,7 @@ export default {
 	"当前订阅": "Abonnement actuel",
 	"测速": "Test de latence",
 	"正在测速 {done} / {total}": "Test en cours : {done} sur {total}",
-	"搜索节点或策略组": "Rechercher des nœuds",
+	"搜索国家、城市或节点": "Rechercher un pays, une ville ou un nœud",
 	"当前内核不支持": "Non pris en charge par le noyau actuel",
 	"待选择内核后确认": "Confirmé une fois un noyau choisi",
 	"策略组": "Groupe de proxy",

@@ -1,5 +1,5 @@
 import { t, tc } from './i18n.js';
-import { flagSources } from './regions.js';
+import { flagSources, OTHER } from './regions.js';
 // What h and fill draw: lists flattened, with null, undefined, false and '' left out.
 const drawn = (children) => children.flat(Infinity).filter((c) => c != null && c !== false && c !== '');
 export function h(tag, attributes = {}, ...children) {
@@ -134,6 +134,7 @@ export const regionBadge = (place) => place && h('span', { class: 'ow-region', t
 let flagLead = 0;
 export function regionFlag(place) {
 	if (!place) return null;
+	if (place.code === OTHER) return icon('globe', 17, 1.7);
 	const mark = h('span', { class: 'ow-flag', title: place.name, 'aria-hidden': 'true' }, h('span', {}, place.code));
 	const hosts = flagSources();
 	const order = hosts.map((_, i) => (flagLead + i) % hosts.length);

@@ -727,7 +727,7 @@ export default {
 	"当前订阅": "Abbonamento attuale",
 	"测速": "Test di velocità",
 	"正在测速 {done} / {total}": "Test {done} di {total}",
-	"搜索节点或策略组": "Cerca nodi",
+	"搜索国家、城市或节点": "Cerca paesi, città o nodi",
 	"当前内核不支持": "Non supportato dal core attuale",
 	"待选择内核后确认": "Confermato una volta scelto un core",
 	"策略组": "Gruppo di criteri",

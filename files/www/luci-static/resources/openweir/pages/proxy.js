@@ -1,9 +1,8 @@
 import { h, nodeLabel, planExpired, icon, attach, emptyState, regionFlag, latencyTone, protocolNames, providerMark, siteLogo, diagnosticMessage } from '../dom.js';
-import { regionOf } from '../regions.js';
+import { regionOf, OTHER } from '../regions.js';
 import { t } from '../i18n.js';
 
 const kindName = { selector: t('手选'), urltest: t('自动'), loadbalance: t('负载均衡'), fallback: t('故障转移') };
-const OTHER = 'ZZ';
 // The minutes since the last measurement, while it is from today; the router gives seconds.
 function since(at) {
 	const minutes = Math.floor((Date.now() - at * 1000) / 60000);
@@ -210,7 +209,7 @@ export function groupPanel(ui, cat, net, changed) {
 			progress.firstChild.style.width = ((done / total) * 100).toFixed(1) + '%';
 		}
 	}
-	const search = h('input', { type: 'search', placeholder: t('搜索节点或策略组'), 'aria-label': t('搜索节点或策略组'), value: state.query });
+	const search = h('input', { type: 'search', placeholder: t('搜索国家、城市或节点'), 'aria-label': t('搜索国家、城市或节点'), value: state.query });
 	let typing;
 	search.addEventListener('input', () => {
 		state.query = search.value;
@@ -343,8 +342,9 @@ export function groupPanel(ui, cat, net, changed) {
 		return [kindName[g.kind] || g.kind, now ? label(now) : followOf(g) && regionName(followOf(g))].filter(Boolean).join(' · ');
 	};
 	function groupBlock(g) {
+		// A search finds nodes by region, name and protocol, never by a group's name; a group shows
+		// only the nodes it finds.
 		const searching = query() !== '';
-		const found = searching && matches(g.name);
 		const open = searching || state.open.has(g.id);
 		if (!open) state.leads.delete(g.id);
 		else if (!state.leads.has(g.id)) {
@@ -352,9 +352,9 @@ export function groupPanel(ui, cat, net, changed) {
 			state.leads.set(g.id, first?.code || '');
 		}
 		const layout = layoutOf(g, state.leads.get(g.id) || '');
-		const shown = layout.regions.map((r) => ({ r, ids: !searching || found ? r.nodes : r.nodes.filter((id) => matches(r.name + ' ' + label(id) + ' ' + (data.get(id)?.protocol || ''))) }))
+		const shown = layout.regions.map((r) => ({ r, ids: !searching ? r.nodes : r.nodes.filter((id) => matches(r.name + ' ' + label(id) + ' ' + (data.get(id)?.protocol || ''))) }))
 			.filter((x) => x.ids.length);
-		if (searching && !found && !shown.length) return null;
+		if (searching && !shown.length) return null;
 		const end = endOf(g);
 		const toggle = pickRow({
 			key: 'group:' + g.id, cls: 'ow-group-head', lead: grey(open ? 'chevron' : 'right'), name: nodeLabel(g.name), detail: uses(g),
@@ -374,7 +374,7 @@ export function groupPanel(ui, cat, net, changed) {
 			const selector = g.kind === 'selector';
 			const settled = !followOf(g);
 			const rows = [failure(g)];
-			if (!searching || found)
+			if (!searching)
 				for (const id of layout.members) {
 					const chosen = settled && nowOf(g) === id;
 					const tail = route(id).slice(1).at(-1);
@@ -417,7 +417,7 @@ export function groupPanel(ui, cat, net, changed) {
 				if (!searching) tests.push(...ids);
 				for (const id of ids) rows.push(nodeRow(g, r, id));
 			}
-			if (!searching || found)
+			if (!searching)
 				for (const id of layout.exits) {
 					const chosen = settled && nowOf(g) === id;
 					rows.push(pickRow({

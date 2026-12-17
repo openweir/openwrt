@@ -926,7 +926,7 @@ async function checkSteadiness(browser, base) {
 			window.__redraws = 0;
 			new MutationObserver(() => window.__redraws++).observe(document.querySelector('.ow-group-list'), { childList: true });
 		});
-		await panel.getByRole('searchbox', { name: '搜索节点或策略组' }).pressSequentially('香港 0', { delay: 30 });
+		await panel.getByRole('searchbox', { name: '搜索国家、城市或节点' }).pressSequentially('香港 0', { delay: 30 });
 		await page.waitForTimeout(500);
 		assert.ok(await page.evaluate(() => window.__redraws) <= 2, 'typing redraws the panel once it pauses');
 		// The activity filters keep their options through the polls.
@@ -2236,7 +2236,7 @@ try {
 		await page.getByText('直接测试节点服务器，不经过代理。').waitFor();
 		await go(page, '首页');
 		// A region of nodes opens from its row; a search opens them all.
-		const search = panel.getByRole('searchbox', { name: '搜索节点或策略组' });
+		const search = panel.getByRole('searchbox', { name: '搜索国家、城市或节点' });
 		await search.fill('新加坡');
 		await panel.getByRole('button', { name: /新加坡 01/ }).getByText('不支持').waitFor();
 		await search.fill('');
@@ -2261,6 +2261,9 @@ try {
 		// Searching opens the groups that hold a match.
 		await search.fill('日本');
 		await panel.locator('.ow-group.is-open').first().waitFor();
+		// A group's name is not searched, as on the apps: only a node's region, name and protocol.
+		await search.fill(await panel.locator('.ow-group-head strong').first().textContent());
+		await panel.getByText('没有匹配项', { exact: true }).waitFor();
 		await search.fill('');
 		await page.screenshot({ path: path.join(output, 'panel-' + width + '.png'), fullPage: true });
 		// Using another subscription asks first, saying what changes; it can be switched back, so blue.

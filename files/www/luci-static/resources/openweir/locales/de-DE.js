@@ -727,7 +727,7 @@ export default {
 	"当前订阅": "Aktuelles Abo",
 	"测速": "Geschwindigkeitstest",
 	"正在测速 {done} / {total}": "Test {done} von {total}",
-	"搜索节点或策略组": "Knoten suchen",
+	"搜索国家、城市或节点": "Länder, Städte oder Knoten suchen",
 	"当前内核不支持": "Vom aktuellen Kern nicht unterstützt",
 	"待选择内核后确认": "Wird bestätigt, sobald ein Kern gewählt ist",
 	"策略组": "Proxy-Gruppe",

@@ -1,4 +1,4 @@
-import { locale } from './i18n.js';
+import { locale, t } from './i18n.js';
 
 // The region table the router places nodes by (subconv's regions, or the newer one the rules
 // branch carried), from loadRegions, the hosts a region's round flag comes from, and where the
@@ -27,9 +27,11 @@ export const exitPlace = (id) => (id && Object.hasOwn(exits, id) && byCode.has(e
 // languages by their own key, English where the table has none.
 const nameKey = () => (locale.startsWith('zh') ? locale : locale.split('-')[0]);
 const place = (r) => ({ code: r.code, name: r.names?.[nameKey()] || r.names?.en || r.code, lon: r.lon, lat: r.lat });
+// 其他 (ZZ) holds the nodes whose names say no region; the table has no row for it.
+export const OTHER = 'ZZ';
 export function region(code) {
 	const r = byCode.get(code);
-	return r ? place(r) : null;
+	return r ? place(r) : code === OTHER ? { code, name: t('其他') } : null;
 }
 
 // Where a node is: the region its traffic was seen leaving from, given its ID; else where its name
