@@ -844,7 +844,7 @@ async function checkSteadiness(browser, base) {
 			if (item === 'region:true') assert.equal(layout[i + 1], 'node', 'an open region shows nodes');
 		});
 		// The panel has no sort, no + and no group menus: groups are made and edited on 规则.
-		for (const name of ['节点排序', '新建本地策略组', /的操作$/, /^测速 /])
+		for (const name of ['节点排序', '新建本地策略组', /的(更多)?操作$/, /^测速 /])
 			assert.equal(await panel.getByRole('button', { name }).count(), 0, 'no ' + name + ' on the panel');
 		// Two changes made one after another are both kept, the second on the revision the first made.
 		await go(page, '设备');
@@ -1076,13 +1076,13 @@ async function checkInPlace(browser, base) {
 		// A rule saved after a node was picked elsewhere names the revision now current.
 		await page.evaluate(() => { window.model.saved.revision += 3; });
 		await go(page, '规则');
-		// Tab out of a menu goes on from its button: the plan's ⋯ to the tabs after it.
+		// Tab out of a menu goes on from its button: the plan's ⋯ to the rule test after it.
 		await page.locator('.ow-plan-head').getByRole('button', { name: '方案的更多操作' }).focus();
 		await page.keyboard.press('Enter');
 		await page.getByRole('menu').waitFor();
 		await page.keyboard.press('Tab');
 		await page.getByRole('menu').waitFor({ state: 'detached' });
-		assert.match(await page.evaluate(() => document.activeElement.textContent), /^规则 \d+$/, 'Tab leaves a menu for what follows its button');
+		assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), '测试分流', 'Tab leaves a menu for what follows its button');
 		await page.evaluate(() => { window.model.saved.revision += 1; });
 		await page.locator('.ow-page-head').getByRole('button', { name: '添加规则' }).click();
 		const adding = page.getByRole('dialog', { name: '添加规则' });
@@ -1099,7 +1099,7 @@ async function checkInPlace(browser, base) {
 	try {
 		await setup.goto(base + '/#rules');
 		await setup.locator('.ow-rule-row').first().waitFor();
-		await choose(setup, setup.locator('.ow-rule-row').first().getByRole('button', { name: /的操作$/ }), '删除…');
+		await choose(setup, rowMore(setup.locator('.ow-rule-row').first()), '删除…');
 		const asked = setup.locator('dialog[open]');
 		const described = await asked.getAttribute('aria-describedby');
 		assert.ok(described && /无法找回/.test(await setup.locator('#' + described).textContent()), 'a question is described by what it does');
@@ -1421,13 +1421,14 @@ async function checkRegions(browser, base) {
 		const chips = panel.getByRole('radiogroup', { name: '地区' });
 		assert.deepEqual(await chips.getByRole('radio').allTextContents(), ['全部', '香港', '日本', '美国', '新加坡']);
 		assert.equal(await chips.getByRole('radio', { name: '全部' }).getAttribute('aria-checked'), 'true');
-		assert.equal(await panel.locator('.ow-group').count(), 2);
+		// The plan's groups; a region keeps those with its nodes, and only its nodes show.
+		assert.equal(await panel.locator('.ow-group').count(), 8);
 		await chips.getByRole('radio', { name: '日本' }).click();
 		await chips.getByRole('radio', { name: '日本', checked: true }).waitFor();
-		await page.waitForFunction(() => document.querySelectorAll('.ow-panel .ow-group').length === 1);
+		await page.waitForFunction(() => document.querySelectorAll('.ow-panel .ow-group').length === 4);
 		assert.deepEqual(await panel.locator('.ow-node-row strong').allTextContents(), ['日本 02'], 'only the region\'s nodes');
 		await chips.getByRole('radio', { name: '全部' }).click();
-		await page.waitForFunction(() => document.querySelectorAll('.ow-panel .ow-group').length === 2);
+		await page.waitForFunction(() => document.querySelectorAll('.ow-panel .ow-group').length === 8);
 		await page.waitForFunction(() => [...document.querySelectorAll('.ow-panel .ow-region-row .ow-flag')].some((f) => f.classList.contains('is-loaded') && f.querySelector('img').naturalWidth > 0));
 		// The pages read a node's name as the router does (internal/router TestRegionOf).
 		const read = await page.evaluate(async (names) => {
@@ -1666,7 +1667,7 @@ async function checkPlans(browser, base) {
 		await side.getByRole('button', { name: /^默认/ }).click();
 		await head.getByRole('heading', { name: '默认' }).waitFor();
 		await head.getByText(/跟随分流模板/).waitFor();
-		await page.locator('.ow-rule-table').getByText('OpenAI', { exact: true }).waitFor();
+		await page.locator('.ow-rule-table').getByRole('button', { name: /^OpenAI 规则集/ }).waitFor();
 		await page.getByRole('combobox', { name: '其他流量的去向' }).selectOption({ label: 'Proxy' });
 		await page.waitForFunction(() => {
 			const d = window.model.saved.policy.plans.find((p) => p.id === 'default');

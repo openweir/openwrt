@@ -259,7 +259,9 @@ export function fixture(empty = false, preparing = false, state = '') {
 			}
 			for (const ref of g.members || []) if (nodes.some((n) => n.id === ref.node)) add(ref.node);
 			if (g.all || g.filter) {
-				const match = g.filter && new RegExp(g.filter), exclude = g.exclude && new RegExp(g.exclude);
+				// Go's syntax, as the router reads it: a leading (?i) ignores case.
+				const re = (text) => text && new RegExp(text.replace(/^\(\?i\)/, ''), text.startsWith('(?i)') ? 'i' : '');
+				const match = re(g.filter), exclude = re(g.exclude);
 				for (const n of nodes) if ((g.all || match.test(n.name)) && !(exclude && exclude.test(n.name))) add(n.id);
 			}
 			return { id: g.id, name: g.name, kind: g.kind || 'selector', members, ...(g.hidden ? { hidden: true } : {}) };
