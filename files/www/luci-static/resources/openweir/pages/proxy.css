@@ -134,8 +134,7 @@
 	height: 1px;
 	background: var(--ow-hair);
 }
-.ow .ow-region-row + .ow-choice::before,
-.ow .ow-group > .ow-choice.ow-node-row:not(.ow-loose)::before {
+.ow .ow-group > .ow-choice.ow-node-row:not(.ow-lone)::before {
 	content: none;
 }
 .ow .ow-group.ow-global > .ow-choice.ow-node-row:not(:first-child)::before {
@@ -192,10 +191,6 @@
 	width: 14px;
 	color: var(--ow-link);
 }
-.ow .ow-choice.is-dim > :is(.ow-choice-text, .ow-choice-icon) {
-	opacity: 0.6;
-}
-.ow .ow-choice.is-dim > .ow-latency,
 .ow .ow-choice.is-silent > .ow-latency {
 	opacity: 0.6;
 }
@@ -220,15 +215,20 @@
 	padding-left: 0;
 	background: none;
 }
-.ow button.ow-disclose {
+.ow .ow-disclose {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	width: 28px;
 	height: 28px;
 	margin: 0 -4px;
+	color: var(--ow-subtle);
+}
+.ow button.ow-disclose {
 	padding: 0;
 	border-radius: 8px;
 	background: none;
 	box-shadow: none;
-	color: var(--ow-subtle);
 }
 .ow button.ow-disclose:hover {
 	background: var(--ow-fill);

@@ -29,8 +29,8 @@ export function router(cat, net, running) {
 	};
 }
 // The home page's panel of policy groups, as the apps draw it: each group a box that opens in
-// place to its member groups, its regions, the lone node of no region and 直连 / 拦截. A region row
-// chooses the region, its chevron only opens it. net holds what the router said about choices,
+// place to its member groups, its regions and 直连 / 拦截. A region row chooses the region, its
+// chevron only opens it; a region of one node is that node's row. net holds what the router said about choices,
 // latencies and the running groups; changed() tells the home page a choice moved, so the map follows.
 export function groupPanel(ui, cat, net, changed) {
 	const { nodes, groups: allGroups, primary } = cat;
@@ -234,7 +234,7 @@ export function groupPanel(ui, cat, net, changed) {
 		return g.members.every((m) => codeOf(m) === code) ? code : '';
 	};
 	// A group's rows: its member groups, its regions in the order they first come with 其他 last and
-	// the lead region first, a lone node of no region on its own, then 直连 and 拦截.
+	// the lead region first, then 直连 and 拦截.
 	function layoutOf(g, lead) {
 		const members = [], exits = [], rows = new Map();
 		const row = (code, id) => {
@@ -256,25 +256,26 @@ export function groupPanel(ui, cat, net, changed) {
 			if (!r.own) r.nodes = [...data.get(r.via).members];
 		}
 		let regions = [...rows.values()];
-		const other = regions.find((r) => r.code === OTHER && r.own);
-		const loose = other?.nodes.length === 1 ? { row: other, id: other.nodes[0] } : null;
-		if (loose) regions = regions.filter((r) => r !== other);
 		regions = [...regions.filter((r) => r.code !== OTHER), ...regions.filter((r) => r.code === OTHER)];
 		const at = regions.findIndex((r) => r.code === lead && r.code !== OTHER);
 		if (at > 0) regions = [regions[at], ...regions.slice(0, at), ...regions.slice(at + 1)];
-		return { members, regions, loose, exits };
+		return { members, regions, exits };
 	}
 	const regionChosen = (g, r) => (r.via ? !followOf(g) && nowOf(g) === r.via : followOf(g) === r.code);
 	const holdsNow = (g, r) => r.own && !followOf(g) && r.nodes.includes(nowOf(g));
+	// The node of a region of one stands for the region: through its region group when the group
+	// reaches it no other way, and chosen with either. The nodes of a region the group reaches only
+	// through its region group are not listed.
+	const lone = (r) => r.nodes.length === 1;
 	// One row of a box: its icon, name and detail, latency and the check of the one chosen.
-	function pickRow({ key, lead, name, detail, end, chosen, dim, silent, disabled, press, cls = '' }) {
+	function pickRow({ key, lead, name, detail, end, chosen, silent, disabled, press, cls = '' }) {
 		const parts = [
 			h('span', { class: 'ow-choice-icon' }, lead),
 			h('span', { class: 'ow-choice-text' }, h('strong', {}, name), detail && h('small', {}, detail)),
 			end ?? h('span', { class: 'ow-latency' }),
 			h('span', { class: 'ow-choice-check' }, chosen ? icon('check', 14, 2.6) : null),
 		];
-		const c = 'ow-choice ' + cls + (chosen ? ' is-chosen' : '') + (dim ? ' is-dim' : '') + (silent ? ' is-silent' : '');
+		const c = 'ow-choice ' + cls + (chosen ? ' is-chosen' : '') + (silent ? ' is-silent' : '');
 		if (!press) return h('div', { class: c, 'data-focus-key': key }, ...parts);
 		const b = ui.button('', press, c);
 		b.disabled = !!disabled;
@@ -285,15 +286,15 @@ export function groupPanel(ui, cat, net, changed) {
 	}
 	const grey = (name) => icon(name, 17, 1.7);
 	const nodeMark = (id) => regionFlag(place(id)) || grey('globe');
-	function nodeRow(g, r, id, loose = false) {
+	function nodeRow(g, r, id, alone = false) {
 		const node = data.get(id),
-			chosen = r.own && holdsNow(g, r) && nowOf(g) === id;
+			chosen = (alone && regionChosen(g, r)) || (r.own && holdsNow(g, r) && nowOf(g) === id);
 		const unavailable = node?.availability === 'unsupported' ? t('当前内核不支持') : node?.availability === 'unverified' ? t('待选择内核后确认') : '';
 		const detail = pending(id) ? t('测速中') : chosen && applying(g) ? t('正在应用…') : unavailable || protocolNames[node?.protocol] || node?.protocol || '';
 		return pickRow({
-			key: 'node:' + g.id + ':' + id, cls: 'ow-node-row' + (loose ? ' ow-loose' : ''), lead: nodeMark(id), name: label(id), detail, end: latency(id), chosen, dim: !r.own,
+			key: 'node:' + g.id + ':' + id, cls: 'ow-node-row' + (alone ? ' ow-lone' : ''), lead: nodeMark(id), name: label(id), detail, end: latency(id), chosen,
 			silent: !!sample(id)?.error && !pending(id), disabled: node?.availability === 'unsupported',
-			press: g.kind === 'selector' && r.own ? () => !chosen && choose(g, { node: id }) : null,
+			press: g.kind === 'selector' ? () => !chosen && choose(g, r.own ? { node: id } : { via: r.via }) : null,
 		});
 	}
 	function choose(g, choice) {
@@ -353,8 +354,7 @@ export function groupPanel(ui, cat, net, changed) {
 		const layout = layoutOf(g, state.leads.get(g.id) || '');
 		const shown = layout.regions.map((r) => ({ r, ids: !searching || found ? r.nodes : r.nodes.filter((id) => matches(r.name + ' ' + label(id) + ' ' + (data.get(id)?.protocol || ''))) }))
 			.filter((x) => x.ids.length);
-		const loose = layout.loose && (!searching || found || matches(label(layout.loose.id) + ' ' + (data.get(layout.loose.id)?.protocol || ''))) ? layout.loose : null;
-		if (searching && !found && !shown.length && !loose) return null;
+		if (searching && !found && !shown.length) return null;
 		const end = endOf(g);
 		const toggle = pickRow({
 			key: 'group:' + g.id, cls: 'ow-group-head', lead: grey(open ? 'chevron' : 'right'), name: nodeLabel(g.name), detail: uses(g),
@@ -387,18 +387,25 @@ export function groupPanel(ui, cat, net, changed) {
 			const opened = state.regions.get(g.id) || new Map();
 			const tests = [];
 			for (const { r, ids } of shown) {
-				const expanded = searching || (opened.has(r.code) ? opened.get(r.code) : layout.regions.length === 1 || r.code === state.leads.get(g.id));
+				if (lone(r)) {
+					rows.push(nodeRow(g, r, ids[0], true));
+					if (!searching) tests.push(ids[0]);
+					continue;
+				}
+				const expanded = r.own && (searching || (opened.has(r.code) ? opened.get(r.code) : r.code === state.leads.get(g.id)));
 				const chosen = regionChosen(g, r);
 				const best = fastest(ids);
 				const detail = searching ? t('{n} 个结果', { n: ids.length }) : ids.some(pending) ? t('测速中') : chosen && applying(g) ? t('正在应用…') : t('{n} 个节点', { n: ids.length });
-				const disclose = h('button', { type: 'button', class: 'ow-disclose', 'aria-expanded': String(expanded),
-					'aria-label': expanded ? t('收起{region}的节点', { region: r.name }) : t('展开{region}的节点', { region: r.name }), 'data-focus-key': 'region:' + g.id + ':' + r.code }, grey(expanded ? 'chevron' : 'right'));
-				disclose.addEventListener('click', () => {
-					const next = state.regions.get(g.id) || new Map();
-					next.set(r.code, !expanded);
-					state.regions.set(g.id, next);
-					draw();
-				});
+				const disclose = r.own ? h('button', { type: 'button', class: 'ow-disclose', 'aria-expanded': String(expanded),
+					'aria-label': expanded ? t('收起{region}的节点', { region: r.name }) : t('展开{region}的节点', { region: r.name }), 'data-focus-key': 'region:' + g.id + ':' + r.code }, grey(expanded ? 'chevron' : 'right'))
+					: h('span', { class: 'ow-disclose' }, grey('gauge'));
+				if (r.own)
+					disclose.addEventListener('click', () => {
+						const next = state.regions.get(g.id) || new Map();
+						next.set(r.code, !expanded);
+						state.regions.set(g.id, next);
+						draw();
+					});
 				const pick = pickRow({
 					key: 'pick-region:' + g.id + ':' + r.code, lead: null, name: r.name, detail, chosen,
 					end: best ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample(best.id)) }, best.ms + ' ms') : h('span', { class: 'ow-latency ow-muted' }, '—'),
@@ -410,7 +417,6 @@ export function groupPanel(ui, cat, net, changed) {
 				if (!searching) tests.push(...ids);
 				for (const id of ids) rows.push(nodeRow(g, r, id));
 			}
-			if (loose) rows.push(nodeRow(g, loose.row, loose.id, true));
 			if (!searching || found)
 				for (const id of layout.exits) {
 					const chosen = settled && nowOf(g) === id;

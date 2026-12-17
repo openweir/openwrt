@@ -839,7 +839,7 @@ async function checkSteadiness(browser, base) {
 			assert.ok(fit.page <= viewport.height && Math.abs(fit.frame - fit.footer) <= 1, name + ' fills the space between header and footer: ' + JSON.stringify(fit));
 		}
 		// An open region lists all its nodes, the chosen one among them, with no 显示更多; no open region is
-		// left empty.
+		// left empty and a closed one shows none. A region of one node is that node's row.
 		await page.evaluate(() => {
 			const m = window.model;
 			m.controls.addNodes(14);
@@ -851,10 +851,20 @@ async function checkSteadiness(browser, base) {
 		assert.equal(await panel.getByRole('button', { name: /^显示更多/ }).count(), 0, 'no 显示更多 under a region');
 		await panel.getByRole('button', { name: /^香港 10 [^个]/ }).waitFor();
 		const layout = await panel.locator('.ow-group.is-open').first().evaluate((g) => [...g.children].map((el) =>
-			el.classList.contains('ow-region-row') ? 'region:' + el.getAttribute('aria-expanded') : el.classList.contains('ow-node-row') ? 'node' : 'other'));
+			el.classList.contains('ow-region-row') ? 'region:' + el.querySelector('.ow-disclose').getAttribute('aria-expanded')
+				: el.classList.contains('ow-lone') ? 'lone' : el.classList.contains('ow-node-row') ? 'node' : 'other'));
 		layout.forEach((item, i) => {
 			if (item === 'region:true') assert.equal(layout[i + 1], 'node', 'an open region shows nodes');
+			if (item === 'region:false') assert.notEqual(layout[i + 1], 'node', 'a closed region shows none');
 		});
+		assert.ok(layout.includes('region:true') && layout.filter((item) => item === 'lone').length === 3, 'a region of many nodes has its row, one of one node is that node: ' + layout);
+		assert.equal(await panel.getByText('1 个节点', { exact: true }).count(), 0, 'no region row of one node');
+		// Its row chooses the whole region; its chevron only opens and closes it.
+		await panel.getByRole('button', { name: '收起香港的节点' }).first().click();
+		await panel.getByRole('button', { name: /^香港 15 [^个]/ }).waitFor({ state: 'detached' });
+		await panel.getByRole('button', { name: /^香港 15 个节点/ }).first().click();
+		await page.waitForFunction(() => Object.values(window.model.choices).some((c) => c.follow === 'HK' || c.saved === 'region:HK'));
+		await panel.getByRole('button', { name: /^香港 15 个节点/, pressed: true }).first().waitFor();
 		// The panel has no sort, no + and no group menus: groups are made and edited on 规则.
 		for (const name of ['节点排序', '新建本地策略组', /的(更多)?操作$/, /^测速 /])
 			assert.equal(await panel.getByRole('button', { name }).count(), 0, 'no ' + name + ' on the panel');
@@ -1418,8 +1428,8 @@ async function checkRedesign(browser, base) {
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
-// The home panel's regions: a chip each, one chosen, that keeps every group to its nodes there; round
-// flags from the bundle, with the two letters while one cannot load.
+// The home panel's regions: no chips, every group with all its nodes; a region of one node is that
+// node's row, round flags on node rows from the bundle, with the two letters while one cannot load.
 async function checkRegions(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	const errors = [];
@@ -1428,18 +1438,13 @@ async function checkRegions(browser, base) {
 		await page.goto(base);
 		await stateTitle(page, '全屋已保护').waitFor();
 		const panel = page.getByRole('complementary', { name: '策略组与节点' });
-		const chips = panel.getByRole('radiogroup', { name: '地区' });
-		assert.deepEqual(await chips.getByRole('radio').allTextContents(), ['全部', '香港', '日本', '美国', '新加坡']);
-		assert.equal(await chips.getByRole('radio', { name: '全部' }).getAttribute('aria-checked'), 'true');
-		// The plan's groups; a region keeps those with its nodes, and only its nodes show.
+		assert.equal(await panel.getByRole('radiogroup', { name: '地区' }).count(), 0, 'no region chips');
 		assert.equal(await panel.locator('.ow-group').count(), 8);
-		await chips.getByRole('radio', { name: '日本' }).click();
-		await chips.getByRole('radio', { name: '日本', checked: true }).waitFor();
-		await page.waitForFunction(() => document.querySelectorAll('.ow-panel .ow-group').length === 4);
-		assert.deepEqual(await panel.locator('.ow-node-row strong').allTextContents(), ['日本 02'], 'only the region\'s nodes');
-		await chips.getByRole('radio', { name: '全部' }).click();
-		await page.waitForFunction(() => document.querySelectorAll('.ow-panel .ow-group').length === 8);
-		await page.waitForFunction(() => [...document.querySelectorAll('.ow-panel .ow-region-row .ow-flag')].some((f) => f.classList.contains('is-loaded') && f.querySelector('img').naturalWidth > 0));
+		const open = panel.locator('.ow-group.is-open').first();
+		assert.equal(await open.locator('.ow-region-row').count(), 0, 'a region of one node has no row of its own');
+		assert.deepEqual(await open.locator('.ow-lone strong').allTextContents(), ['香港 01', '日本 02', '美国 03', '新加坡 01'], 'each region of one node is its node');
+		assert.equal(await open.locator('.ow-node-row:disabled').count(), 0, 'every node a group lists can be picked');
+		await page.waitForFunction(() => [...document.querySelectorAll('.ow-panel .ow-node-row .ow-flag')].some((f) => f.classList.contains('is-loaded') && f.querySelector('img').naturalWidth > 0));
 		// The pages read a node's name as the router does (internal/router TestRegionOf).
 		const read = await page.evaluate(async (names) => {
 			const { regionOf } = await import('/regions.js');
@@ -1454,14 +1459,14 @@ async function checkRegions(browser, base) {
 		await bare.route('**/flags/hk.svg', (route) => route.fulfill({ status: 404, body: '' }));
 		await bare.goto(base);
 		await stateTitle(bare, '全屋已保护').waitFor();
-		const hk = bare.locator('.ow-panel .ow-region-row').filter({ hasText: '香港' }).locator('.ow-flag');
+		const hk = bare.locator('.ow-panel .ow-node-row').filter({ hasText: '香港' }).first().locator('.ow-flag');
 		await bare.waitForFunction(() => {
-			const flag = [...document.querySelectorAll('.ow-panel .ow-region-row')].find((r) => r.textContent.includes('香港'))?.querySelector('.ow-flag');
+			const flag = [...document.querySelectorAll('.ow-panel .ow-node-row')].find((r) => r.textContent.includes('香港'))?.querySelector('.ow-flag');
 			return flag && !flag.querySelector('img');
 		});
 		assert.equal(await hk.textContent(), 'HK', 'a flag that cannot load leaves its letters');
 		assert.equal(await hk.evaluate((el) => el.classList.contains('is-loaded')), false);
-		await bare.waitForFunction(() => [...document.querySelectorAll('.ow-panel .ow-region-row .ow-flag')].some((f) => f.classList.contains('is-loaded') && f.querySelector('img').src.startsWith('https://fastly.jsdelivr.net/')));
+		await bare.waitForFunction(() => [...document.querySelectorAll('.ow-panel .ow-node-row .ow-flag')].some((f) => f.classList.contains('is-loaded') && f.querySelector('img').src.startsWith('https://fastly.jsdelivr.net/')));
 	} finally { await bare.close(); }
 	assert.deepEqual(errors, []);
 }
@@ -2108,11 +2113,11 @@ try {
 		const runningBatch = panel.getByRole('button', { name: '测速', exact: true });
 		await page.evaluate(() => { window.model.controls.holdProbe = true; });
 		await runningBatch.click();
-		await panel.getByRole('button', { name: /香港 01/ }).first().getByText('测速中').waitFor();
+		await panel.getByRole('button', { name: /^香港 01/ }).first().getByText('测速中').waitFor();
 		await panel.getByRole('button', { name: '取消', exact: true }).click();
 		await page.waitForFunction(() => window.model.trace.includes('cancel_tests'));
 		await runningBatch.click();
-		await panel.getByRole('button', { name: /香港 01/ }).first().getByText('87 ms').waitFor();
+		await panel.getByRole('button', { name: /^香港 01/ }).first().getByText('87 ms').waitFor();
 		assert.equal(await page.getByText('context canceled', { exact: true }).count(), 0);
 		// Connected, the card's button is the red 断开; 直连 mode keeps it so.
 		const power = page.locator('.ow-map-action');
@@ -2222,13 +2227,13 @@ try {
 		// In global mode the panel lists every node under 全局; URL tests need a running core, and
 		// the test method lives in 设置.
 		await modes.getByRole('button', { name: '全局', exact: true }).click();
-		const all = panel.locator('.ow-group').filter({ hasText: '全局模式下所有流量走这里选的节点' });
+		const all = panel.locator('.ow-group.ow-global');
 		await all.waitFor();
 		assert.equal(await panel.locator('.ow-group').count(), 1, 'groups wait while global mode is on');
 		assert.equal(await panel.getByRole('button', { name: '测速', exact: true }).isDisabled(), true, 'URL tests need a running core');
 		await go(page, '设置');
-		await page.getByRole('group', { name: '测速方式' }).getByRole('button', { name: 'TCP' }).click();
-		await page.getByText('TCP 只测握手，更快').waitFor();
+		await page.getByRole('group', { name: '连通性测试' }).getByRole('button', { name: 'TCP' }).click();
+		await page.getByText('直接测试节点服务器，不经过代理。').waitFor();
 		await go(page, '首页');
 		// A region of nodes opens from its row; a search opens them all.
 		const search = panel.getByRole('searchbox', { name: '搜索节点或策略组' });
@@ -2238,18 +2243,18 @@ try {
 		await panel.getByRole('button', { name: '测速', exact: true }).click();
 		await panel.getByRole('button', { name: /香港 01/ }).getByText('12 ms').waitFor();
 		await go(page, '设置');
-		await page.getByRole('group', { name: '测速方式' }).getByRole('button', { name: 'URL' }).click();
+		await page.getByRole('group', { name: '连通性测试' }).getByRole('button', { name: 'CONNECT' }).click();
 		await go(page, '首页');
 		assert.equal(await panel.getByText('12 ms', { exact: true }).count(), 0);
 		await go(page, '设置');
-		await page.getByRole('group', { name: '测速方式' }).getByRole('button', { name: 'TCP' }).click();
+		await page.getByRole('group', { name: '连通性测试' }).getByRole('button', { name: 'TCP' }).click();
 		await go(page, '首页');
 		await panel.getByRole('button', { name: /香港 01/ }).getByText('12 ms').waitFor();
 		await panel.getByRole('button', { name: /日本 02/ }).click();
 		await page.waitForFunction(() => window.model.choices['@global']?.saved.endsWith('2'));
 		await panel.getByRole('button', { name: /日本 02/, pressed: true }).waitFor();
 		await go(page, '设置');
-		await page.getByRole('group', { name: '测速方式' }).getByRole('button', { name: 'URL' }).click();
+		await page.getByRole('group', { name: '连通性测试' }).getByRole('button', { name: 'CONNECT' }).click();
 		await go(page, '首页');
 		await modes.getByRole('button', { name: '智能', exact: true }).click();
 		await panel.locator('.ow-group').nth(1).waitFor();
@@ -2666,7 +2671,7 @@ try {
 	await checkPlans(browser, base);
 	await checkCombine(browser, base);
 	await checkBackup(browser, base);
-	console.log('1280 region chips and flags, provider accounts on 订阅 with email codes and two-factor, pasted nodes, overrides, closing and sorting connections, plans, exits, networks, several subscriptions together, backups and diagnostics passed');
+	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, pasted nodes, overrides, closing and sorting connections, plans, exits, networks, several subscriptions together, backups and diagnostics passed');
 	await checkRealStates(browser, base);
 	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in seven router states: the home fits without scrolling, and no page shows null, undefined or NaN passed');
 } finally {
