@@ -1,4 +1,5 @@
 import { t, tc } from './i18n.js';
+import { flagSources } from './regions.js';
 // What h and fill draw: lists flattened, with null, undefined, false and '' left out.
 const drawn = (children) => children.flat(Infinity).filter((c) => c != null && c !== false && c !== '');
 export function h(tag, attributes = {}, ...children) {
@@ -127,14 +128,25 @@ export const badge = (text, kind) => h('span', { class: 'ow-badge', 'data-kind':
 export const tag = (text, blue = false) => h('span', { class: 'ow-tag' + (blue ? ' ow-tag-blue' : '') }, text);
 // The code of the region a node is in, as a small block before its name.
 export const regionBadge = (place) => place && h('span', { class: 'ow-region', title: place.name }, place.code);
-// A region's round flag, from the bundled circle-flags; its two letters show until it loads, or if it cannot.
-const flagBase = new URL('./flags/', import.meta.url);
+// A region's round flag, from circle-flags on the hosts the router names (regions.js), the next
+// host when one fails and from then on the one that served; its two letters show until it loads,
+// or if no host can.
+let flagLead = 0;
 export function regionFlag(place) {
 	if (!place) return null;
 	const mark = h('span', { class: 'ow-flag', title: place.name, 'aria-hidden': 'true' }, h('span', {}, place.code));
-	const img = h('img', { src: new URL(place.code.toLowerCase() + '.svg', flagBase).href, alt: '', decoding: 'async', width: 18, height: 18 });
-	img.addEventListener('load', () => mark.classList.add('is-loaded'), { once: true });
-	img.addEventListener('error', () => img.remove(), { once: true });
+	const hosts = flagSources();
+	const order = hosts.map((_, i) => (flagLead + i) % hosts.length);
+	if (!order.length) return mark;
+	const img = h('img', { alt: '', decoding: 'async', width: 18, height: 18 });
+	let tried = 0;
+	const next = () => (img.src = hosts[order[tried]] + place.code.toLowerCase() + '.svg');
+	img.addEventListener('load', () => {
+		flagLead = order[tried];
+		mark.classList.add('is-loaded');
+	}, { once: true });
+	img.addEventListener('error', () => (++tried < order.length ? next() : img.remove()));
+	next();
 	mark.append(img);
 	return mark;
 }

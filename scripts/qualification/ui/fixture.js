@@ -332,6 +332,9 @@ export function fixture(empty = false, preparing = false, state = '') {
 				const matched = steps.findIndex((x) => x.matched);
 				return { query: q, kind: ip ? 'ip' : 'domain', mode: saved.mode, steps: steps.slice(0, matched + 1), matched, target: steps[matched].target };
 			}
+			case 'regions':
+				// The router's table is subconv's (check.mjs serves it); flags come as in production.
+				return { regions: await (await fetch('/regions.json')).json(), flags: ['https://cdn.jsdelivr.net/gh/HatScripts/circle-flags@v2.9.0/flags/', 'https://fastly.jsdelivr.net/gh/HatScripts/circle-flags@v2.9.0/flags/'] };
 			case 'routing': {
 				const current = currentPlan(), id = r.id || current;
 				const entryOf = (p) => {

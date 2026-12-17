@@ -1,5 +1,5 @@
 import { h, icon, badge, bytes, diagnosticMessage, pluginName, conflictItem } from '../dom.js';
-import { t, lang } from '../i18n.js';
+import { t, locale } from '../i18n.js';
 
 // What the router's environment check found, in words: the firewall, the ways to take over traffic,
 // DNS, and what is missing.
@@ -59,7 +59,7 @@ export function environmentNeeds(env) {
 	const install = command ? (others.length ? t('安装下面的软件包后重新检查（{others}）：', { others: others.join(t('，')) }) : t('安装下面的软件包后重新检查：')) : '';
 	return h('div', { class: 'ow-needs' },
 		h('h3', {}, t('需要处理')),
-		h('p', {}, [missing, fallback, install].filter(Boolean).join(lang === 'zh' ? '' : ' ')),
+		h('p', {}, [missing, fallback, install].filter(Boolean).join(/^(zh|ja)/.test(locale) ? '' : ' ')),
 		command && h('div', { class: 'ow-code' }, h('code', {}, command), copyButton(command)));
 }
 function copyButton(text) {

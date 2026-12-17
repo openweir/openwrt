@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -7,6 +8,8 @@ const here = path.dirname(fileURLToPath(import.meta.url)),
 	root = path.resolve(here, '../../..');
 const assets = path.resolve(process.env.OPENWEIR_UI_ASSETS || path.join(root, 'files/www/luci-static/resources/openweir'));
 await fs.access(path.join(assets, 'app.js'));
+// The router's region table: subconv's, at go.mod's version.
+const regionTable = path.join(execFileSync('go', ['list', '-m', '-f', '{{.Dir}}', 'github.com/openweir/subconv'], { cwd: root }).toString().trim(), 'regions', 'regions.json');
 const { chromium } = await import(process.env.OPENWEIR_PLAYWRIGHT || 'playwright');
 const output = process.env.OPENWEIR_UI_OUTPUT || path.join(root, 'build/ui-check');
 await fs.mkdir(output, { recursive: true });
@@ -35,12 +38,13 @@ const server = http.createServer(async (req, res) => {
 			res.end();
 			return;
 		}
-		const file = url === '/fixture.js' ? path.join(here, 'fixture.js') : path.resolve(assets, '.' + url);
-		if (url !== '/fixture.js' && !file.startsWith(assets + path.sep)) throw Error('path');
+		const own = { '/fixture.js': path.join(here, 'fixture.js'), '/regions.json': regionTable }[url];
+		const file = own || path.resolve(assets, '.' + url);
+		if (!own && !file.startsWith(assets + path.sep)) throw Error('path');
 		const data = await fs.readFile(file);
 		res.setHeader(
 			'Content-Type',
-			url.endsWith('css') ? 'text/css' : url.endsWith('svg') ? 'image/svg+xml' : 'text/javascript',
+			url.endsWith('css') ? 'text/css' : url.endsWith('svg') ? 'image/svg+xml' : url.endsWith('json') ? 'application/json' : 'text/javascript',
 		);
 		res.end(data);
 	} catch {
@@ -1425,9 +1429,17 @@ async function checkRegions(browser, base) {
 		await chips.getByRole('radio', { name: '全部' }).click();
 		await page.waitForFunction(() => document.querySelectorAll('.ow-panel .ow-group').length === 2);
 		await page.waitForFunction(() => [...document.querySelectorAll('.ow-panel .ow-region-row .ow-flag')].some((f) => f.classList.contains('is-loaded') && f.querySelector('img').naturalWidth > 0));
+		// The pages read a node's name as the router does (internal/router TestRegionOf).
+		const read = await page.evaluate(async (names) => {
+			const { regionOf } = await import('/regions.js');
+			return names.map((n) => regionOf(n)?.code || '');
+		}, ['香港 01', '深港专线 02', '🇯🇵 Tokyo', '🇩🇪 Node', 'UK-03', 'USA 01', '印度尼西亚', '印度 孟买', '回国专线', 'Node 7', 'HKT 01', '索马里 01', 'Oman 02', 'Romania 03', '中国香港 IPLC', 'CN2 GIA 洛杉矶']);
+		assert.deepEqual(read, ['HK', 'HK', 'JP', 'DE', 'GB', 'US', 'ID', 'IN', 'CN', '', '', 'SO', 'OM', 'RO', 'HK', 'US']);
 	} finally { await page.close(); }
 	const bare = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	try {
+		// The first host fails: flags come from the next; Hong Kong's from none, which leaves its letters.
+		await bare.route('https://cdn.jsdelivr.net/**', (route) => route.fulfill({ status: 404, body: '' }));
 		await bare.route('**/flags/hk.svg', (route) => route.fulfill({ status: 404, body: '' }));
 		await bare.goto(base);
 		await stateTitle(bare, '全屋已保护').waitFor();
@@ -1438,6 +1450,7 @@ async function checkRegions(browser, base) {
 		});
 		assert.equal(await hk.textContent(), 'HK', 'a flag that cannot load leaves its letters');
 		assert.equal(await hk.evaluate((el) => el.classList.contains('is-loaded')), false);
+		await bare.waitForFunction(() => [...document.querySelectorAll('.ow-panel .ow-region-row .ow-flag')].some((f) => f.classList.contains('is-loaded') && f.querySelector('img').src.startsWith('https://fastly.jsdelivr.net/')));
 	} finally { await bare.close(); }
 	assert.deepEqual(errors, []);
 }

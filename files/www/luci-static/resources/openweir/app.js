@@ -1,6 +1,6 @@
 import { h, knownNames, nodeLabel, pages, feedback, feedbackFor, say, hush, diagnosticMessage, nameMembers, logo, icon, emptyState } from './dom.js';
-import { lang, t } from './i18n.js';
-import { region } from './regions.js';
+import { locale, t } from './i18n.js';
+import { region, loadRegions } from './regions.js';
 import { overview } from './pages/overview.js';
 import { subscriptions } from './pages/sources.js';
 import { accounts } from './pages/accounts.js';
@@ -91,7 +91,7 @@ function themeScheme(root) {
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export function mount(root, invoke) {
 	root.className = 'ow';
-	root.lang = lang === 'zh' ? 'zh-CN' : 'en';
+	root.lang = locale;
 	const items = h('div', { class: 'ow-rail-items' });
 	const nav = h('nav', { class: 'ow-rail', 'aria-label': 'OpenWeir' }, h('div', { class: 'ow-rail-mark' }, logo(26), h('strong', {}, 'OpenWeir')), items);
 	for (const page of railPages)
@@ -159,7 +159,8 @@ export function mount(root, invoke) {
 	const linger = 8000;
 	let names = new Map(),
 		catalogKey = '',
-		catalogRequest;
+		catalogRequest,
+		regionsRequest;
 	const name = (id) => names.get(id) || knownNames[id] || id || '—';
 	// The service's errors name a node or group by its ID; they read with its name once known.
 	nameMembers((id) => names.get(id) || '');
@@ -794,6 +795,9 @@ export function mount(root, invoke) {
 				status.saved.choices = st.saved.choices;
 				await steady?.(st);
 			}, interval);
+			// The pages place nodes by the router's region table: read once, again after a failure.
+			await (regionsRequest ||= loadRegions(rpc).catch(() => (regionsRequest = null)));
+			if (controller.signal.aborted) return;
 			const content = await views[page][1](ui);
 			if (controller.signal.aborted) return;
 			const focused = document.activeElement,

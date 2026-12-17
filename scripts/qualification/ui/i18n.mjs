@@ -1,12 +1,14 @@
-// Every Chinese text the plugin shows goes through t() or tc(), and en.js has its English, with the
-// same {placeholders}. A table of data (place names a node's name is read for) sits between
-// i18n-ignore-start and i18n-ignore-end comments.
+// Every Chinese text the plugin shows goes through t() or tc(), and every table in locales/ has it in
+// its language, with the same {placeholders}. A table of data sits between i18n-ignore-start and
+// i18n-ignore-end comments.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const dir = path.resolve(process.argv[2]);
 const han = /[\u3400-\u9fff\uff00-\uffef\u3000-\u303f]/;
-const skip = new Set(['world.js', 'en.js']);
+const skip = new Set(['world.js']);
+// The languages that write no Chinese characters.
+const latin = new Set(['en-US', 'de-DE', 'fr-FR', 'es-ES', 'it-IT', 'pt-BR', 'ko-KR']);
 
 // Splits a script into its string literals, each with where it starts and the code before it, skipping
 // comments, regular expressions and template text outside ${…}.
@@ -78,10 +80,14 @@ function literals(src) {
 const lineOf = (src, at) => src.slice(0, at).split('\n').length;
 const holes = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
 
-// node lint.mjs <dir> [--dict fragment.json] [--only a.js,pages/b.js]: a part of the scripts against
-// a part of the English.
+// node i18n.mjs <dir> [--locale ja-JP] [--only a.js,pages/b.js]: a part of the scripts against one
+// table or all of them.
 const flag = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : ''; };
-const en = flag('--dict') ? JSON.parse(await fs.readFile(flag('--dict'), 'utf8')) : (await import(path.join(dir, 'en.js'))).en;
+const tables = {};
+for (const file of (await fs.readdir(path.join(dir, 'locales'))).filter((f) => f.endsWith('.js'))) {
+	const tag = file.slice(0, -3);
+	if (!flag('--locale') || flag('--locale') === tag) tables[tag] = (await import(path.join(dir, 'locales', file))).default;
+}
 const only = flag('--only') ? new Set(flag('--only').split(',')) : null;
 const files = [...(await fs.readdir(dir)).map((f) => f), ...(await fs.readdir(path.join(dir, 'pages'))).map((f) => 'pages/' + f)].filter((f) => f.endsWith('.js') && !skip.has(path.basename(f)) && (!only || only.has(f)));
 const problems = [], used = new Set();
@@ -98,25 +104,29 @@ for (const file of files) {
 			continue;
 		}
 		const key = ctx ? ctx[1] + '|' + lit.text : lit.text;
+		if (used.has(key)) continue;
 		used.add(key);
-		const english = en[key];
-		if (english === undefined) {
-			problems.push(file + ':' + lineOf(src, lit.at) + ' no English for ' + JSON.stringify(key));
-			continue;
+		const at = file + ':' + lineOf(src, lit.at) + ' ';
+		for (const [tag, table] of Object.entries(tables)) {
+			const text = table[key];
+			if (text === undefined) {
+				problems.push(at + 'no ' + tag + ' for ' + JSON.stringify(key));
+				continue;
+			}
+			const forms = Array.isArray(text) ? text : [text];
+			if (forms.length > 2 || forms.some((f) => typeof f !== 'string' || !f)) problems.push(at + tag + ' for ' + JSON.stringify(key) + ' must be a string or [one, other]');
+			for (const f of forms) {
+				if (latin.has(tag) && han.test(f)) problems.push(at + tag + ' for ' + JSON.stringify(key) + ' has Chinese: ' + JSON.stringify(f));
+				if (holes(f) !== holes(lit.text)) problems.push(at + tag + ' for ' + JSON.stringify(key) + ' fills {' + holes(f) + '}, the Chinese {' + holes(lit.text) + '}');
+			}
+			if (Array.isArray(text) && !holes(lit.text).split(',').includes('n')) problems.push(at + 'plural ' + tag + ' for ' + JSON.stringify(key) + ' needs {n}');
 		}
-		const forms = Array.isArray(english) ? english : [english];
-		if (forms.length > 2 || forms.some((f) => typeof f !== 'string' || !f)) problems.push(file + ':' + lineOf(src, lit.at) + ' English for ' + JSON.stringify(key) + ' must be a string or [one, other]');
-		for (const f of forms) {
-			if (han.test(f)) problems.push(file + ':' + lineOf(src, lit.at) + ' English for ' + JSON.stringify(key) + ' has Chinese: ' + JSON.stringify(f));
-			if (holes(f) !== holes(lit.text)) problems.push(file + ':' + lineOf(src, lit.at) + ' English for ' + JSON.stringify(key) + ' fills {' + holes(f) + '}, the Chinese {' + holes(lit.text) + '}');
-		}
-		if (Array.isArray(english) && !holes(lit.text).split(',').includes('n')) problems.push(file + ':' + lineOf(src, lit.at) + ' plural English for ' + JSON.stringify(key) + ' needs {n}');
 	}
 }
-for (const key of Object.keys(en)) if (!used.has(key)) problems.push('en.js: unused ' + JSON.stringify(key));
+for (const [tag, table] of Object.entries(tables)) for (const key of Object.keys(table)) if (!used.has(key)) problems.push(tag + '.js: unused ' + JSON.stringify(key));
 if (problems.length) {
 	console.error(problems.join('\n'));
 	console.error(problems.length + ' problems');
 	process.exit(1);
 }
-console.log(used.size + ' Chinese texts, each with its English');
+console.log(used.size + ' Chinese texts, each in ' + Object.keys(tables).sort().join(', '));
