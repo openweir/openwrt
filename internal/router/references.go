@@ -51,6 +51,8 @@ type LocalGroup struct {
 type Plan struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
+	// Icon names the plan's icon, as the apps draw it beside its name.
+	Icon string `json:"icon,omitempty"`
 	// Edited marks a default plan with groups and rules of its own; until then it follows the template.
 	Edited bool `json:"edited,omitempty"`
 	// Template is the version of the template the groups and rules were taken from.
@@ -368,17 +370,23 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 		ids[g.ID] = true
 	}
 
-	// A group for each region the pool's nodes are in, by their exits or names, but those hidden.
+	// A group for each region the pool's nodes are in, by their exits or names, then 其他 for the
+	// nodes neither places, but those hidden.
 	var regions []string
 	byRegion := map[string][]string{}
 	table, exits := subscription.Regions(), exitplace.Default.Read()
 	for _, n := range p.Nodes {
-		if code := regionOf(table, exits, n); code != exitplace.Other && !slices.Contains(plan.Hidden, code) {
-			if byRegion[code] == nil {
-				regions = append(regions, code)
-			}
-			byRegion[code] = append(byRegion[code], n.ID)
+		code := regionOf(table, exits, n)
+		if slices.Contains(plan.Hidden, code) {
+			continue
 		}
+		if byRegion[code] == nil && code != exitplace.Other {
+			regions = append(regions, code)
+		}
+		byRegion[code] = append(byRegion[code], n.ID)
+	}
+	if byRegion[exitplace.Other] != nil {
+		regions = append(regions, exitplace.Other)
 	}
 	// The plan's groups first, as the pages list them, then the regions'.
 	out := make([]subscription.Group, 0, len(regions)+len(groups)+len(chains))
@@ -420,8 +428,19 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 		}
 		out = append(out, subscription.Group{ID: g.ID, Name: g.Name, Kind: kind, Members: members, Options: maps.Clone(g.Options), Hidden: g.Hidden})
 	}
+	// A region group's name gives way to a node's and another group's.
+	taken := map[string]bool{}
+	for _, n := range p.Nodes {
+		taken[n.Name] = true
+	}
+	for _, g := range slices.Concat(out, chains) {
+		taken[g.Name] = true
+	}
+	locale := groupLocale()
 	for _, code := range regions {
-		out = append(out, subscription.Group{ID: "region:" + code, Name: code, Kind: "urltest", Members: byRegion[code],
+		name := regionGroupName(code, locale, taken)
+		taken[name] = true
+		out = append(out, subscription.Group{ID: "region:" + code, Name: name, Kind: "urltest", Members: byRegion[code],
 			Options: map[string]any{"lazy": true}})
 	}
 	spreadRegions(out, nodeRegions(p))

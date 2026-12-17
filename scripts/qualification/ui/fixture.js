@@ -236,7 +236,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 		return id === 'subscription' || id === 'default' || stored(id) ? id : 'default';
 	};
 	const scopeOf = (id) => (id === 'subscription' ? saved.source : 'plan:' + id);
-	// The plan's groups over the nodes, then a group for each region the nodes are in (compose).
+	// The plan's groups over the nodes, then a group for each region the nodes are in, 其他 (ZZ) last (compose).
 	const regionCodes = { 香港: 'HK', 日本: 'JP', 美国: 'US', 新加坡: 'SG' };
 	const allNodes = nodes;
 	// Each selector also holds, after its own, the nodes of its members that pick by themselves among
@@ -257,11 +257,12 @@ export function fixture(empty = false, preparing = false, state = '') {
 		if (!all.some((g) => g.id === 'local:Auto')) all.push({ id: 'local:Auto', name: 'Auto', kind: 'urltest', all: true, members: [] });
 		const ids = new Set(all.map((g) => g.id)), regions = [], by = {};
 		for (const n of nodes) {
-			const code = regionCodes[n.name.split(' ')[0]];
-			if (!code || (plan.hidden_regions || []).includes(code)) continue;
-			if (!by[code]) regions.push(code);
+			const code = regionCodes[n.name.split(' ')[0]] || 'ZZ';
+			if ((plan.hidden_regions || []).includes(code)) continue;
+			if (!by[code] && code !== 'ZZ') regions.push(code);
 			(by[code] ||= []).push(n.id);
 		}
+		if (by.ZZ) regions.push('ZZ');
 		return spread([...all.map((g) => {
 			const members = [];
 			const add = (x) => members.includes(x) || members.push(x);

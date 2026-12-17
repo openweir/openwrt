@@ -2,6 +2,8 @@ package router
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -52,6 +54,72 @@ func TestRegionMembers(t *testing.T) {
 				if !slices.Equal(g.Members, want) {
 					t.Errorf("%s = %v, want %v", g.ID, g.Members, want)
 				}
+			}
+		})
+	}
+}
+
+func TestRegionGroups(t *testing.T) {
+	raw, err := os.ReadFile("testdata/region-members.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Regions []struct {
+			Name  string              `json:"name"`
+			Nodes []string            `json:"nodes"`
+			Want  map[string][]string `json:"want"`
+		} `json:"regions"`
+	}
+	if err := json.Unmarshal(raw, &table); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range table.Regions {
+		t.Run(tc.Name, func(t *testing.T) {
+			var links []string
+			for i, name := range tc.Nodes {
+				links = append(links, fmt.Sprintf("http://127.0.0.1:%d#%s", 3210+i, name))
+			}
+			p, err := subscription.Parse("alpha", []byte(strings.Join(links, "\n")))
+			if err != nil || len(p.Nodes) != len(tc.Nodes) {
+				t.Fatal(err, p.Nodes)
+			}
+			names := map[string]string{}
+			for _, n := range p.Nodes {
+				names[n.ID] = n.Name
+			}
+			composed := compose(usePlan(Intent{}, Plan{ID: "mine"}), p, nil, subscription.Routing{})
+			got := map[string][]string{}
+			var order []string
+			for _, g := range composed.Groups {
+				code, ok := strings.CutPrefix(g.ID, "region:")
+				if !ok {
+					continue
+				}
+				order = append(order, code)
+				for _, id := range g.Members {
+					got[code] = append(got[code], names[id])
+				}
+			}
+			if !maps.EqualFunc(got, tc.Want, slices.Equal[[]string]) {
+				t.Errorf("region groups = %v, want %v", got, tc.Want)
+			}
+			if i := slices.Index(order, otherRegion); i >= 0 && i != len(order)-1 {
+				t.Errorf("其他 is not the last region group: %v", order)
+			}
+			var offered []string
+			for _, g := range composed.Groups {
+				if g.ID != proxyGroup {
+					continue
+				}
+				for _, id := range g.Members {
+					if code, ok := strings.CutPrefix(id, "region:"); ok {
+						offered = append(offered, code)
+					}
+				}
+			}
+			if !slices.Equal(offered, order) {
+				t.Errorf("Proxy offers regions %v, want %v", offered, order)
 			}
 		})
 	}

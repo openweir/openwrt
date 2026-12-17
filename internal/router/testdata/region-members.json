@@ -72,5 +72,18 @@
       ],
       "want": {}
     }
+  ],
+  "regions_comment": "Region groups by node names: one for each region the nodes are in, and 其他 (ZZ) for the nodes whose names say none, always the last region group. want maps a region to its nodes in pool order; a region not in want has no group.",
+  "regions": [
+    {
+      "name": "the nodes whose names say no region make 其他, the last region group",
+      "nodes": ["Mars 1", "香港 01", "Node 7", "日本 02", "香港 03"],
+      "want": {"HK": ["香港 01", "香港 03"], "JP": ["日本 02"], "ZZ": ["Mars 1", "Node 7"]}
+    },
+    {
+      "name": "no 其他 group when every name says a region",
+      "nodes": ["香港 01", "日本 02"],
+      "want": {"HK": ["香港 01"], "JP": ["日本 02"]}
+    }
   ]
 }

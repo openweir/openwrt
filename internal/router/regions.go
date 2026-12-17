@@ -1,8 +1,11 @@
 package router
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/subscription"
@@ -11,9 +14,45 @@ import (
 
 // regionOf is the region a node is in, by the table the router places nodes by
 // (subscription.Regions), as the pages read it: where its traffic was seen to leave, else what
-// its name says, else exitplace.Other.
+// its name says, else exitplace.Other (其他).
 func regionOf(t *regions.Table, c *exitplace.Cache, n subscription.Node) string {
 	return c.Region(t, exitplace.NodeKey(n), n.Name)
+}
+
+// otherNames are 其他's names by language, as subconv's table gives the other regions'.
+var otherNames = map[string]string{"en": "Other regions", "zh-CN": "其他地区", "zh-TW": "其他地區", "ja": "その他の地域", "ko": "기타 지역",
+	"de": "Andere Regionen", "fr": "Autres régions", "es": "Otras regiones", "it": "Altre regioni", "pt": "Outras regiões"}
+
+// groupLocale is the language region groups are named in: LuCI's, else simplified Chinese when it
+// follows each browser's.
+var groupLocale = func() string {
+	b, _ := command(context.Background(), "uci", "-q", "get", "luci.main.lang")
+	if lang := strings.TrimSpace(string(b)); lang != "" && lang != "auto" {
+		return lang
+	}
+	return "zh-CN"
+}
+
+// regionGroupName is a region's name in a locale. When a node or another group has that name, the
+// region's code follows it in parentheses, and a number after that while that is taken too.
+func regionGroupName(code, locale string, taken map[string]bool) string {
+	region, ok := subscription.Regions().Get(code)
+	switch {
+	case code == exitplace.Other:
+		region = regions.Region{Code: code, Names: otherNames}
+	case !ok:
+		region = regions.Region{Code: code, Names: map[string]string{"en": code}}
+	}
+	name := region.Name(locale)
+	if !taken[name] {
+		return name
+	}
+	coded := name + " (" + code + ")"
+	name = coded
+	for i := 2; taken[name]; i++ {
+		name = coded + " " + strconv.Itoa(i)
+	}
+	return name
 }
 
 // automaticKinds are the group kinds that pick a member by themselves.
@@ -49,16 +88,12 @@ func spreadRegions(groups []subscription.Group, region func(id string) (string, 
 	}
 }
 
-// nodeRegions says the region of each of p's nodes, ZZ when its name says none.
+// nodeRegions says the region of each of p's nodes: its exit's, else its name's, else ZZ.
 func nodeRegions(p subscription.Profile) func(id string) (string, bool) {
-	table := subscription.Regions()
+	table, exits := subscription.Regions(), exitplace.Default.Read()
 	codes := make(map[string]string, len(p.Nodes))
 	for _, n := range p.Nodes {
-		code := table.Of(n.Name)
-		if code == "" {
-			code = "ZZ"
-		}
-		codes[n.ID] = code
+		codes[n.ID] = regionOf(table, exits, n)
 	}
 	return func(id string) (string, bool) { code, ok := codes[id]; return code, ok }
 }
