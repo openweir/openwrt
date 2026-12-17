@@ -137,8 +137,9 @@ func TestGroupsMatchNamesAndHoldOtherMembers(t *testing.T) {
 	if got := proxiesOf(groups["local:hk"]); !slices.Equal(got, []string{p.Nodes[0].ID, p.Nodes[1].ID}) {
 		t.Fatal(got)
 	}
-	// The WARP exit is off: the group waits for it.
-	if got := proxiesOf(groups["local:pick"]); !slices.Equal(got, []string{"local:nas", "region:JP", "DIRECT", p.Nodes[1].ID}) {
+	// The WARP exit is off: the group waits for it. NAS picks among Hong Kong's nodes alone, so
+	// Pick holds its node too.
+	if got := proxiesOf(groups["local:pick"]); !slices.Equal(got, []string{"local:nas", "region:JP", "DIRECT", p.Nodes[1].ID, p.Nodes[2].ID}) {
 		t.Fatal(got)
 	}
 	// A plan without them still has the Proxy and Auto groups.

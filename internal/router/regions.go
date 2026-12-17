@@ -2,6 +2,7 @@ package router
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/subscription"
@@ -13,6 +14,53 @@ import (
 // its name says, else exitplace.Other.
 func regionOf(t *regions.Table, c *exitplace.Cache, n subscription.Node) string {
 	return c.Region(t, exitplace.NodeKey(n), n.Name)
+}
+
+// automaticKinds are the group kinds that pick a member by themselves.
+var automaticKinds = []string{"urltest", "fallback", "loadbalance"}
+
+// spreadRegions gives each selector group the nodes of its members that pick by themselves among
+// nodes of one region and nothing else, after its own, so a node there is picked in the selector
+// itself. region says the region of a member that is a node.
+func spreadRegions(groups []subscription.Group, region func(id string) (string, bool)) {
+	picks := map[string][]string{}
+	for _, g := range groups {
+		if !slices.Contains(automaticKinds, g.Kind) || len(g.Members) == 0 {
+			continue
+		}
+		first, _ := region(g.Members[0])
+		if !slices.ContainsFunc(g.Members, func(id string) bool { code, node := region(id); return !node || code != first }) {
+			picks[g.ID] = g.Members
+		}
+	}
+	for k, g := range groups {
+		if g.Kind != "selector" {
+			continue
+		}
+		members := slices.Clone(g.Members)
+		for _, id := range g.Members {
+			for _, n := range picks[id] {
+				if !slices.Contains(members, n) {
+					members = append(members, n)
+				}
+			}
+		}
+		groups[k].Members = members
+	}
+}
+
+// nodeRegions says the region of each of p's nodes, ZZ when its name says none.
+func nodeRegions(p subscription.Profile) func(id string) (string, bool) {
+	table := subscription.Regions()
+	codes := make(map[string]string, len(p.Nodes))
+	for _, n := range p.Nodes {
+		code := table.Of(n.Name)
+		if code == "" {
+			code = "ZZ"
+		}
+		codes[n.ID] = code
+	}
+	return func(id string) (string, bool) { code, ok := codes[id]; return code, ok }
 }
 
 func fastest(p subscription.Profile, group, region string, delays map[string]uint64) string {

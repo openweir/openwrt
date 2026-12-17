@@ -1,0 +1,76 @@
+{
+  "comment": "Each select group also lists the nodes of its members that pick by themselves (url-test, fallback, load-balance) among nodes of one region and nothing else: after its own members, member by member, each node once. Groups not in want keep their members. Members list groups and outbounds before nodes, as the composers emit them. Every client's composer runs these cases; keep each copy the same.",
+  "cases": [
+    {
+      "name": "a select group gets the nodes of its region groups, after its own",
+      "nodes": [["Tokyo 01", "JP"], ["Singapore 01", "SG"], ["Singapore 02", "SG"], ["Mars 1", "ZZ"]],
+      "groups": [
+        {"name": "Proxy", "type": "select", "members": ["Auto", "Japan", "Singapore", "Other", "DIRECT", "Tokyo 01"]},
+        {"name": "Auto", "type": "url-test", "members": ["Tokyo 01", "Singapore 01", "Singapore 02", "Mars 1"]},
+        {"name": "Japan", "type": "url-test", "members": ["Tokyo 01"]},
+        {"name": "Singapore", "type": "url-test", "members": ["Singapore 01", "Singapore 02"]},
+        {"name": "Other", "type": "url-test", "members": ["Mars 1"]}
+      ],
+      "want": {
+        "Proxy": ["Auto", "Japan", "Singapore", "Other", "DIRECT", "Tokyo 01", "Singapore 01", "Singapore 02", "Mars 1"]
+      }
+    },
+    {
+      "name": "fallback and load-balance groups of one region count; a select group of one region does not",
+      "nodes": [["HK 01", "HK"], ["HK 02", "HK"], ["JP 01", "JP"], ["US 01", "US"]],
+      "groups": [
+        {"name": "Pick", "type": "select", "members": ["Hong Kong", "Japan", "America"]},
+        {"name": "Hong Kong", "type": "fallback", "members": ["HK 01", "HK 02"]},
+        {"name": "Japan", "type": "load-balance", "members": ["JP 01"]},
+        {"name": "America", "type": "select", "members": ["US 01"]}
+      ],
+      "want": {
+        "Pick": ["Hong Kong", "Japan", "America", "HK 01", "HK 02", "JP 01"]
+      }
+    },
+    {
+      "name": "a group of several regions, or with other members, gives nothing",
+      "nodes": [["A", "JP"], ["B", "SG"], ["C", "JP"]],
+      "groups": [
+        {"name": "Pick", "type": "select", "members": ["Mixed", "Nested", "DIRECT"]},
+        {"name": "Mixed", "type": "url-test", "members": ["A", "B"]},
+        {"name": "Nested", "type": "url-test", "members": ["DIRECT", "A", "C"]}
+      ],
+      "want": {}
+    },
+    {
+      "name": "only select groups take nodes, and only from their own members",
+      "nodes": [["A", "JP"], ["B", "JP"]],
+      "groups": [
+        {"name": "Outer", "type": "select", "members": ["Inner"]},
+        {"name": "Inner", "type": "select", "members": ["Japan"]},
+        {"name": "Japan", "type": "url-test", "members": ["A", "B"]},
+        {"name": "Fastest", "type": "url-test", "members": ["Japan"]}
+      ],
+      "want": {
+        "Inner": ["Japan", "A", "B"]
+      }
+    },
+    {
+      "name": "a node the group has, or reaches twice, is listed once",
+      "nodes": [["A", "HK"], ["B", "HK"]],
+      "groups": [
+        {"name": "Pick", "type": "select", "members": ["Hong Kong", "Hong Kong backup", "A"]},
+        {"name": "Hong Kong", "type": "url-test", "members": ["A", "B"]},
+        {"name": "Hong Kong backup", "type": "fallback", "members": ["B"]}
+      ],
+      "want": {
+        "Pick": ["Hong Kong", "Hong Kong backup", "A", "B"]
+      }
+    },
+    {
+      "name": "an empty automatic group gives nothing",
+      "nodes": [["A", "HK"]],
+      "groups": [
+        {"name": "Pick", "type": "select", "members": ["Empty", "DIRECT"]},
+        {"name": "Empty", "type": "url-test", "members": []}
+      ],
+      "want": {}
+    }
+  ]
+}

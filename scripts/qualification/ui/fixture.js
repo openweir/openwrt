@@ -239,8 +239,19 @@ export function fixture(empty = false, preparing = false, state = '') {
 	// The plan's groups over the nodes, then a group for each region the nodes are in (compose).
 	const regionCodes = { 香港: 'HK', 日本: 'JP', 美国: 'US', 新加坡: 'SG' };
 	const allNodes = nodes;
+	// Each selector also holds, after its own, the nodes of its members that pick by themselves among
+	// one region's nodes and nothing else (router regions.go spreadRegions).
+	const spread = (groups, nodes) => {
+		const codeOf = (id) => {
+			const n = nodes.find((x) => x.id === id);
+			return n && (regionCodes[n.name.split(' ')[0]] || 'ZZ');
+		};
+		const picks = new Map(groups.filter((g) => ['urltest', 'fallback', 'loadbalance'].includes(g.kind) && g.members.length
+			&& g.members.every((m) => codeOf(m) && codeOf(m) === codeOf(g.members[0]))).map((g) => [g.id, g.members]));
+		return groups.map((g) => (g.kind === 'selector' ? { ...g, members: [...new Set([...g.members, ...g.members.flatMap((m) => picks.get(m) || [])])] } : g));
+	};
 	const composed = (plan, nodes = saved.source ? allNodes : []) => {
-		if (plan.id === 'subscription') return groups.map((g) => ({ id: g.id, name: g.name, kind: g.kind, members: g.members }));
+		if (plan.id === 'subscription') return spread(groups.map((g) => ({ id: g.id, name: g.name, kind: g.kind, members: g.members })), nodes);
 		const all = [...plan.groups];
 		if (!all.some((g) => g.id === 'local:Proxy')) all.push({ id: 'local:Proxy', name: 'Proxy', kind: 'selector', all: true, others: ['local:Auto', 'region:*', '@direct'], members: [] });
 		if (!all.some((g) => g.id === 'local:Auto')) all.push({ id: 'local:Auto', name: 'Auto', kind: 'urltest', all: true, members: [] });
@@ -251,7 +262,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 			if (!by[code]) regions.push(code);
 			(by[code] ||= []).push(n.id);
 		}
-		return [...all.map((g) => {
+		return spread([...all.map((g) => {
 			const members = [];
 			const add = (x) => members.includes(x) || members.push(x);
 			for (const o of g.others || []) {
@@ -266,7 +277,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 				for (const n of nodes) if ((g.all || match.test(n.name)) && !(exclude && exclude.test(n.name))) add(n.id);
 			}
 			return { id: g.id, name: g.name, kind: g.kind || 'selector', members, ...(g.hidden ? { hidden: true } : {}) };
-		}), ...regions.map((c) => ({ id: 'region:' + c, name: c, kind: 'urltest', members: by[c] }))];
+		}), ...regions.map((c) => ({ id: 'region:' + c, name: c, kind: 'urltest', members: by[c] }))], nodes);
 	};
 	const methodOf = (r) => r.method === 'url' ? 'connect' : r.method || prefs.latency.method;
 	const fastest = (group, region) => {

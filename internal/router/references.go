@@ -335,6 +335,7 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 				groups[k].Members = slices.Concat(g.Members, added)
 			}
 		}
+		spreadRegions(groups, nodeRegions(p))
 		p.Groups = append(groups, chains...)
 		return p
 	}
@@ -423,6 +424,7 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 		out = append(out, subscription.Group{ID: "region:" + code, Name: code, Kind: "urltest", Members: byRegion[code],
 			Options: map[string]any{"lazy": true}})
 	}
+	spreadRegions(out, nodeRegions(p))
 	p.Groups = append(out, chains...)
 	p.Rules = nil
 	for _, cr := range plan.Rules {
