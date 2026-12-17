@@ -26,12 +26,14 @@ export function region(code) {
 	return r ? place(r) : null;
 }
 
-// Where a node is, from its name, read as subconv's Table.Of reads it: the longest place name
-// (a Latin one standing as a word), then a flag, then a code like HK standing alone, then the
-// mainland's names; null when it says none.
+// Where a node is, from its name, read as subconv's Table.Of reads it: a flag of any region but the
+// last ones (a flag no region's code is counts for the region whose codes hold it); then the longest
+// place name of those regions, never read across the name's spaces, a Latin one standing as a word;
+// then a code like HK standing alone; then the last regions' place names, and last their flags; null
+// when it says none.
 const letter = (c, digits) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (digits && c >= 48 && c <= 57);
-const squeeze = (s) => s.replace(/\s+/g, '');
 function standsAlone(text, code, strict) {
+	if (!code) return false;
 	for (let from = 0; ; ) {
 		const at = text.indexOf(code, from);
 		if (at < 0) return false;
@@ -40,28 +42,32 @@ function standsAlone(text, code, strict) {
 		from = at + 1;
 	}
 }
-const says = (text, compact, word) =>
-	/^[A-Za-z ]*$/.test(word) ? standsAlone(text, word, false) || standsAlone(compact, squeeze(word), false) : compact.includes(squeeze(word));
+// Lowercase a character at a time, as Go does: İ is i, and a final Σ stays σ.
+const lower = (s) => [...s].map((c) => (c === '\u0130' ? 'i' : c.toLowerCase())).join('');
+const says = (text, word) => {
+	const joined = word.replace(/\s+/g, '');
+	return /^[A-Za-z ]*$/.test(word) ? standsAlone(text, word, false) || standsAlone(text, joined, false) : text.includes(word) || text.includes(joined);
+};
 function longest(text, last) {
-	const compact = squeeze(text);
 	let best = '',
 		size = 0;
 	for (const r of table) {
 		if (Boolean(r.last) !== last) continue;
 		for (const word of r.words || []) {
 			const n = [...word].length;
-			if (n > size && says(text, compact, word)) [best, size] = [r.code, n];
+			if (n > size && says(text, word)) [best, size] = [r.code, n];
 		}
 	}
 	return best;
 }
 const indicator = (c) => c >= 0x1f1e6 && c <= 0x1f1ff;
-function flagged(name) {
+function flag(name, last) {
 	const chars = [...name].map((c) => c.codePointAt(0));
 	for (let i = 0; i + 1 < chars.length; i++) {
 		if (indicator(chars[i]) && indicator(chars[i + 1])) {
 			const code = String.fromCharCode(chars[i] - 0x1f1e6 + 65, chars[i + 1] - 0x1f1e6 + 65);
-			if (byCode.has(code)) return code;
+			const r = byCode.get(code) || table.find((x) => x.codes?.includes(code));
+			if (r && Boolean(r.last) === last) return r.code;
 			i++;
 		}
 	}
@@ -70,8 +76,8 @@ function flagged(name) {
 export function regionOf(name) {
 	const raw = String(name || '');
 	if (!read.has(raw)) {
-		const text = raw.toLowerCase();
-		read.set(raw, longest(text, false) || flagged(raw) || table.find((r) => r.codes?.some((c) => standsAlone(raw, c, Boolean(r.last))))?.code || longest(text, true));
+		const text = lower(raw).split(/\s+/).filter(Boolean).join(' ');
+		read.set(raw, flag(raw, false) || longest(text, false) || table.find((r) => r.codes?.some((c) => standsAlone(raw, c, Boolean(r.last))))?.code || longest(text, true) || flag(raw, true));
 	}
 	return region(read.get(raw));
 }

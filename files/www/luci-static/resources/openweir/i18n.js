@@ -3,7 +3,7 @@
 // agrees with {n}; tc() keys a text that reads differently by context.
 export const locale = (() => {
 	const [language, ...rest] = String(document.documentElement.lang || '').toLowerCase().split(/[-_]/);
-	if (language === 'zh') return rest.some((part) => ['hant', 'tw', 'hk', 'mo'].includes(part)) ? 'zh-TW' : 'zh-CN';
+	if (language === 'zh') return !rest.includes('hans') && rest.some((part) => ['hant', 'tw', 'hk', 'mo'].includes(part)) ? 'zh-TW' : 'zh-CN';
 	return { pt: 'pt-BR', ja: 'ja-JP', ko: 'ko-KR', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', it: 'it-IT' }[language] || 'en-US';
 })();
 const table = locale === 'zh-CN' ? null : (await import('./locales/' + locale + '.js')).default;

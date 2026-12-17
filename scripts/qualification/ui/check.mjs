@@ -1444,8 +1444,8 @@ async function checkRegions(browser, base) {
 		const read = await page.evaluate(async (names) => {
 			const { regionOf } = await import('/regions.js');
 			return names.map((n) => regionOf(n)?.code || '');
-		}, ['香港 01', '深港专线 02', '🇯🇵 Tokyo', '🇩🇪 Node', 'UK-03', 'USA 01', '印度尼西亚', '印度 孟买', '回国专线', 'Node 7', 'HKT 01', '索马里 01', 'Oman 02', 'Romania 03', '中国香港 IPLC', 'CN2 GIA 洛杉矶']);
-		assert.deepEqual(read, ['HK', 'HK', 'JP', 'DE', 'GB', 'US', 'ID', 'IN', 'CN', '', '', 'SO', 'OM', 'RO', 'HK', 'US']);
+		}, ['香港 01', '深港专线 02', '🇯🇵 Tokyo', '🇩🇪 Node', 'UK-03', 'USA 01', '印度尼西亚', '印度 孟买', '回国专线', 'Node 7', 'HKT 01', '索马里 01', 'Oman 02', 'Romania 03', '中国香港 IPLC', 'CN2 GIA 洛杉矶', '🇺🇲 美西 02', '🇨🇳 TW 01', '上海 地区']);
+		assert.deepEqual(read, ['HK', 'HK', 'JP', 'DE', 'GB', 'US', 'ID', 'IN', 'CN', '', '', 'SO', 'OM', 'RO', 'HK', 'US', 'US', 'TW', '']);
 	} finally { await page.close(); }
 	const bare = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	try {
