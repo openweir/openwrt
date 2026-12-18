@@ -110,10 +110,16 @@ func New(s Store, b Backend, t Timing) *Manager {
 	m.state.FailOpen = true
 	return m
 }
-func (m *Manager) Status() Status {
+
+// StatusView shares the published intent. Callers must not edit its maps or slices.
+func (m *Manager) StatusView() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := m.state
+	return m.state
+}
+
+func (m *Manager) Status() Status {
+	s := m.StatusView()
 	s.Intent = s.Intent.clone()
 	return s
 }

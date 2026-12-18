@@ -240,9 +240,19 @@ func exitState(st router.Status, m *router.Manager) exitKey {
 	}
 	k.revision, k.applied = st.Intent.Revision, st.Applied
 	groups := m.GroupState(st.Intent.Scope())
-	for _, id := range slices.Sorted(maps.Keys(groups)) {
-		k.members += id + "\x00" + groups[id].Applied + "\x00"
+	var members strings.Builder
+	size := 0
+	for id, g := range groups {
+		size += len(id) + len(g.Applied) + 2
 	}
+	members.Grow(size)
+	for _, id := range slices.Sorted(maps.Keys(groups)) {
+		members.WriteString(id)
+		members.WriteByte(0)
+		members.WriteString(groups[id].Applied)
+		members.WriteByte(0)
+	}
+	k.members = members.String()
 	return k
 }
 

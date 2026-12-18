@@ -317,7 +317,7 @@ func (m *Manager) PruneChoices(source string, p subscription.Profile) {
 func (m *Manager) GroupState(source string) map[string]GroupResult {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ret := map[string]GroupResult{}
+	ret := make(map[string]GroupResult, len(m.state.Intent.Choices[source]))
 	for id, v := range m.state.Intent.Choices[source] {
 		r := m.groups[source+"\x00"+id]
 		if r.Saved == "" {

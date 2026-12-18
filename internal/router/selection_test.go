@@ -149,3 +149,19 @@ func TestChoiceRejectsStalePlanEvenWithSameScope(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestStatusViewSurvivesLaterChoices(t *testing.T) {
+	m := New(&fakeStore{i: initial()}, nil, DefaultTiming)
+	first := m.StatusView()
+	if _, err := m.Choose(first.Intent, "group", "one"); err != nil {
+		t.Fatal(err)
+	}
+	second := m.StatusView()
+	if _, err := m.Choose(second.Intent, "group", "two"); err != nil {
+		t.Fatal(err)
+	}
+	scope := second.Intent.Scope()
+	if len(first.Intent.Choices) != 0 || second.Intent.Choices[scope]["group"] != "one" || m.StatusView().Intent.Choices[scope]["group"] != "two" {
+		t.Fatal("published choice mutated")
+	}
+}

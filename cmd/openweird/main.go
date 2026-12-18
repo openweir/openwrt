@@ -244,13 +244,21 @@ func (s *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": e.Error()})
 		return
 	}
-	_ = json.NewEncoder(w).Encode(v)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
 }
-func items[T any](v []T) map[string]any {
+
+type itemList struct {
+	Items           any  `json:"items"`
+	HardwareOffload bool `json:"hardware_offload,omitempty"`
+}
+
+func items[T any](v []T) itemList {
 	if v == nil {
 		v = []T{}
 	}
-	return map[string]any{"items": v}
+	return itemList{Items: v}
 }
 func (s *app) handle(ctx context.Context, method string, r request) (any, error) {
 	events := s.sys.Records()
@@ -264,7 +272,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		s.usage.Fill(v, time.Now(), time.Duration(r.Today)*time.Millisecond)
 		out := items(v)
 		if r.Today > 0 && router.HardwareOffload(ctx) {
-			out["hardware_offload"] = true
+			out.HardwareOffload = true
 		}
 		return out, e
 	case "device_traffic":
@@ -288,7 +296,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		}
 		return s.tests.snapshot(profile, r.Method)
 	case "status":
-		status := s.m.Status()
+		status := s.m.StatusView()
 		status.Version = subscription.PackageVersion()
 		if t := cnlist.Updated(); !t.IsZero() {
 			status.ChinaLists = t.UnixMilli()
@@ -306,7 +314,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		}
 		return status, nil
 	case "groups":
-		return s.m.GroupState(s.m.Status().Intent.Scope()), nil
+		return s.m.GroupState(s.m.StatusView().Intent.Scope()), nil
 	case "live_groups":
 		v, e := s.sys.Client().Groups(ctx)
 		return items(v), e
