@@ -35,8 +35,11 @@ export function fixture(empty = false, preparing = false, state = '') {
 		...(i === 0 ? { origin: 'https://platform.invalid', account: 'lin@example.com', updated_at: new Date(Date.now() - 120000).toISOString(), notices: [{code:'platform_routing_warnings', at:'1'}],
 			plan: { id: 1, planName: name, status: 'active', usable: true, total: 200 * 2 ** 30, upload: 5 * 2 ** 30, download: 37 * 2 ** 30, expireAt: '2026-12-19',
 				autoRenew: false, onlineDevices: 2, deviceLimit: 3, resetMode: 'purchase_day', nextResetAt: '2026-12-28' } } : {}),
-		// An automatic refresh got a version the router cannot use.
-		...(i === 1 ? { pending_update: {code:'update_blocked', notices:['routing_disappeared']} } : {}),
+		// A link's host, without its credential.
+		...(i > 0 ? { host: 'fixture.invalid' } : {}),
+		// An automatic refresh got a version the router cannot use; the last update dropped the edit
+		// of a node it no longer has.
+		...(i === 1 ? { pending_update: {code:'update_blocked', notices:['routing_disappeared']}, dropped_edits: 1 } : {}),
 		...(i === 2 ? {
 			notices: [{code:'mihomo_unsupported_rule_set',at:'Media',resource:'SRS'}],
 			// An automatic refresh downloaded an update that waits for confirmation.
