@@ -166,7 +166,7 @@ export function mount(root, invoke) {
 	const tries = (e) => (/timed? ?out/i.test(e?.message || '') ? 2 : 6);
 	const rereadable = new Set(['task', 'status', 'traffic', 'groups', 'live_groups', 'latencies', 'logs',
 		'connections', 'environment', 'devices', 'custom_rules', 'network_preferences', 'plugin_check',
-		'subscription_read', 'source_url', 'kernel_read', 'conflicts']);
+		'subscription_read', 'source_url', 'kernel_read', 'conflicts', 'rule_sets']);
 	const call = async (method, args) => {
 		for (let attempt = 1; ; attempt++) {
 			try {
@@ -203,11 +203,14 @@ export function mount(root, invoke) {
 	};
 	// A light toast for an outcome that needs no place on the page; with undo, a deletion's, its
 	// 撤销 for as long as it shows.
-	function toast(title, text = '', { undo = null, seconds = 2 } = {}) {
+	// A failure's toast (tone 'error') shows longer, with a warning mark.
+	function toast(title, text = '', { undo = null, seconds = 0, tone = '' } = {}) {
 		if (disconnected) return;
 		const close = h('button', { type: 'button', 'aria-label': t('关闭') }, icon('x', 14, 2));
 		const back = undo && h('button', { type: 'button', class: 'ow-link ow-toast-undo' }, t('撤销'));
-		const item = h('div', { class: 'ow-toast', 'data-page': undo ? route().page : null }, h('span', { class: 'ow-toast-icon' }, icon('check', 14, 2.4)),
+		const failed = tone === 'error';
+		const item = h('div', { class: 'ow-toast', role: failed ? 'alert' : 'status', 'data-tone': failed ? 'error' : null, 'data-page': undo ? route().page : null },
+			h('span', { class: 'ow-toast-icon' }, icon(failed ? 'alert' : 'check', 14, 2.4)),
 			h('div', {}, h('strong', {}, title), text && h('span', {}, text)), back, close);
 		const remove = () => item.remove();
 		close.addEventListener('click', remove);
@@ -220,7 +223,7 @@ export function mount(root, invoke) {
 			}
 		});
 		toasts.append(item);
-		setTimeout(remove, seconds * 1000);
+		setTimeout(remove, (seconds || (failed ? 6 : undo ? 5 : 2)) * 1000);
 	}
 	// What a keyed line shows outlives a re-render of its page, such as the overview's after the
 	// service changed phase, for as long as the alert would show it: the line registered under the
@@ -502,7 +505,7 @@ export function mount(root, invoke) {
 		if (!trigger) t.setAttribute('aria-label', label);
 		t.setAttribute('aria-haspopup', 'menu');
 		t.setAttribute('aria-expanded', 'false');
-		let list = null;
+		let list = null, point = null;
 		const close = (refocus = true) => {
 			if (!list) return;
 			openMenus.delete(close);
@@ -520,18 +523,35 @@ export function mount(root, invoke) {
 		// The menu follows its button as the page scrolls, and goes once the button is out of view.
 		const place = () => {
 			if (!list) return;
-			const r = t.getBoundingClientRect(),
-				m = list.getBoundingClientRect();
+			const m = list.getBoundingClientRect();
+			if (point) {
+				list.style.top = Math.max(8, point.y + m.height <= innerHeight - 8 ? point.y : point.y - m.height) + 'px';
+				list.style.left = Math.max(8, Math.min(point.x, innerWidth - 8 - m.width)) + 'px';
+				return;
+			}
+			const r = t.getBoundingClientRect();
 			if (r.bottom < 0 || r.top > innerHeight) return close(false);
 			const below = r.bottom + 6 + m.height <= innerHeight - 8;
 			list.style.top = (below ? r.bottom + 6 : Math.max(8, r.top - 6 - m.height)) + 'px';
 			list.style.left = Math.max(8, Math.min(r.right - m.width, innerWidth - 8 - m.width)) + 'px';
 		};
 		const drop = (e) => {
-			if (!list?.contains(e?.target)) place();
+			if (list?.contains(e?.target)) return;
+			if (point) close(false);
+			else place();
 		};
 		t.addEventListener('click', () => {
 			if (list) return close();
+			point = null;
+			open();
+		});
+		// A right-click opens the same menu where the pointer is.
+		t.openAt = (x, y) => {
+			close(false);
+			point = { x, y };
+			open();
+		};
+		function open() {
 			if (t.getAttribute('aria-disabled') === 'true' || t.disabled) return;
 			list = h('div', { class: 'ow-menu', role: 'menu', 'aria-label': label });
 			for (const item of typeof items === 'function' ? items() : items) {
@@ -596,7 +616,7 @@ export function mount(root, invoke) {
 			window.addEventListener('scroll', drop, true);
 			window.addEventListener('resize', drop);
 			list.querySelector('button:not([aria-disabled="true"])')?.focus({ preventScroll: true });
-		});
+		}
 		t.addEventListener('keydown', (e) => {
 			if (e.key === 'ArrowDown' && !list) {
 				e.preventDefault();

@@ -256,7 +256,7 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 			head({ title: t('这个账户还没有订阅'), at: 3, name: t('选择订阅') });
 			mount.replaceChildren(
 				u.h('p', { class: 'ow-muted' }, account),
-				u.h('p', {}, t('在服务商网站购买套餐后，订阅页会自动同步；也可以在账户的 ⋯ 里刷新。')),
+				u.h('p', {}, t('在服务商网站购买套餐后，订阅页会自动同步。')),
 				u.foot(u.h('a', { class: 'ow-button', href: origin + '/plans', target: '_blank', rel: 'noopener' }, t('选购套餐'), icon('external', 14)), u.button(t('完成'), () => finish(null), 'ow-primary')),
 			);
 			return;

@@ -1,11 +1,11 @@
-import { h, icon, bytes, day, providerMark, siteLogo, badge, planExpired } from '../dom.js';
+import { h, icon, bytes, day, providerMark, siteLogo, planExpired } from '../dom.js';
 import { t } from '../i18n.js';
 import { login } from './signin.js';
-import { write, logout, hostOf } from './sources.js';
+import { write, logout, hostOf, refreshButton, contextMenu } from './sources.js';
 
-// A provider's subscriptions by account, as 订阅 lists them, the desktop app's way: a section each
-// account, its row opening the account, then its subscriptions. The account shows the subscription
-// in use with its usage and renewal, the account's subscriptions and 账户与安全.
+// A provider's subscriptions by account, as 订阅 lists them: the account's row, which opens it, then
+// its subscriptions. The account shows the subscription in use with its usage and renewal, the
+// account's subscriptions and 账户与安全.
 export function accountsOf(sources) {
 	const byAccount = new Map();
 	for (const s of sources) {
@@ -26,32 +26,39 @@ const about = (plans) => {
 	};
 };
 export const accountLink = (plans) => '#subscriptions/account:' + encodeURIComponent(plans[0].source);
-const accountNote = ({ first, signedOut, synced }) => signedOut
+const accountNote = ({ first, origin, signedOut }) => signedOut
 	? h('span', { class: 'ow-warn-text' }, [first.account, t('需要重新登录')].filter(Boolean).join(' · '))
-	: h('small', {}, [first.account, synced && ago(synced)].filter(Boolean).join(' · '));
+	: h('small', {}, [hostOf(origin), first.account].filter(Boolean).join(' · '));
+const refreshAccount = async (u, a) => {
+	await write(u, 'account', { source: a.first.source });
+	await u.refresh();
+};
 function accountMenu(u, a, plans) {
 	return u.menu(t('{name} 账户的操作', { name: a.site }), [
-		[t('刷新'), async () => {
-			await write(u, 'account', { source: a.first.source });
-			await u.refresh();
-		}],
+		[t('刷新'), () => refreshAccount(u, a)],
 		[t('在用户中心打开'), () => window.open(a.origin + '/', '_blank', 'noopener')],
 		'-',
 		[t('退出登录…'), () => logout(u, a.site, plans), { danger: true }],
 	]);
 }
 
-// On 订阅: the account's section, its row and then its subscriptions.
+// Under 服务商: the account's row, its provider's mark and the account over how many devices are
+// online, opening the account; its refresh at the end. Then its subscriptions.
 export function accountSection(u, kit, plans) {
 	const a = about(plans);
-	const synced = a.signedOut ? h('span', { class: 'ow-warn-text' }, t('需要重新登录')) : a.synced ? h('small', {}, ago(a.synced)) : null;
-	const open = h('a', { class: 'ow-account-open', href: accountLink(plans) },
-		h('div', { class: 'ow-source-main' }, h('div', { class: 'ow-source-title' }, h('strong', {}, a.first.account || a.site)), synced),
-		icon('right', 14, 2));
-	const row = h('div', { class: 'ow-source-row ow-account-row' }, open, h('div', { class: 'ow-actions' }, accountMenu(u, a, plans)));
-	return h('section', { class: 'ow-source-group', 'aria-label': a.site },
-		h('div', { class: 'ow-source-group-head' }, providerMark({ name: a.site, logo: siteLogo(a.origin) }, 24), h('strong', {}, a.site)),
-		h('div', { class: 'ow-list' }, row, ...plans.map(kit.sourceRow)));
+	const p = plans.find((s) => s.plan?.onlineDevices != null)?.plan;
+	const line = a.signedOut ? h('small', { class: 'ow-sub-line', 'data-tone': 'warn' }, t('登录已失效，请重新登录'))
+		: p ? h('small', { class: 'ow-sub-line' }, p.deviceLimit > 0 ? t('{online} / {limit} 台设备在线', { online: p.onlineDevices, limit: p.deviceLimit }) : t('{online} 台设备在线', { online: p.onlineDevices }))
+		: a.synced ? h('small', { class: 'ow-sub-line' }, ago(a.synced)) : null;
+	const open = h('button', { type: 'button', class: 'ow-sub-main ow-account-open' }, providerMark({ name: a.site, logo: siteLogo(a.origin) }, 28),
+		h('span', { class: 'ow-sub-text' }, h('span', { class: 'ow-sub-title' }, h('strong', {}, a.first.account || a.site), a.first.account ? h('small', {}, a.site) : null), line));
+	open.addEventListener('click', () => (a.signedOut ? u.go('subscriptions', 'login:' + a.first.source) : u.go('subscriptions', 'account:' + a.first.source)));
+	const menu = accountMenu(u, a, plans);
+	menu.hidden = true;
+	const row = h('div', { class: 'ow-sub-row ow-account-row' }, open,
+		h('div', { class: 'ow-actions' }, !a.signedOut && refreshButton(u, t('刷新 {name}', { name: a.site }), () => refreshAccount(u, a)), menu));
+	contextMenu(row, menu);
+	return h('div', { class: 'ow-list ow-account-list', 'aria-label': a.site }, h('div', { class: 'ow-sub' }, row), ...plans.map(kit.sourceRow));
 }
 
 // #subscriptions/account:<a subscription of it>: the account, under 订阅.
@@ -72,7 +79,7 @@ export function accountPage(u, kit, plans) {
 	const head = h('div', { class: 'ow-page-head' },
 		h('div', { class: 'ow-page-title' }, back, h('div', { class: 'ow-account-head' },
 			providerMark({ name: a.site, logo: siteLogo(a.origin) }, 28), h('h1', {}, a.site), accountNote(a), h('span', { class: 'ow-spacer' }), accountMenu(u, a, plans))));
-	return h('div', { class: 'ow-stack ow-accounts-page' }, head, kit.allBanner,
+	return h('div', { class: 'ow-stack ow-accounts-page' }, head,
 		h('section', { class: 'ow-account', 'aria-label': a.site },
 			h('div', { class: 'ow-account-body' },
 				h('div', { class: 'ow-stack ow-account-col' },
@@ -137,7 +144,7 @@ function currentCard(u, s, origin, relogin, synced) {
 	const total = Number(usage.total) || 0;
 	const share = total > 0 ? Math.min(1, used / total) : 0;
 	const expired = s && planExpired(s);
-	const state = !s ? null : expired ? badge(t('已到期'), 'error') : s.suspended ? badge(t('暂不可用'), 'warning') : badge(p.trial ? t('试用') : t('有效'), 'success');
+	const state = !s ? null : expired ? h('span', { class: 'ow-warn-text' }, t('已到期，续费后恢复')) : s.suspended ? h('span', { class: 'ow-warn-text' }, t('暂不可用，请到服务商处查看')) : p.trial ? h('small', {}, t('试用')) : null;
 	const row = (label, value, hint) => h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, label), hint && h('small', {}, hint)), h('span', { class: 'ow-kv-value' }, value));
 	const rows = [];
 	if (relogin) {

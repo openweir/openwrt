@@ -25,7 +25,7 @@ const svgNS = 'http://www.w3.org/2000/svg';
 const icons = {
 	power: 'M12 3v8 M6.3 6.3a8 8 0 1 0 11.4 0',
 	plus: 'M12 5v14 M5 12h14',
-	refresh: 'M20 12a8 8 0 1 1-2.3-5.6 M20 4v5h-5',
+	refresh: 'M3 12a9 9 0 0 1 15-6.7L21 8 M21 3v5h-5 M21 12a9 9 0 0 1-15 6.7L3 16 M3 21v-5h5',
 	download: 'M12 4v11 M7 10l5 5 5-5 M5 20h14',
 	upload: 'M12 20V9 M7 14l5-5 5 5 M5 4h14',
 	search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M20 20l-4-4',
@@ -862,6 +862,15 @@ export function conflictItem(kind, name) {
     if (kind === 'service' || kind === 'autostart') name = pluginName(name);
     return conflictKinds[kind] ? conflictKinds[kind] + ' ' + name : name;
 }
+// A download the server refused, by what its status means for the person: what happened and what to do.
+export function httpMessage(status, provider) {
+    const n = Number(status);
+    if (n === 401 || n === 403) return provider ? t('服务商拒绝下载订阅引用的文件，订阅可能已到期，续费或更新订阅后再试') : t('订阅链接可能已过期或被重置，请到服务商处取得新链接');
+    if (n === 404 || n === 410) return provider ? t('找不到订阅引用的节点或规则文件，请稍后再更新，一直这样请联系服务商') : t('找不到这个订阅，请检查链接，或到服务商处取得新链接');
+    if (n === 429) return t('请求太频繁，请过几分钟再更新');
+    if (n >= 500) return t('服务商的服务器暂时出错，请稍后再更新');
+    return provider ? t('订阅引用的节点或规则文件下载失败，请稍后再更新') : t('订阅下载失败，请检查链接后再更新');
+}
 const errorPatterns = [
     [/^local health: (.+)$/s, (m) => t('内核健康检查连续失败 · {reason}', { reason: errorMessage(m[1]) })],
     [/^local control unavailable: (.+)$/s, () => t('本地控制接口不可用')],
@@ -884,8 +893,8 @@ const errorPatterns = [
     }],
     [/^(configuration|proxy|proxy group|rules?)(?:\[\d+\])?: (.+)$/s, (m) => (rejectedEntries[m[1]] ? rejectedEntries[m[1]] + ' · ' : '') + errorMessage(m[2])],
     [/^candidate core rejected (\S+) configuration$/, (m) => t('内核拒绝了 {name} 配置', { name: m[1] })],
-    [/^subscription_http_([1-5][0-9]{2})$/, (m) => t('订阅服务器返回 HTTP {status}', { status: m[1] })],
-    [/^provider_http_([1-5][0-9]{2})$/, (m) => t('节点或规则提供方返回 HTTP {status}', { status: m[1] })],
+    [/^subscription_http_([1-5][0-9]{2})$/, (m) => httpMessage(m[1], false)],
+    [/^provider_http_([1-5][0-9]{2})$/, (m) => httpMessage(m[1], true)],
     [/^(?:subscription|provider)_tls_([a-z_]+)$/, (m) => tlsMessage({ reason: m[1] }) || t('HTTPS 证书校验失败')],
     // The certificate check a kernel download failed, with its validity dates (tlsdiag Wire).
     [/^release_tls (\{.*\})$/, (m) => {

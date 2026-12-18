@@ -1,33 +1,7 @@
-/* On 订阅, an account is the first row under its provider: its email and when it last synced, opening
-   the account. The account's page goes back to 订阅 and has two columns: the subscription in use, and
+/* On 订阅, an account is the first row of its list: its provider's mark and the account, opening it. The account's page goes back to 订阅 and has two columns: the subscription in use, and
    the account's subscriptions over 账户与安全. The sign-in's steps sit in a card of their own. */
-.ow a.ow-account-open {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	min-width: 0;
-	margin: -6px -8px;
-	padding: 6px 8px;
-	border-radius: 10px;
-	color: inherit;
-	text-decoration: none;
-}
-.ow a.ow-account-open:hover {
-	background: var(--ow-tint);
-}
-.ow a.ow-account-open > .ow-source-main {
-	flex: 1;
-}
-.ow a.ow-account-open > .ow-icon {
+.ow button.ow-account-open > .ow-avatar {
 	flex: none;
-	color: var(--ow-subtle);
-}
-.ow .ow-account-open small {
-	overflow: hidden;
-	color: var(--ow-subtle);
-	font-size: 13px;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 .ow .ow-accounts-page .ow-page-title {
 	display: flex;

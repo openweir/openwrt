@@ -823,17 +823,47 @@
 	-webkit-appearance: none;
 	margin: 0;
 }
+/* A field: its label on the left, level with the control, and a form's controls in one column. */
 .ow .ow-field {
-	display: flex;
-	flex-direction: column;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 6px;
 	min-width: 0;
 }
+.ow .ow-field:has(> span:first-child) {
+	grid-template-columns: var(--ow-label-width, 112px) minmax(0, 1fr);
+	align-items: start;
+	column-gap: 12px;
+}
+.ow .ow-field:has(> span:first-child) > :not(:first-child) {
+	grid-column: 2;
+}
 .ow .ow-field > span:first-child {
+	padding-top: 9px;
 	color: var(--ow-text);
 	font-size: 13px;
 	font-weight: 500;
 	line-height: 20px;
+	overflow-wrap: anywhere;
+}
+/* A field holding a list to pick from keeps its label over it. */
+.ow .ow-field.ow-stacked {
+	grid-template-columns: minmax(0, 1fr);
+}
+.ow .ow-field.ow-stacked > * {
+	grid-column: auto;
+}
+.ow .ow-field.ow-stacked > span:first-child {
+	padding-top: 0;
+}
+.ow .ow-field:has(> .ow-switch) {
+	align-items: center;
+}
+.ow .ow-field:has(> .ow-switch) > span:first-child {
+	padding-top: 0;
+}
+.ow .ow-field > .ow-switch {
+	justify-self: start;
 }
 .ow .ow-field > small,
 .ow .ow-hint {
@@ -1413,6 +1443,9 @@ body:has(.ow-frame) {
 	background: var(--ow-success);
 	color: #fff;
 }
+.ow .ow-toast[data-tone='error'] .ow-toast-icon {
+	background: var(--ow-danger);
+}
 .ow .ow-toast > button.ow-toast-undo {
 	width: auto;
 	padding: 0 6px;
@@ -1699,16 +1732,6 @@ body:has(.ow-frame) {
 	font-size: 14px;
 	overflow-wrap: anywhere;
 }
-.ow .ow-inline-field {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-}
-.ow .ow-inline-field > input {
-	flex: 1;
-	min-width: 0;
-}
 .ow .ow-environment {
 	display: flex;
 	flex-direction: column;
@@ -1902,6 +1925,11 @@ body:has(.ow-frame) {
 
 /* ---- Phone width: the plugin panel at 650px or less ------------------------------------------
    The rail becomes the brand over a row of pills; a dialog rises from the bottom as a sheet. */
+@container (max-width: 480px) {
+	.ow .ow-field {
+		--ow-label-width: 84px;
+	}
+}
 @container (max-width: 650px) {
 	.ow .ow-wide-only {
 		display: none;

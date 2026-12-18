@@ -1,5 +1,4 @@
-/* 订阅: the subscriptions under their kinds, one row each: its name and state, its plan, a line of
-   facts, then the next step and ⋯. Wide screens put the kinds side by side. */
+/* 订阅: the providers' accounts with their subscriptions, the other subscriptions, then the overrides. */
 .ow .ow-sources-page > :not(.ow-page-head, .ow-feedback:empty),
 .ow .ow-settings {
 	width: 100%;
@@ -40,84 +39,275 @@
 	text-overflow: ellipsis;
 	min-width: 0;
 }
-.ow .ow-source-mark {
-	display: grid;
-	place-items: center;
+.ow .ow-sources-page .ow-source-group > .ow-list + .ow-list {
+	margin-top: 4px;
+}
+/* A subscription: the arrow to its nodes, its name and node count over one line, its refresh and ⋯,
+   and a check while it is in use. Its nodes open under it. */
+.ow .ow-sub + .ow-sub {
+	border-top: 1px solid var(--ow-hair);
+}
+.ow .ow-sub-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 56px;
+	margin-inline: -8px;
+	padding-inline: 4px 8px;
+}
+.ow .ow-sub-row > .ow-actions {
+	flex: none;
+	gap: 4px;
+}
+.ow button.ow-disclose {
 	flex: none;
 	width: 24px;
 	height: 24px;
-	border-radius: 7px;
-	background: var(--ow-recessed);
-	box-shadow: inset 0 0 0 1px var(--ow-hair);
-	color: var(--ow-strong);
+	padding: 0;
+	border-radius: 6px;
+	background: none;
+	box-shadow: none;
+	color: var(--ow-subtle);
 }
-.ow .ow-source-row {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	align-items: center;
-	gap: 4px 12px;
-	min-height: 56px;
-	padding: 10px 0;
-	border-top: 1px solid var(--ow-hair);
+.ow button.ow-disclose > .ow-icon {
+	transition: transform 0.15s ease;
 }
-.ow .ow-source-row:first-child {
-	border-top: 0;
+.ow button.ow-disclose[aria-expanded='true'] > .ow-icon {
+	transform: rotate(90deg);
 }
-.ow .ow-source-main {
+.ow button.ow-sub-main {
 	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 12px;
+	min-width: 0;
+	height: auto;
+	min-height: 48px;
+	padding: 6px 8px;
+	border-radius: 10px;
+	background: none;
+	box-shadow: none;
+	color: inherit;
+	font-weight: inherit;
+	text-align: start;
+}
+.ow button.ow-sub-main:hover {
+	background: var(--ow-tint);
+}
+.ow button.ow-sub-main:not(.ow-account-open) {
 	flex-direction: column;
-	gap: 4px;
-	min-width: 0;
+	align-items: stretch;
+	justify-content: center;
+	gap: 2px;
 }
-/* A long name keeps its words: the state badge goes under it when both do not fit. */
-.ow .ow-source-title {
+.ow .ow-sub-text {
 	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 4px 8px;
+	flex: 1;
+	flex-direction: column;
+	gap: 2px;
 	min-width: 0;
 }
-.ow .ow-source-title > strong {
+.ow .ow-sub-title {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
 	min-width: 0;
+}
+.ow .ow-sub-title > strong {
+	min-width: 0;
+	overflow: hidden;
 	color: var(--ow-strong);
 	font-size: 14px;
 	font-weight: 500;
-	white-space: nowrap;
-	overflow: hidden;
 	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-.ow .ow-source-main > .ow-meter {
-	width: 280px;
-	max-width: 100%;
-	height: 5px;
+.ow .ow-sub-title > small {
+	flex: none;
+	color: var(--ow-subtle);
+	font-size: 12px;
 }
-.ow .ow-source-line {
-	line-height: 1.5;
+.ow .ow-sub-line {
+	overflow: hidden;
+	color: var(--ow-subtle);
+	font-size: 12px;
+	line-height: 18px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-.ow .ow-source-line.is-bad {
+.ow .ow-sub-line[data-tone='warn'] {
+	color: var(--ow-warning-text, var(--ow-danger-text));
+	white-space: normal;
+}
+.ow .ow-sub-check {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 20px;
+	color: var(--ow-brand);
+}
+.ow button.ow-refresh {
+	background: none;
+	box-shadow: none;
+	color: var(--ow-brand);
+}
+.ow button.ow-refresh:hover {
+	background: var(--ow-tint);
+}
+/* The refresh turns while its subscription updates, in place of the spinner other buttons show. */
+.ow button.ow-refresh[aria-busy='true'] {
+	opacity: 1;
+}
+.ow button.ow-refresh[aria-busy='true']::before {
+	content: none;
+}
+.ow button.ow-refresh[aria-busy='true'] > .ow-icon {
+	display: block;
+	animation: ow-spin 0.9s linear infinite;
+}
+.ow button.ow-update-all[aria-busy='true'] {
+	opacity: 1;
+}
+.ow .ow-sub-nodes {
+	margin: 0 -8px 8px 22px;
+}
+/* A node: its flag, the name over the protocol, the latency at the end; it opens its settings. */
+.ow .ow-node-rows {
+	display: flex;
+	flex-direction: column;
+}
+.ow button.ow-node-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	height: auto;
+	min-height: 44px;
+	padding: 4px 8px;
+	border-radius: 8px;
+	background: none;
+	box-shadow: none;
+	color: inherit;
+	font-weight: inherit;
+	text-align: start;
+}
+.ow button.ow-node-row:hover {
+	background: var(--ow-tint);
+}
+.ow .ow-node-row > .ow-flag,
+.ow .ow-node-row > .ow-icon,
+.ow .ow-node-row > .ow-flag-space {
+	flex: none;
+	width: 18px;
+}
+.ow .ow-node-text {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+}
+.ow .ow-node-text > strong {
+	overflow: hidden;
+	color: var(--ow-strong);
+	font-size: 13px;
+	font-weight: 500;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ow .ow-node-text > small {
+	color: var(--ow-subtle);
+	font-size: 12px;
+}
+.ow .ow-node-row > .ow-latency {
+	flex: none;
+}
+.ow .ow-node-empty {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+	padding: 10px 8px;
+	font-size: 13px;
+}
+.ow button.ow-node-more {
+	align-self: flex-start;
+	margin: 6px 8px;
+}
+.ow .ow-empty-line {
+	margin: 0;
+	padding: 24px 4px;
+	color: var(--ow-subtle);
+	font-size: 14px;
+}
+/* A subscription's details and 添加: two columns, what it is beside its nodes; one under 860 px. */
+.ow .ow-source-page,
+.ow .ow-add-page,
+.ow .ow-node-page {
+	width: 100%;
+	max-width: 1040px;
+	margin-inline: auto;
+}
+.ow .ow-source-body {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+	gap: 20px;
+	align-items: start;
+}
+.ow .ow-source-info > .ow-kv-list .ow-kv > .ow-meter {
+	width: 120px;
+}
+.ow .ow-source-info .ow-banner > button {
+	flex: none;
+}
+.ow button.ow-kv.ow-kv-link {
+	width: 100%;
+	height: auto;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+	color: inherit;
+	font-weight: inherit;
+	text-align: start;
+}
+.ow .ow-kv-list > button.ow-kv:first-child {
+	border-top: 0;
+}
+.ow button.ow-kv.ow-kv-link > .ow-icon {
+	flex: none;
 	color: var(--ow-subtle);
 }
-.ow .ow-source-row > .ow-actions {
-	flex-wrap: nowrap;
-	gap: 6px;
+.ow .ow-way-mark {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 28px;
+	height: 28px;
+	border-radius: 8px;
+	background: var(--ow-recessed);
+	color: var(--ow-strong);
 }
-.ow .ow-source-row > .ow-feedback {
-	grid-column: 1 / -1;
+.ow .ow-source-nodes > .ow-toolbar > .ow-search {
+	flex: 1;
 }
-.ow .ow-source-row > .ow-feedback:empty {
-	display: none;
+.ow .ow-node-list {
+	padding: 4px 8px;
 }
-.ow .ow-source-status {
-	color: var(--ow-text);
-	font-size: 12px;
-	line-height: 1.5;
+.ow .ow-form-card {
+	gap: 14px;
 }
-.ow .ow-source-status[data-tone='error'] {
-	color: var(--ow-danger-text);
+.ow .ow-node-form {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	max-width: 640px;
 }
-.ow .ow-source-status details > summary {
-	display: inline;
-	cursor: pointer;
+.ow .ow-node-section {
+	gap: 8px;
+}
+@container (max-width: 860px) {
+	.ow .ow-source-body {
+		grid-template-columns: minmax(0, 1fr);
+	}
 }
 .ow .ow-notices {
 	display: inline;
