@@ -162,10 +162,11 @@ func (c *Cache) clone() *Cache {
 // A Store keeps a Cache on flash, so that it outlives restarts. Readers share one copy, which an
 // edit replaces whole.
 type Store struct {
-	path  string
-	mu    sync.Mutex
-	cache *Cache
-	dirty bool
+	path      string
+	mu        sync.Mutex
+	cache     *Cache
+	dirty     bool
+	savedLang string
 }
 
 // Open returns the store of a file, read when first needed.
@@ -191,6 +192,7 @@ func (s *Store) loadLocked() *Cache {
 		c = &Cache{}
 	}
 	s.cache = c.clone()
+	s.savedLang = c.Lang
 	return s.cache
 }
 
@@ -206,6 +208,30 @@ func (s *Store) Edit(edit func(*Cache) bool) bool {
 	return true
 }
 
+// SetLanguage shares the immutable maps and defers a language-only write until
+// the next checkpoint. Two viewers can prefer different languages.
+func (s *Store) SetLanguage(lang string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current := s.loadLocked()
+	if current.Lang == lang {
+		return false
+	}
+	next := *current
+	next.Lang = lang
+	s.cache = &next
+	return true
+}
+
+func (s *Store) FlushLanguage() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cache == nil || s.cache.Lang == s.savedLang {
+		return nil
+	}
+	return s.saveLocked()
+}
+
 // Save writes the cache when an edit changed it since it was last written.
 func (s *Store) Save() error {
 	s.mu.Lock()
@@ -213,6 +239,10 @@ func (s *Store) Save() error {
 	if !s.dirty {
 		return nil
 	}
+	return s.saveLocked()
+}
+
+func (s *Store) saveLocked() error {
 	b, err := json.Marshal(s.loadLocked())
 	if err != nil {
 		return err
@@ -223,6 +253,7 @@ func (s *Store) Save() error {
 	if err = atomicfile.WriteFile(s.path, b, 0o600, ".exits-*"); err != nil {
 		return err
 	}
+	s.savedLang = s.cache.Lang
 	s.dirty = false
 	return nil
 }

@@ -248,6 +248,7 @@ func (s *app) schedule(ctx context.Context) {
 	readSchedule := router.Sources().RefreshSchedule()
 	attempt := map[string]time.Time{}
 	previous := time.Now()
+	savedLang := previous
 	// A helper that observed the old clock can still be finishing its RPC
 	// when NTP fires. Include its result on the next minute ticks.
 	drainUntil := previous.Add(2 * time.Minute)
@@ -279,6 +280,10 @@ func (s *app) schedule(ctx context.Context) {
 		s.retryBootstrapClock(now)
 		if periodic {
 			s.keepVPNGate(ctx, now)
+			if now.Sub(savedLang) >= 10*time.Minute && s.places != nil && ctx.Err() == nil {
+				s.flushLanguage()
+				savedLang = now
+			}
 		}
 		var interval time.Duration
 		if periodic {

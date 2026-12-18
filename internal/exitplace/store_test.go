@@ -161,3 +161,29 @@ func TestPruneDropsWhatNoNodeUses(t *testing.T) {
 		t.Fatal("pruning again dropped something")
 	}
 }
+
+func TestLanguageChangesShareExitsUntilCheckpoint(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "exits.json")
+	s := Open(path)
+	old := s.Read()
+	if !s.SetLanguage("en") || s.SetLanguage("en") || old.Lang != "" || s.Read().Lang != "en" {
+		t.Fatal("language change not isolated")
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("language alone wrote the exit cache", err)
+	}
+	if err := s.FlushLanguage(); err != nil || Open(path).Read().Lang != "en" {
+		t.Fatal("checkpoint lost language", err)
+	}
+	s.SetLanguage("ja")
+	s.Edit(func(c *Cache) bool { c.Exits["node"] = Exit{Country: "JP"}; return true })
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if got := Open(path).Read(); got.Lang != "ja" || got.Exits["node"].Country != "JP" || len(old.Exits) != 0 {
+		t.Fatal(got, old)
+	}
+}

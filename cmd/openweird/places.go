@@ -482,15 +482,7 @@ func (s *app) setLang(tag string) {
 	if s.places == nil || tag == "" {
 		return
 	}
-	lang := exitplace.Lang(tag)
-	if s.places.store.Edit(func(c *exitplace.Cache) bool {
-		if c.Lang == lang {
-			return false
-		}
-		c.Lang = lang
-		return true
-	}) {
-		_ = s.places.store.Save()
+	if s.places.store.SetLanguage(exitplace.Lang(tag)) {
 		kick(s.places.use)
 	}
 }

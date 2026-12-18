@@ -189,6 +189,7 @@ func serve(ctx context.Context) error {
 		s.mu.Unlock()
 		if !closing {
 			s.usage.Keep()
+			s.flushLanguage()
 		}
 	}()
 	done := make(chan struct{})
@@ -202,6 +203,12 @@ func serve(ctx context.Context) error {
 	}
 	return e
 }
+func (s *app) flushLanguage() {
+	if err := s.places.store.FlushLanguage(); err != nil {
+		fmt.Fprintln(os.Stderr, "cannot save exit cache language:", err)
+	}
+}
+
 func (s *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
 		http.Error(w, "POST required", 405)
