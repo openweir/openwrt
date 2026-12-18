@@ -87,10 +87,9 @@ export function mount(root, invoke) {
 	for (const page of railPages)
 		items.append(h('a', { href: '#' + page, class: page === 'settings' ? 'ow-rail-foot' : null, 'data-page': page }, icon(views[page][2], 18), h('span', {}, views[page][0])));
 	const main = h('div', { class: 'ow-main' });
-	const alert = h('div', { class: 'ow-alert', role: 'status', hidden: true });
 	const toasts = h('div', { class: 'ow-toasts', role: 'status' });
 	const loading = h('div', { class: 'ow-loading-bar', role: 'progressbar', 'aria-label': t('正在加载') });
-	const pane = h('div', { class: 'ow-page' }, loading, alert, main);
+	const pane = h('div', { class: 'ow-page' }, loading, main);
 	const pendingCount = h('em', { class: 'ow-count', 'aria-hidden': 'true', hidden: true }),
 		pendingNote = h('span', { id: 'ow-pending-subscriptions', hidden: true });
 	items.querySelector('a[href="#subscriptions"]').append(pendingCount);
@@ -128,7 +127,6 @@ export function mount(root, invoke) {
 	systemDark.addEventListener('change', paintScheme);
 	let scope,
 		disconnected = false,
-		noticeTimer,
 		onceMounted = root.isConnected,
 		drawn = '',
 		drawnDetail = '';
@@ -165,23 +163,20 @@ export function mount(root, invoke) {
 	};
 	const notify = (message, tone = 'error', retry = null, within = null) => {
 		if (disconnected) return;
-		const target = (tone === 'error' && within?.open && within.querySelector('.ow-modal-status')) || alert;
-		if (target !== alert && retry) target.replaceChildren(h('span', { class: 'ow-banner-text' }, String(message)), button(t('重试'), retry));
-		else target.textContent = String(message);
-		target.hidden = false;
-		if (target !== alert) return;
-		alert.dataset.tone = tone === 'done' ? 'info' : tone;
-		clearTimeout(noticeTimer);
-		noticeTimer = setTimeout(() => {
-			alert.hidden = true;
-		}, linger);
+		const status = tone === 'error' && within?.open && within.querySelector('.ow-modal-status');
+		if (!status) return toast(String(message), '', { tone: tone === 'done' || tone === 'info' ? '' : 'error' });
+		if (retry) status.replaceChildren(h('span', { class: 'ow-banner-text' }, String(message)), button(t('重试'), retry));
+		else status.textContent = String(message);
+		status.hidden = false;
 	};
 	function toast(title, text = '', { undo = null, seconds = 0, tone = '' } = {}) {
 		if (disconnected) return;
+		const said = title + '\n' + text;
+		if (!undo) for (const old of toasts.querySelectorAll('.ow-toast:not([data-page])')) if (old.dataset.said === said) old.remove();
 		const close = h('button', { type: 'button', 'aria-label': t('关闭') }, icon('x', 14, 2));
 		const back = undo && h('button', { type: 'button', class: 'ow-link ow-toast-undo' }, t('撤销'));
 		const failed = tone === 'error';
-		const item = h('div', { class: 'ow-toast', role: failed ? 'alert' : 'status', 'data-tone': failed ? 'error' : null, 'data-page': undo ? route().page : null },
+		const item = h('div', { class: 'ow-toast', role: failed ? 'alert' : 'status', 'data-tone': failed ? 'error' : null, 'data-page': undo ? route().page : null, 'data-said': undo ? null : said },
 			h('span', { class: 'ow-toast-icon' }, icon(failed ? 'alert' : 'check', 14, 2.4)),
 			h('div', {}, h('strong', {}, title), text && h('span', {}, text)), back, close);
 		const remove = () => item.remove();
@@ -756,7 +751,6 @@ export function mount(root, invoke) {
 			retell();
 			pane.classList.toggle('ow-flush', page === 'overview');
 			main.replaceChildren(content);
-			placeAlert(content);
 			drawn = page;
 			drawnDetail = detail;
 			refocus(content, focusKey);
@@ -769,7 +763,6 @@ export function mount(root, invoke) {
 				drawn = '';
 				pane.classList.remove('ow-flush');
 				main.replaceChildren(emptyState({ icon: 'alert', title: t('无法加载页面'), text: diagnosticMessage(e.message), action: button(t('重试'), render, 'ow-primary') }));
-				placeAlert(main);
 			}
 		} finally {
 			clearTimeout(slow);
@@ -779,11 +772,6 @@ export function mount(root, invoke) {
 				pane.removeAttribute('data-loading');
 			}
 		}
-	}
-	function placeAlert(content) {
-		const head = content.querySelector('.ow-page-head');
-		if (head) head.after(alert);
-		else main.before(alert);
 	}
 	let writing = Promise.resolve();
 	function write(change) {
@@ -811,7 +799,6 @@ export function mount(root, invoke) {
 	function dispose() {
 		disconnected = true;
 		scope?.abort();
-		clearTimeout(noticeTimer);
 		observer.disconnect();
 		themeWatch.disconnect();
 		fitWatch.disconnect();
