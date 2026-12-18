@@ -336,7 +336,7 @@ async function checkNotices(browser, base, viewport) {
 }
 const overflows = (page) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
 // Phones: at 390 px all six pills in view; at 320 the pills scroll in their strip with the page's own
-// in view, and subscription names stay whole beside their state.
+// in view, and subscription names stay whole beside their node counts.
 async function checkNarrowPhone(browser, base) {
 	const width = 320,
 		page = await browser.newPage({ viewport: { width, height: 700 }, colorScheme: 'light' });
@@ -353,7 +353,9 @@ async function checkNarrowPhone(browser, base) {
 		await page.locator('.ow-sub').first().waitFor();
 		const current = await rail(page).locator('a[aria-current="page"]').boundingBox();
 		assert.ok(current.x >= 0 && current.x + current.width <= 320, 'the page\'s own pill is in view');
-		assert.ok(await page.locator('.ow-sub-title > strong').evaluateAll((names) => names.every((el) => el.scrollWidth <= el.clientWidth + 1)), 'subscription names are whole');
+		const names = page.locator('.ow-sub-row:not(.ow-account-row) .ow-sub-title > strong');
+		assert.equal(await names.count(), 5);
+		assert.ok(await names.evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1)), 'subscription names are whole');
 		// Its node list opens under a row and stays inside the screen.
 		await sourceRow(page, '外部订阅').getByRole('button', { name: '展开「外部订阅」的节点' }).click();
 		await sourceRow(page, '外部订阅').locator('.ow-node-row').first().waitFor();
@@ -1001,7 +1003,7 @@ async function checkSteadiness(browser, base) {
 		await rowMore(plan).click();
 		assert.deepEqual((await page.getByRole('menu').getByRole('menuitem').allTextContents()).slice(0, 2), ['测速', '续费'], 'an expired plan offers 续费 in place of 更新');
 		await page.keyboard.press('Escape');
-		await page.locator('.ow-kv-card').first().getByText('已到期', { exact: true }).waitFor();
+		await page.locator('.ow-kv-card').first().locator('.ow-plan-name').getByText('已到期，续费后恢复', { exact: true }).waitFor();
 		await go(page, '首页');
 		// The node search redraws once the typing pauses, not at every key.
 		await page.evaluate(() => {
@@ -1623,14 +1625,14 @@ async function checkAccounts(browser, base) {
 		await row.getByRole('button', { name: '刷新 示例服务商' }).waitFor();
 		await accountList(page, '示例服务商').locator('.ow-sub[data-kind="platform"]').waitFor();
 		await row.locator('.ow-account-open').click();
-		await page.waitForFunction(() => location.hash === '#subscriptions/account:p0');
+		await page.waitForFunction(() => decodeURIComponent(location.hash) === '#subscriptions/account:p0');
 		const account = page.getByRole('region', { name: '示例服务商' });
 		const head = page.locator('.ow-account-head');
 		await head.getByText('platform.invalid · lin@example.com', { exact: true }).waitFor();
 		const card = account.locator('.ow-kv-card').first();
 		const value = (label) => card.locator('.ow-kv').filter({ has: page.locator('.ow-label > span', { hasText: new RegExp('^' + label + '$') }) }).locator('.ow-kv-value');
 		await card.locator('.ow-plan-name').getByText('标准套餐', { exact: true }).waitFor();
-		await card.locator('.ow-plan-name').getByText('有效', { exact: true }).waitFor();
+		assert.equal(await card.locator('.ow-plan-name').textContent(), '标准套餐', 'a plan in order shows no state');
 		assert.equal(await value('本期流量').locator('strong').textContent(), '42 GB / 200 GB');
 		assert.equal(await value('下次重置').textContent(), '2026-12-28');
 		assert.equal(await value('到期').textContent(), '2026-12-19');
@@ -1967,7 +1969,7 @@ async function checkPlans(browser, base) {
 		assert.equal(await inUse(), '日常', 'the plan in use is checked');
 		assert.deepEqual(await side.locator('.ow-plan-icon').evaluateAll((els) => els.map((el) => el.dataset.tint)), ['indigo', 'blue', 'gray'],
 			'the default plan\'s shield, the subscription\'s link, a list for a plan with no icon');
-		await side.getByText('默认方案基于 2026-12-15 的分流模板').waitFor();
+		await side.getByText('「默认」基于 2026-12-15 的分流模板').waitFor();
 		// Once after the upgrade: the old rules became a plan, which is in use.
 		const note = page.locator('.ow-banner').filter({ hasText: '原来的规则已经放进方案「日常」' });
 		await note.getByRole('button', { name: '知道了' }).click();
@@ -1979,9 +1981,9 @@ async function checkPlans(browser, base) {
 		const heads = await adding.getByRole('combobox', { name: '去往' }).locator('optgroup').evaluateAll((els) => els.map((el) => el.label));
 		assert.deepEqual(heads, ['策略组', '地区', '链式出口'], 'targets under their heads');
 		await page.keyboard.press('Escape');
-		// 检查模板更新, in the default plan's menu, says when the template is the newest.
+		// 检查模板更新, in the default plan's menu, says in a toast when the template is the newest.
 		await choose(page, planMore('默认'), '检查模板更新');
-		await side.getByText('分流模板已是最新（2026-12-15）').waitFor();
+		await page.locator('.ow-toast').filter({ hasText: '分流模板已是最新' }).waitFor();
 		// Choosing a plan uses it. The default plan follows the template and is never changed: a change
 		// to it is made on a copy, 默认 - 1, which takes its place.
 		await planItem('默认').locator('.ow-plan-row').click();
@@ -2043,7 +2045,7 @@ async function checkPlans(browser, base) {
 		assert.equal((await policy()).plans.find((p) => p.name === '游戏').icon, 'game');
 		await choose(page, planMore('游戏'), '删除方案…');
 		const removing = page.getByRole('dialog', { name: '删除「游戏」？' });
-		await removing.getByText(/这是正在使用的方案，删除后改用默认方案/).waitFor();
+		await removing.getByText(/这是正在使用的方案，删除后改用「默认」/).waitFor();
 		await removing.getByRole('button', { name: '删除', exact: true }).click();
 		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'default' && !window.model.saved.policy.plans.some((p) => p.name === '游戏'));
 		await planItem('日常').locator('.ow-plan-row').click();
@@ -2701,13 +2703,14 @@ try {
 				// A failure names what failed, in a toast and on the line, which keeps it.
 				await page.evaluate(() => { window.model.controls.providerFailure = 'provider_http_404'; });
 				await rowRefresh(account).click();
-				await page.locator('.ow-toast').filter({ hasText: '「标准套餐」没有更新' }).filter({ hasText: /HTTP 404/ }).waitFor();
-				await rowLine(account).filter({ hasText: /^更新失败：.*HTTP 404/ }).waitFor();
+				const missing = '找不到订阅引用的节点或规则文件，请稍后再更新，一直这样请联系服务商';
+				await page.locator('.ow-toast').filter({ hasText: '「标准套餐」没有更新' }).filter({ hasText: missing }).waitFor();
+				await rowLine(account).filter({ hasText: '更新失败：' + missing }).waitFor();
 				await page.waitForFunction(() => !document.querySelector('.ow-sub button[aria-busy]'));
 				assert.ok(await page.locator('.ow-alert').isHidden(), 'the failure is not repeated above the page');
 				await go(page, '首页');
 				await go(page, '订阅');
-				await rowLine(account).filter({ hasText: /^更新失败：.*HTTP 404/ }).waitFor();
+				await rowLine(account).filter({ hasText: '更新失败：' + missing }).waitFor();
 				await page.evaluate(() => { window.model.controls.providerFailure = 'invalid_rule_provider'; });
 				await rowRefresh(account).click();
 				await rowLine(account).filter({ hasText: /^更新失败：规则提供方 · geosite-cn\.mrs · 规则文件格式无效/ }).waitFor();
