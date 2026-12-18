@@ -147,18 +147,28 @@ dhcp_restore() {
 # a save directory of their own.
 dhcp_uci() { mkdir -p "$state/uci" && uci -q -t "$state/uci" "$@"; }
 legacy_restore() {
+ # A failed commit may leave staged deletes hiding the original backup keys.
+ rm -f "$state/uci/dhcp" || return 1
  legacy=$(dhcp_uci -X show dhcp) || return 1
  printf '%s\n' "$legacy" | grep -Eq '^dhcp\.[A-Za-z0-9_]*\.openweir_(cachesize|server)=' || return 0
  for entry in $(printf '%s\n' "$legacy" | sed -n "s/^dhcp\.\([A-Za-z0-9_]*\)\.openweir_cachesize='\([0-9-]*\)'$/\1=\2/p"); do
   sec=${entry%%=*}; old=${entry#*=}
-  case "$old" in ''|*[!0-9]*) dhcp_uci delete "dhcp.$sec.cachesize" || : ;;
-   *) dhcp_uci set "dhcp.$sec.cachesize=$old" || return 1 ;; esac
+  case "$old" in
+   ''|*[!0-9]*)
+    if printf '%s\n' "$legacy" | grep -q "^dhcp\.${sec}\.cachesize="; then
+     dhcp_uci delete "dhcp.$sec.cachesize" || return 1
+    fi ;;
+   *) dhcp_uci set "dhcp.$sec.cachesize=$old" || return 1 ;;
+  esac
   dhcp_uci delete "dhcp.$sec.openweir_cachesize" || return 1
  done
  for sec in $(printf '%s\n' "$legacy" | sed -n 's/^dhcp\.\([A-Za-z0-9_]*\)\.openweir_server=.*/\1/p'); do
   servers=$(dhcp_uci -d "$nl" get "dhcp.$sec.openweir_server") || return 1
   # Those versions copied a plain value without removing it; nothing is listed twice.
-  current=$(dhcp_uci -d "$nl" get "dhcp.$sec.server") || current=
+  current=
+  if printf '%s\n' "$legacy" | grep -q "^dhcp\.${sec}\.server="; then
+   current=$(dhcp_uci -d "$nl" get "dhcp.$sec.server") || return 1
+  fi
   while IFS= read -r server; do
    [ -n "$server" ] || continue
    printf '%s\n' "$current" | grep -Fqx -- "$server" || dhcp_uci add_list "dhcp.$sec.server=$server" || return 1

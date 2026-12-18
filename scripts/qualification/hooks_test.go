@@ -441,7 +441,21 @@ nl='
 table=21998 mark=0x4f57 proto=199 dnsfile=managed.conf
 valid_dir() { [ "$1" = "$state" ] || [ "$1" = "$state/dnsmasq.d" ]; }
 dnsmasq() { echo restart >> "$state/restarts"; [ "$fault" != restart ]; }
-dhcp_uci() { [ "$fault" != legacy ]; }
+dhcp_uci() {
+ [ "$fault" != legacy ] || return 1
+ [ -f "$state/original" ] || return 0
+ case "$*" in
+  "-X show dhcp")
+   if [ ! -e "$state/uci/dhcp" ]; then
+    echo "dhcp.main.openweir_cachesize='-1'"
+    echo "dhcp.main.cachesize='0'"
+   fi ;;
+  "delete dhcp.main.cachesize") [ "$fault" != cache ] ;;
+  "delete dhcp.main.openweir_cachesize") touch "$state/uci/dhcp" ;;
+  "commit dhcp") [ "$fault" != commit ] && rm -f "$state/original" "$state/uci/dhcp" ;;
+  *) return 1 ;;
+ esac
+}
 state_uci() { [ "$fault" != uci ]; }
 rm() {
  case "$fault:$2" in "include:$state/$dnsfile"|"replay:$state/replay"|"marker:$state/owned") return 1 ;; esac
@@ -480,6 +494,18 @@ dns_restore
 touch "$state/dns"
 fault=legacy
 if dns_restore || [ ! -f "$state/dns" ]; then echo "lost legacy dns"; exit 1; fi
+fault=none
+dns_restore
+mkdir "$state/uci"
+touch "$state/original"
+fault=commit
+if dns_restore; then echo "ignored UCI commit failure"; exit 1; fi
+fault=none
+dns_restore
+[ ! -e "$state/original" ] || { echo "failed commit left staged deletes hiding live settings"; exit 1; }
+touch "$state/original"
+fault=cache
+if dns_restore; then echo "ignored cache deletion failure"; exit 1; fi
 fault=none
 dns_restore
 mkdir "$state/dnsmasq.d"
