@@ -189,7 +189,9 @@ func serve(ctx context.Context) error {
 		s.mu.Unlock()
 		if !closing {
 			s.usage.Keep()
-			s.flushLanguage()
+			if err := s.places.store.Close(true); err != nil {
+				fmt.Fprintln(os.Stderr, "cannot save exit cache language:", err)
+			}
 		}
 	}()
 	done := make(chan struct{})
@@ -487,6 +489,9 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 				s.closing = true
 				s.stopJobs()
 				s.mu.Unlock()
+				if s.places != nil {
+					_ = s.places.store.Close(false)
+				}
 				s.activeJobs.Wait()
 			}
 		}
@@ -704,6 +709,10 @@ func (s *app) runJob(lane, action string, fn func(context.Context) (json.RawMess
 	}
 	id := hex.EncodeToString(b)
 	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return nil, errors.New("uninstall in progress")
+	}
 	if s.journalError != nil {
 		e := s.journalError
 		s.mu.Unlock()

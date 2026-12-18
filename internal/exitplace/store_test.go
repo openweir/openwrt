@@ -187,3 +187,19 @@ func TestLanguageChangesShareExitsUntilCheckpoint(t *testing.T) {
 		t.Fatal(got, old)
 	}
 }
+
+func TestCloseCheckpointsLastLanguage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "exits.json")
+	s := Open(path)
+	s.SetLanguage("en")
+	if err := s.FlushLanguage(); err != nil {
+		t.Fatal(err)
+	}
+	s.SetLanguage("ja")
+	if err := s.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	if s.SetLanguage("de") || Open(path).Read().Lang != "ja" {
+		t.Fatal("shutdown lost the last language or accepted a late change")
+	}
+}

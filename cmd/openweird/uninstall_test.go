@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/router"
 )
 
@@ -39,5 +41,30 @@ func TestUninstallWithUnreadableState(t *testing.T) {
 		if released(c.st) != c.want {
 			t.Errorf("released(%q, enabled %v) = %v", c.st.Phase, c.st.Intent.Enabled, !c.want)
 		}
+	}
+}
+
+func TestUninstallStopsExitWritesAndNewJobs(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "private", "exits.json")
+	cache := exitplace.Open(path)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := &app{m: router.New(router.Disk{Path: filepath.Join(dir, "intent.json")}, nil, router.DefaultTiming),
+		sys: router.NewSystem(), places: newPlacer(cache, nil), ctx: ctx, stopJobs: cancel,
+		journalError: errors.New("unexpected journal access")}
+	s.setLang("ja-JP")
+	cache.Edit(func(c *exitplace.Cache) bool { c.Exits["node"] = exitplace.Exit{Country: "JP"}; return true })
+	if _, err := s.handle(ctx, "uninstall", request{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.handle(t.Context(), "providers", request{}); err == nil || err.Error() != "uninstall in progress" {
+		t.Errorf("new job after uninstall: %v", err)
+	}
+	// Both the scheduler and a finishing probe may have been about to save.
+	s.flushLanguage()
+	s.settle()
+	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Fatal("exit checkpoint recreated purged state", err)
 	}
 }

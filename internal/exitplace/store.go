@@ -166,6 +166,7 @@ type Store struct {
 	mu        sync.Mutex
 	cache     *Cache
 	dirty     bool
+	closed    bool
 	savedLang string
 }
 
@@ -200,6 +201,9 @@ func (s *Store) loadLocked() *Cache {
 func (s *Store) Edit(edit func(*Cache) bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
 	next := s.loadLocked().clone()
 	if !edit(next) {
 		return false
@@ -213,6 +217,9 @@ func (s *Store) Edit(edit func(*Cache) bool) bool {
 func (s *Store) SetLanguage(lang string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
 	current := s.loadLocked()
 	if current.Lang == lang {
 		return false
@@ -226,7 +233,7 @@ func (s *Store) SetLanguage(lang string) bool {
 func (s *Store) FlushLanguage() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cache == nil || s.cache.Lang == s.savedLang {
+	if s.closed || s.cache == nil || s.cache.Lang == s.savedLang {
 		return nil
 	}
 	return s.saveLocked()
@@ -236,10 +243,24 @@ func (s *Store) FlushLanguage() error {
 func (s *Store) Save() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.dirty {
+	if s.closed || !s.dirty {
 		return nil
 	}
 	return s.saveLocked()
+}
+
+// Close waits for any write in progress. Uninstall discards pending changes
+// so that late probes and checkpoints cannot recreate a purged directory.
+func (s *Store) Close(persist bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed && persist && s.cache != nil && (s.dirty || s.cache.Lang != s.savedLang) {
+		if err := s.saveLocked(); err != nil {
+			return err
+		}
+	}
+	s.closed = true
+	return nil
 }
 
 func (s *Store) saveLocked() error {
