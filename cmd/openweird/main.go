@@ -242,7 +242,6 @@ func items[T any](v []T) map[string]any {
 	return map[string]any{"items": v}
 }
 func (s *app) handle(ctx context.Context, method string, r request) (any, error) {
-	status := s.m.Status()
 	events := s.sys.Records()
 	switch method {
 	case "validate_source":
@@ -263,8 +262,9 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 	case "network_preferences":
 		return router.ReadPreferences(ctx)
 	case "custom_rules":
-		return items(status.Intent.CurrentPlan().Editable().Rules), nil
+		return items(s.m.Status().Intent.CurrentPlan().Editable().Rules), nil
 	case "latencies":
+		status := s.m.Status()
 		if r.Method == "" {
 			r.Method = router.ReadLatency(ctx).Method
 		}
@@ -277,6 +277,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		}
 		return s.tests.snapshot(profile, r.Method)
 	case "status":
+		status := s.m.Status()
 		status.Version = subscription.PackageVersion()
 		if t := cnlist.Updated(); !t.IsZero() {
 			status.ChinaLists = t.UnixMilli()
@@ -294,26 +295,24 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		}
 		return status, nil
 	case "groups":
-		return s.m.GroupState(status.Intent.Scope()), nil
+		return s.m.GroupState(s.m.Status().Intent.Scope()), nil
 	case "live_groups":
 		v, e := s.sys.Client().Groups(ctx)
 		return items(v), e
 	case "traffic":
 		return s.sys.Client().Traffic(ctx)
-	case "logs":
+	case "logs", "connections":
 		if r.Limit == 0 {
 			r.Limit = 50
 		}
-		return items(events.Logs(r.Offset, r.Limit)), nil
-	case "connections":
-		if r.Limit == 0 {
-			r.Limit = 50
+		if method == "logs" {
+			return items(events.Logs(r.Offset, r.Limit)), nil
 		}
 		events.Viewed()
-		return map[string]any{"items": events.Connections(r.Offset, r.Limit)}, nil
+		return items(events.Connections(r.Offset, r.Limit)), nil
 	case "rule_sets":
 		var fetch func(context.Context) (map[string]int, error)
-		if status.Phase == "running" {
+		if phase, _, _ := s.m.RuntimeState(); phase == "running" {
 			fetch = s.sys.Client().RuleSets
 		}
 		return map[string]any{"sets": s.sizes.read(ctx, fetch)}, nil
@@ -335,7 +334,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		}
 		defer s.traces.Unlock()
 		// The plan the rules page shows, which need not be the one in use.
-		view := status.Intent
+		view := s.m.Status().Intent
 		if r.ID != "" {
 			view.Policy.PlanID = r.ID
 		}
@@ -352,6 +351,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		s.m.NetworkNotice(ctx)
 		return map[string]bool{"accepted": true}, nil
 	case "notify_source":
+		status := s.m.Status()
 		if r.Action == "unchanged" {
 			s.m.SourceUpdated(r.Source, false)
 			return map[string]bool{"accepted": true}, nil
@@ -388,10 +388,10 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		}
 		return map[string]bool{"accepted": true}, nil
 	case "exits":
-		return exitsView(status.Intent), nil
+		return exitsView(s.m.Status().Intent), nil
 	case "close_connections":
 		// One connection by its ID, or every one the core relays.
-		if status.Phase != "running" {
+		if phase, _, _ := s.m.RuntimeState(); phase != "running" {
 			return nil, errors.New("core is not running")
 		}
 		if r.ID != "" {
@@ -450,7 +450,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 	case "mode", "source", "policy", "save_rules", "pool":
 		return s.change(ctx, method, r)
 	case "routing":
-		return routingView(status.Intent, r.ID)
+		return routingView(s.m.Status().Intent, r.ID)
 	case "template_check":
 		return s.runJob("routing", "routing/check", s.checkRouting)
 	case "start", "stop", "uninstall":
@@ -475,13 +475,14 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		}
 		return revisionTask(id), e
 	case "exit_write":
-		return s.exitWrite(ctx, status, r)
+		return s.exitWrite(ctx, s.m.Status(), r)
 	case "test_nodes":
 		return s.probes(r)
 	case "cancel_tests":
 		s.tests.stop()
 		return map[string]bool{"cancelled": true}, nil
 	case "select_node", "select_region":
+		status := s.m.Status()
 		p, e := router.LoadProfile(status.Intent, router.Sources())
 		if e != nil {
 			return nil, errors.New("source unavailable")
@@ -514,7 +515,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		id, e := s.m.Choose(status.Intent.Scope(), r.Group, r.Node)
 		return revisionTask(id), e
 	case "health_check":
-		if status.Phase != "running" {
+		if phase, _, _ := s.m.RuntimeState(); phase != "running" {
 			return nil, errors.New("core is not running")
 		}
 		return s.runJob("health", "health_check", func(ctx context.Context) (json.RawMessage, error) {
@@ -525,7 +526,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			return json.Marshal(s.sys.Checks(ctx, p.DNS))
 		})
 	case "repair":
-		return s.repair(status, r.Action)
+		return s.repair(s.m.Status(), r.Action)
 	case "plugin_check", "plugin_update":
 		action := "check"
 		if method == "plugin_update" {

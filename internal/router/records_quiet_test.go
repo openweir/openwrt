@@ -82,7 +82,7 @@ func TestAPollerAddsOnlyConnectionsNewToTheHistory(t *testing.T) {
 	}
 	end()
 	read := r.fetched
-	r.CoreStarted()
+	r.endGeneration()
 	stale, _ := r.Poller(r.Generation() - 1)
 	stale(control.Connection{ID: "late", Destination: "late.example:443", Created: read + 5})
 	observe, _ = r.Poller(r.Generation())
@@ -104,5 +104,33 @@ func TestAPollerAddsOnlyConnectionsNewToTheHistory(t *testing.T) {
 	}
 	if c := ids["0"]; c.Closed != 0 {
 		t.Fatal("a connection the new core carries stayed closed")
+	}
+}
+
+func TestHistoryPagesAcrossRingBoundary(t *testing.T) {
+	r := NewRecords()
+	for i := range recordLimit + 2 {
+		id := fmt.Sprint(i)
+		r.Log("service", "info", id)
+		r.Observe(control.Connection{ID: id, Destination: "example.org"})
+	}
+	for _, page := range []struct {
+		offset, limit int
+		want          []string
+	}{
+		{-1, 0, []string{"513"}},
+		{1, 3, []string{"512", "511", "510"}},
+		{511, 256, []string{"2"}},
+		{512, 1, nil},
+	} {
+		logs, connections := r.Logs(page.offset, page.limit), r.Connections(page.offset, page.limit)
+		if logs == nil || connections == nil || len(logs) != len(page.want) || len(connections) != len(page.want) {
+			t.Fatal(page, len(logs), len(connections))
+		}
+		for i, want := range page.want {
+			if logs[i].Message != want || connections[i].ID != want {
+				t.Fatal(page, i, logs[i], connections[i])
+			}
+		}
 	}
 }

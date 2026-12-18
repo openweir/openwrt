@@ -184,7 +184,7 @@ func (s *System) stopCore(ctx context.Context) error {
 	if stop != nil {
 		stop()
 	}
-	s.records.CoreStopped()
+	s.records.endGeneration()
 	if p != nil {
 		select {
 		case <-done:
@@ -394,7 +394,7 @@ func (s *System) Start(ctx context.Context, i Intent) (err error) {
 	cmd := coreCommand(launch, work, gid)
 	// No raw node config or free-form core error can enter diagnostics.
 	coreLog := &logSink{r: s.records}
-	s.records.CoreStarted()
+	s.records.endGeneration()
 	cmd.Stderr = coreLog
 	cmd.Stdout = coreLog
 	if e = ctx.Err(); e != nil {

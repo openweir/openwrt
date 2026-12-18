@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -69,5 +70,32 @@ func TestRPCMethodsMatchACL(t *testing.T) {
 	}
 	if _, err := s.handle(context.Background(), "subscription_read", request{Action: "url"}); err == nil || err.Error() != "unknown read operation" {
 		t.Fatal(err)
+	}
+}
+
+func BenchmarkReadRPC(b *testing.B) {
+	m := router.New(router.Disk{Path: filepath.Join(b.TempDir(), "intent.json")}, nil, router.DefaultTiming)
+	_, err := m.Change(nil, func(i *router.Intent) error {
+		i.Choices["plan:default"] = make(map[string]string)
+		for j := range 500 {
+			i.Choices["plan:default"][fmt.Sprint(j)] = "node"
+		}
+		return nil
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	s := app{m: m, sys: router.NewSystem(), jobs: map[string]job{"test": {Stage: "done"}}}
+	for j := range 512 {
+		s.sys.Records().Log("service", "info", fmt.Sprint(j))
+	}
+	for _, method := range []string{"task", "logs"} {
+		b.Run(method, func(b *testing.B) {
+			for b.Loop() {
+				if _, err := s.handle(b.Context(), method, request{Task: "test", Limit: 50}); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

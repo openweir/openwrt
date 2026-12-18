@@ -678,35 +678,52 @@ func (r *Records) insertLocked(c control.Connection) {
 	}
 }
 
-// Connections pages the connection history, newest first.
-func (r *Records) Connections(offset, limit int) []control.Connection {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	limit = min(max(limit, 1), recordLimit)
-	offset = max(offset, 0)
-	out := []control.Connection{}
-	for j := len(r.connections) - 1 - offset; j >= 0 && len(out) < limit; j-- {
-		out = append(out, r.connections[(j+r.pos)%len(r.connections)])
+func sliceConnection(c control.Connection) control.Connection {
+	// Bound individual values as well as record count on a low-memory router.
+	if len(c.Chain) > 32 {
+		c.Chain = slices.Clone(c.Chain[:32])
+	}
+	values := []*string{&c.ID, &c.Source, &c.Destination, &c.Network, &c.Rule, &c.Outbound}
+	for _, s := range values {
+		if len(*s) > 512 {
+			*s = strings.Clone((*s)[:512])
+		}
+	}
+	for i, s := range c.Chain {
+		if len(s) > 128 {
+			c.Chain[i] = strings.Clone(s[:128])
+		}
+	}
+	return c
+}
+
+// newest pages either a linear history or a full ring whose oldest item is at start.
+func newest[T any](history []T, start, offset, limit int) []T {
+	end := len(history) - min(max(offset, 0), len(history))
+	out := make([]T, min(max(limit, 1), end))
+	for i := range out {
+		out[i] = history[(start+end-1-i)%len(history)]
 	}
 	return out
 }
 
-// CoreStarted ends the connections the previous core left open; the new core's first snapshot
-// opens again those it still carries. The connection history stays.
-func (r *Records) CoreStarted() {
+func (r *Records) Logs(offset, limit int) []Event {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.endOpenLocked()
+	return newest(r.events, 0, offset, limit)
 }
 
-// CoreStopped ends the connections still open: no core reports them any more.
-func (r *Records) CoreStopped() {
+func (r *Records) Connections(offset, limit int) []control.Connection {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.endOpenLocked()
+	return newest(r.connections, r.pos, offset, limit)
 }
 
-func (r *Records) endOpenLocked() {
+// endGeneration closes open connections and invalidates the previous poller.
+// The next snapshot reopens any that survived a reload.
+func (r *Records) endGeneration() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.gen++
 	now := time.Now().UnixMilli()
 	for i := range r.connections {
