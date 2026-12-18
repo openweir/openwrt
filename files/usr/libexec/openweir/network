@@ -133,28 +133,29 @@ $kept
 EOF
  done <"$state/dns"
 }
-# Sets reload_dns=1 when dnsmasq has to load its settings again.
+# An empty directory list still records a pending dnsmasq restart.
 dhcp_restore() {
  before=$(state_uci -X show dhcp) || { [ ! -e "$state/dns" ] && return 0; return 1; }
  for sec in $(printf '%s\n' "$before" | sed -n 's/^dhcp\.\([A-Za-z0-9_]*\)=dnsmasq$/\1/p'); do
   state_uci revert "dhcp.$sec.cachesize" && state_uci revert "dhcp.$sec.server" || return 1
  done
  after=$(state_uci -X show dhcp) || return 1
- [ "$before" = "$after" ] || reload_dns=1
+ [ "$before" = "$after" ] || touch "$state/dns" || return 1
  legacy_restore
 }
 # Older versions kept the originals in /etc/config next to the changed values, committed from
 # a save directory of their own.
 dhcp_uci() { mkdir -p "$state/uci" && uci -q -t "$state/uci" "$@"; }
 legacy_restore() {
- dhcp_uci -X show dhcp | grep -Eq '^dhcp\.[A-Za-z0-9_]*\.openweir_(cachesize|server)=' || return 0
- for entry in $(dhcp_uci -X show dhcp | sed -n "s/^dhcp\.\([A-Za-z0-9_]*\)\.openweir_cachesize='\([0-9-]*\)'$/\1=\2/p"); do
+ legacy=$(dhcp_uci -X show dhcp) || return 1
+ printf '%s\n' "$legacy" | grep -Eq '^dhcp\.[A-Za-z0-9_]*\.openweir_(cachesize|server)=' || return 0
+ for entry in $(printf '%s\n' "$legacy" | sed -n "s/^dhcp\.\([A-Za-z0-9_]*\)\.openweir_cachesize='\([0-9-]*\)'$/\1=\2/p"); do
   sec=${entry%%=*}; old=${entry#*=}
   case "$old" in ''|*[!0-9]*) dhcp_uci delete "dhcp.$sec.cachesize" || : ;;
    *) dhcp_uci set "dhcp.$sec.cachesize=$old" || return 1 ;; esac
   dhcp_uci delete "dhcp.$sec.openweir_cachesize" || return 1
  done
- for sec in $(dhcp_uci -X show dhcp | sed -n 's/^dhcp\.\([A-Za-z0-9_]*\)\.openweir_server=.*/\1/p'); do
+ for sec in $(printf '%s\n' "$legacy" | sed -n 's/^dhcp\.\([A-Za-z0-9_]*\)\.openweir_server=.*/\1/p'); do
   servers=$(dhcp_uci -d "$nl" get "dhcp.$sec.openweir_server") || return 1
   # Those versions copied a plain value without removing it; nothing is listed twice.
   current=$(dhcp_uci -d "$nl" get "dhcp.$sec.server") || current=
@@ -166,22 +167,23 @@ $servers
 EOF
   dhcp_uci delete "dhcp.$sec.openweir_server" || return 1
  done
- dhcp_uci commit dhcp && reload_dns=1
+ touch "$state/dns" && dhcp_uci commit dhcp
 }
 dns_restore() {
  if [ ! -e "$state/dns" ]; then
-  # Nothing is recorded, yet a crash or an interrupted upgrade may have left an OpenWeir include
-  # or the cache and forwardings set aside. Every release, including the one at manager start,
-  # puts them back.
-  reload_dns=0
+  # Rebuild a lost marker before deleting orphaned includes, so a failed restart retries.
+  dirs=
   for f in /tmp/dnsmasq.d/$dnsfile /tmp/dnsmasq.*.d/$dnsfile; do
-   if [ -f "$f" ] && grep -Fqx '# OpenWeir managed upstream' "$f"; then rm -f "$f" || return 1; reload_dns=1; fi
+   case "$f" in *"$nl"*) continue ;; esac
+   valid_dir "${f%/*}" && [ -f "$f" ] && grep -Fqx '# OpenWeir managed upstream' "$f" || continue
+   dirs="$dirs${f%/*}$nl"
   done
-  dhcp_restore || return 1
-  [ "$reload_dns" = 0 ] || /etc/init.d/dnsmasq restart || return 1
-  return 0
+  if [ -n "$dirs" ]; then
+   printf '%s' "$dirs" >"$state/dns.new" && mv -f "$state/dns.new" "$state/dns" || return 1
+  fi
  fi
  dhcp_restore || return 1
+ [ -e "$state/dns" ] || return 0
  while IFS= read -r dir; do
   [ -d "$dir" ] || continue
   valid_dir "$dir" || return 1
@@ -350,10 +352,10 @@ clean_routes() {
 }
 release_active() {
  failure=0
- if [ -e "$state/fw4" ] || [ "$(cat "$state/backend" 2>/dev/null)" = fw4 ] || { command -v nft >/dev/null && owned_table; }; then
+ if [ -e "$state/fw4" ] || [ -d "$state/replay" ] || [ "$(cat "$state/backend" 2>/dev/null)" = fw4 ] || { command -v nft >/dev/null && owned_table; }; then
   if lock_firewall fw4; then
    # fw4 must stop replaying the table (see replay_save) before it goes.
-   rm -rf "$state/replay" "$state/replay.new"
+   rm -rf "$state/replay" "$state/replay.new" || { failure=1; fail_stage fw4_restore; }
    if [ -e "$state/fw4" ]; then remove_fw4 || { failure=1; fail_stage fw4_restore; }; fi
    if ! tables=$(nft list tables); then failure=1; fail_stage firewall_inspection
    elif printf '%s\n' "$tables" | grep -Fqx 'table inet openweir'; then
@@ -376,7 +378,8 @@ release_active() {
   restored=0
   for _ in 1 2 3 4; do if verify_direct; then restored=1; break; fi; sleep 1; done
   [ "$restored" = 1 ] || { fail_stage direct_lan_probe; return 1; }
-  rm -f "$state/owned" "$state/armed" "$state/interfaces" "$state/dns-probed" "$state/ipv6" "$state/management.json" "$state/backend" "$state/side_router"
+  rm -f "$state/armed" "$state/interfaces" "$state/dns-probed" "$state/ipv6" "$state/management.json" "$state/backend" "$state/side_router" &&
+   rm -f "$state/owned" || { fail_stage firewall_release; return 1; }
  fi
  return "$failure"
 }
@@ -446,25 +449,31 @@ probe_interfaces() {
 # allowances during an atomic fw4 reload. They expand to nothing when stopped.
 owned_handles() {
  chain=$1
- nft -a list chain inet fw4 "$chain" 2>/dev/null | awk -v token="$note-$chain" '
+ listing=$(nft -a list chain inet fw4 "$chain") || return 1
+ printf '%s\n' "$listing" | awk -v token="$note-$chain" '
   index($0, "comment \"" token "\"") && $(NF-1)=="handle" && $NF ~ /^[0-9]+$/ {print $NF}'
 }
 remove_fw4() {
- rm -f "$state/allow/input/rules.nft" "$state/allow/forward/rules.nft"
- # Keep the cleanup marker when nft itself is unavailable; a retry must
- # still be able to remove runtime rules after the daemon recovers.
- nft list tables >/dev/null || return 1
- for chain in input forward; do
-  for handle in $(owned_handles "$chain"); do
-   nft delete rule inet fw4 "$chain" handle "$handle" || return 1
+ rm -f "$state/allow/input/rules.nft" "$state/allow/forward/rules.nft" || return 1
+ tables=$(nft list tables) || return 1
+ if printf '%s\n' "$tables" | grep -Fqx 'table inet fw4'; then
+  for chain in input forward; do
+   if ! handles=$(owned_handles "$chain" 2>/dev/null); then
+    # A firewall reload can remove the chain along with all of its rules.
+    chains=$(nft -t list table inet fw4) || return 1
+    if printf '%s\n' "$chains" | grep -Eq "^[[:space:]]*chain ${chain}[[:space:]]"; then return 1; fi
+    continue
+   fi
+   for handle in $handles; do
+    nft delete rule inet fw4 "$chain" handle "$handle" || return 1
+   done
   done
- done
+ fi
  rm -f "$state/fw4"
 }
 prepare_fw4() {
- nft list chain inet fw4 input >/dev/null && nft list chain inet fw4 forward >/dev/null || return 1
  for chain in input forward; do
-  [ -z "$(owned_handles "$chain")" ] || return 1
+  handles=$(owned_handles "$chain") && [ -z "$handles" ] || return 1
   mkdir -p "$state/allow/$chain"
  done
  touch "$state/fw4"
@@ -491,7 +500,8 @@ verify_fw4() {
   file="$state/allow/$chain/rules.nft"
   [ -f "$file" ] || continue
   want=$(wc -l <"$file")
-  actual=$(owned_handles "$chain" | wc -l)
+  handles=$(owned_handles "$chain") && [ -n "$handles" ] || return 1
+  actual=$(printf '%s\n' "$handles" | wc -l)
   [ "$actual" -eq "$want" ] || return 1
  done
 }
@@ -787,7 +797,8 @@ repair_fw4() {
  # fw4 replays the allowances itself; this covers rules deleted by hand.
  if [ "$current" = fw4 ] && ! verify_fw4; then
   for chain in input forward; do
-   for handle in $(owned_handles "$chain"); do echo "delete rule inet fw4 $chain handle $handle"; done
+   handles=$(owned_handles "$chain") || return 1
+   for handle in $handles; do echo "delete rule inet fw4 $chain handle $handle"; done
    file="$state/allow/$chain/rules.nft"
    [ ! -s "$file" ] || while IFS= read -r rule; do printf 'insert rule inet fw4 %s %s\n' "$chain" "$rule"; done <"$file"
   done >>"$batch"

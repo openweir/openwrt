@@ -424,39 +424,45 @@ func TestReleaseRetainsCleanupMarkersOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	var functions string
-	for _, name := range []string{"clean_routes", "dhcp_restore", "dns_restore"} {
+	for _, name := range []string{"clean_routes", "dhcp_restore", "legacy_restore", "dns_restore", "owned_handles", "remove_fw4", "release_active", "release"} {
 		start := "\n" + name + "() {"
 		_, rest, ok := strings.Cut(string(b), start)
 		body, _, end := strings.Cut(rest, "\n}")
 		if !ok || !end {
 			t.Fatal(name)
 		}
+		body = strings.ReplaceAll(body, "/tmp/dnsmasq.", "$state/dnsmasq.")
 		functions += start + strings.ReplaceAll(body, "/etc/init.d/dnsmasq", "dnsmasq") + "\n}\n"
 	}
 	const harness = `
 state=$1
+nl='
+'
 table=21998 mark=0x4f57 proto=199 dnsfile=managed.conf
-valid_dir() { [ "$1" = "$state" ]; }
-dnsmasq() { return 0; }
-legacy_restore() { return 0; }
-state_uci() { [ "$failure" != uci ]; }
-rm() { if [ "$failure" = include ] && [ "$2" = "$state/$dnsfile" ]; then return 1; fi; command rm "$@"; }
+valid_dir() { [ "$1" = "$state" ] || [ "$1" = "$state/dnsmasq.d" ]; }
+dnsmasq() { echo restart >> "$state/restarts"; [ "$fault" != restart ]; }
+dhcp_uci() { [ "$fault" != legacy ]; }
+state_uci() { [ "$fault" != uci ]; }
+rm() {
+ case "$fault:$2" in "include:$state/$dnsfile"|"replay:$state/replay"|"marker:$state/owned") return 1 ;; esac
+ command rm "$@"
+}
 ip() {
  case "$*" in
-  *"rule show") [ "$failure" != inspect ] ;;
-  *"route show table all"*) [ "$failure" = gone ] ;;
-  *"route show"*) [ "$failure" != query ] && [ "$failure" != gone ] || return 1; if [ "$method" = tun ]; then echo "default dev owtun0 proto 199"; else echo "local default dev lo proto 199"; fi ;;
-  *"route del"*) [ "$failure" != delete ] ;;
+  *"rule show") [ "$fault" != inspect ] ;;
+  *"route show table all"*) [ "$fault" = gone ] ;;
+  *"route show"*) [ "$fault" != query ] && [ "$fault" != gone ] || return 1; if [ "$method" = tun ]; then echo "default dev owtun0 proto 199"; else echo "local default dev lo proto 199"; fi ;;
+  *"route del"*) [ "$fault" != delete ] ;;
   *) return 1 ;;
  esac
 }
 for family in 4 6; do
  for method in tun tproxy; do
   echo "$method" > "$state/route$family"
-  for failure in inspect query delete; do
-   if clean_routes "$family" || [ ! -f "$state/route$family" ]; then echo "lost $method $family $failure"; exit 1; fi
+  for fault in inspect query delete; do
+   if clean_routes "$family" || [ ! -f "$state/route$family" ]; then echo "lost $method $family $fault"; exit 1; fi
   done
-  for failure in none gone; do
+  for fault in none gone; do
    echo "$method" > "$state/route$family"
    clean_routes "$family"
    [ ! -e "$state/route$family" ] || exit 1
@@ -465,12 +471,56 @@ for family in 4 6; do
 done
 echo "$state" > "$state/dns"
 echo '# OpenWeir managed upstream' > "$state/$dnsfile"
-for failure in uci include; do
- if dns_restore || [ ! -f "$state/dns" ]; then echo "lost dns $failure"; exit 1; fi
+for fault in uci include restart; do
+ if dns_restore || [ ! -f "$state/dns" ]; then echo "lost dns $fault"; exit 1; fi
 done
-failure=none
+fault=none
 dns_restore
-[ ! -e "$state/dns" ] && [ ! -e "$state/$dnsfile" ]
+[ ! -e "$state/dns" ] && [ ! -e "$state/$dnsfile" ] || exit 1
+touch "$state/dns"
+fault=legacy
+if dns_restore || [ ! -f "$state/dns" ]; then echo "lost legacy dns"; exit 1; fi
+fault=none
+dns_restore
+mkdir "$state/dnsmasq.d"
+echo '# OpenWeir managed upstream' > "$state/dnsmasq.d/$dnsfile"
+fault=restart
+if dns_restore; then echo "ignored restart"; exit 1; fi
+: > "$state/restarts"
+fault=none
+dns_restore
+[ -s "$state/restarts" ] || { echo "restart not retried"; exit 1; }
+
+guard_plan=$state/guard-plan
+note=openweir-owned-v1
+lock_firewall() { return 0; }
+unlock_firewall() { return 0; }
+guard_remove() { return 0; }
+fail_stage() { echo "$1" > "$state/stage"; }
+verify_direct() { return 0; }
+owned_table() { return 1; }
+nft() {
+ case "$*" in
+  "list tables") echo "table inet fw4" ;;
+  *"list chain"*) [ "$fault" != chain ] && [ "$fault" != gone ] ;;
+  "-t list table inet fw4") if [ "$fault" != gone ]; then echo " chain input {"; fi ;;
+  *) return 1 ;;
+ esac
+}
+touch "$state/fw4"
+fault=gone
+release
+[ ! -e "$state/fw4" ] || exit 1
+for fault in chain replay marker; do
+ touch "$state/fw4" "$state/owned"
+ expected=fw4_restore
+ [ "$fault" != marker ] || expected=firewall_release
+ if release || [ "$(cat "$state/stage")" != "$expected" ]; then echo "ignored $fault"; exit 1; fi
+ if [ "$fault" = chain ] && [ ! -e "$state/fw4" ]; then echo "lost fw4"; exit 1; fi
+ fault=none
+ release
+ [ ! -e "$state/owned" ] && [ ! -e "$state/fw4" ] || exit 1
+done
 `
 	cmd := exec.Command("sh", "-ec", functions+harness, "release", t.TempDir())
 	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
