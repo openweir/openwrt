@@ -666,6 +666,13 @@ export function fixture(empty = false, preparing = false, state = '') {
 					const accepted = job({ ok: true, data: { decision: 'ready', node_count: 1, notices:row?.notices } });
 					refreshTasks.add(accepted.task);
 					maxRefreshTasks = Math.max(maxRefreshTasks, refreshTasks.size);
+					// controls.holdImport keeps the next good refresh running until controls.releaseImport().
+					if (controls.holdImport) {
+						controls.holdImport = false;
+						const done = tasks.get(accepted.task);
+						tasks.set(accepted.task, { stage: 'running' });
+						controls.releaseImport = () => tasks.set(accepted.task, done);
+					}
 					return accepted;
 				}
 				return job({ ok: true, data: {} });

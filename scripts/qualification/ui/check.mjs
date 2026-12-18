@@ -161,16 +161,19 @@ async function checkAccountSelection(page, base, { existing = false, count = 1, 
 	await login.getByText('第 2 步，共 3 步 · 登录').waitFor();
 	await login.getByLabel('邮箱', { exact: true }).fill('qa@example.invalid');
 	await login.getByLabel('密码', { exact: true }).fill('fixture');
-	await page.evaluate(({ count, retry }) => {
+	const auto = !existing && count === 1;
+	await page.evaluate(({ count, retry, hold }) => {
 		window.model.controls.loginPlans = count;
 		window.model.controls.failRefresh = retry;
-	}, { count, retry });
+		window.model.controls.holdImport = hold;
+	}, { count, retry, hold: auto && !retry });
 	const sourceWrites = () => page.evaluate(() => window.model.trace.filter((m) => m === 'source').length);
 	await login.getByRole('button', { name: '登录', exact: true }).click();
 	await login.getByText('第 3 步，共 3 步 · 选择订阅').waitFor();
 	const radios = login.getByRole('radio');
-	if (!existing && count === 1) {
+	if (auto) {
 		// The only subscription, with none in use: used at once. A failed import leaves 使用 to try again.
+		if (!retry) await page.evaluate(() => window.model.controls.releaseImport());
 		if (retry) {
 			await login.getByText(/更新失败/).waitFor();
 			await page.waitForFunction(() => !document.querySelector('.ow-signin button[aria-busy]'));
@@ -1089,6 +1092,8 @@ async function checkInPlace(browser, base) {
 	phone.on('pageerror', (e) => errors.push(e.message));
 	try {
 		await phone.goto(base + '/#settings');
+		// The health check that opens with the page changes its rows' heights when it ends, which moves the switch.
+		await phone.getByRole('region', { name: '检查' }).getByText('刚刚').waitFor();
 		const record = phone.getByRole('switch', { name: '记录连接' });
 		await record.scrollIntoViewIfNeeded();
 		await phone.evaluate(() => scrollBy(0, 200));
