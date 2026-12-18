@@ -16,7 +16,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
-
 	"strings"
 	"sync"
 	"syscall"
@@ -212,19 +211,24 @@ func (s *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/validate_source" {
 		limit = 26 << 20
 	}
-	b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-	if e != nil {
+	if r.ContentLength > limit {
 		http.Error(w, "request too large", 413)
 		return
 	}
 	var req request
-	if len(b) > 0 {
-		d := json.NewDecoder(bytes.NewReader(b))
-		d.DisallowUnknownFields()
-		if d.Decode(&req) != nil || d.Decode(new(any)) != io.EOF {
-			http.Error(w, "invalid request", 400)
-			return
-		}
+	body := &io.LimitedReader{R: r.Body, N: limit + 1}
+	d := json.NewDecoder(body)
+	d.DisallowUnknownFields()
+	err := d.Decode(&req)
+	empty := err == io.EOF && body.N == limit+1
+	valid := empty || err == nil && d.Decode(&struct{}{}) == io.EOF
+	if body.N == 0 {
+		http.Error(w, "request too large", 413)
+		return
+	}
+	if !valid {
+		http.Error(w, "invalid request", 400)
+		return
 	}
 	v, e := s.handle(r.Context(), strings.TrimPrefix(r.URL.Path, "/"), req)
 	w.Header().Set("Content-Type", "application/json")
@@ -587,19 +591,36 @@ func (s *app) repair(status router.Status, action string) (any, error) {
 	}
 	return nil, errors.New("unknown operation")
 }
+
+const maxReply = 4 << 20
+
+// Drain the pipe even on overflow so the helper can finish its cleanup.
+type cappedOutput struct {
+	data  []byte
+	limit int
+}
+
+func (o *cappedOutput) Write(p []byte) (int, error) {
+	o.data = append(o.data, p[:min(len(p), o.limit+1-len(o.data))]...)
+	return len(p), nil
+}
+
 func child(ctx context.Context, bin string, args []string, body []byte) (json.RawMessage, error) {
 	cmd := exec.CommandContext(ctx, "/usr/sbin/"+bin, args...)
 	cmd.Stdin = bytes.NewReader(body)
 	cmd.WaitDelay = time.Second
-	out, e := cmd.Output()
-	if len(out) > 4<<20 {
+	stdout, stderr := cappedOutput{limit: maxReply}, cappedOutput{limit: 64 << 10}
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	e := cmd.Run()
+	out := stdout.data
+	if len(out) > maxReply {
 		return nil, errors.New("response too large")
 	}
 	if e != nil {
 		if bin == "openweir-kernel" {
 			var failure *exec.ExitError
 			if errors.As(e, &failure) {
-				return nil, publicKernelError(string(failure.Stderr))
+				return nil, publicKernelError(string(stderr.data))
 			}
 		}
 		if bin == "openweir-subscription" || bin == "openweir-net" {
@@ -767,17 +788,26 @@ func call(ctx context.Context, method string, data []byte) ([]byte, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}
 	defer t.CloseIdleConnections()
-	req, _ := http.NewRequestWithContext(ctx, "POST", "http://router/"+method, bytes.NewReader(data))
+	req, e := http.NewRequestWithContext(ctx, "POST", "http://router/"+method, bytes.NewReader(data))
+	if e != nil {
+		return nil, e
+	}
 	resp, e := (&http.Client{Transport: t}).Do(req)
 	if e != nil {
 		return nil, e
 	}
 	defer resp.Body.Close()
-	b, e := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode != 200 && e == nil {
-		e = errRejected
+	b, e := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+	if e != nil {
+		return nil, e
 	}
-	return b, e
+	if len(b) > maxReply {
+		return []byte(`{"error":"response too large"}`), errRejected
+	}
+	if resp.StatusCode != 200 {
+		return b, errRejected
+	}
+	return b, nil
 }
 
 // released says the network is direct for good: stopped, or held direct by a state the

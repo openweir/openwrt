@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/openweir/openwrt/internal/router"
 )
 
 func TestRPCCredentialAccess(t *testing.T) {
@@ -60,5 +63,42 @@ func TestRPCCredentialCheckFailsClosed(t *testing.T) {
 		if err == nil || out != nil {
 			t.Fatal("unverified session")
 		}
+	}
+}
+
+func TestManagerRequestBoundaries(t *testing.T) {
+	s := app{sys: router.NewSystem()}
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{"", 200}, {" ", 400}, {"{}", 200}, {"{}{}", 400}, {"{} false", 400}, {`{"other":1}`, 400},
+	} {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest("POST", "/logs", strings.NewReader(tc.body)))
+		if w.Code != tc.code {
+			t.Fatal(tc, w.Code)
+		}
+	}
+	for _, size := range []int{12 << 20, 12<<20 + 1} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/logs", strings.NewReader("{}"+strings.Repeat(" ", size-2)))
+		req.ContentLength = -1
+		s.ServeHTTP(w, req)
+		if size == 12<<20 && w.Code != 200 || size > 12<<20 && w.Code != 413 {
+			t.Fatal(size, w.Code)
+		}
+	}
+}
+
+func TestCappedOutputDrainsAfterOverflow(t *testing.T) {
+	o := cappedOutput{limit: 4}
+	for _, p := range []string{"123", "4", "56", "789"} {
+		if n, err := o.Write([]byte(p)); err != nil || n != len(p) {
+			t.Fatal(n, err)
+		}
+	}
+	if string(o.data) != "12345" {
+		t.Fatal(string(o.data))
 	}
 }
