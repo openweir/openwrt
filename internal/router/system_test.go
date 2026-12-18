@@ -277,3 +277,24 @@ func TestSlowProbeCannotReplaceConsecutiveHealthChecks(t *testing.T) {
 		}
 	})
 }
+
+func TestConfirmationNeedsFullWindowAfterRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		checks := 0
+		err := confirmWindow(t.Context(), confirmation{
+			window: confirmPeriod, interval: time.Second / 2, heartbeat: time.Second,
+			beat: func(context.Context) error { return nil },
+			check: func(context.Context) error {
+				checks++
+				if checks == 2 {
+					return errors.New("local DNS unavailable")
+				}
+				return nil
+			},
+		})
+		if elapsed := time.Since(start); err != nil || elapsed != 4*time.Second {
+			t.Fatalf("confirmation took %v after %d checks: %v", elapsed, checks, err)
+		}
+	})
+}
