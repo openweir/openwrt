@@ -321,3 +321,35 @@ func TestLocalEcho(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestConnectSplitsImportedNodesByCoreMembership(t *testing.T) {
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	running := true
+	present := map[string]bool{"loaded": true}
+	calls := 0
+	connect := func(_ context.Context, id, _ string, _ time.Duration) (control.Latency, error) {
+		calls++
+		if id != "loaded" {
+			t.Fatal(id)
+		}
+		return control.Latency{Measured: 123, Delay: 27}, nil
+	}
+	measure := func(id string) probeResult {
+		n := subscription.Node{ID: id, Protocol: "http", Server: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port}
+		return measureImported(t.Context(), n, "connect", "target", time.Second, connect, subscription.CoreFeatures{}, present, func() bool { return running })
+	}
+	if r := measure("loaded"); r.Fallback != "" || r.Latency == nil || r.Latency.Delay != 27 {
+		t.Fatal(r)
+	}
+	if r := measure("absent"); r.Fallback != "tcp" || r.Latency == nil {
+		t.Fatal(r)
+	}
+	running = false
+	if r := measure("loaded"); r.Fallback != "tcp" || r.Latency == nil || calls != 1 {
+		t.Fatal(r, calls)
+	}
+}

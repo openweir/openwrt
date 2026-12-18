@@ -35,6 +35,7 @@ type Node struct {
 	Outbound map[string]any `json:"outbound"`
 }
 type Member struct {
+	Edited       bool   `json:"edited,omitempty"`
 	Capability   string `json:"capability,omitempty"`
 	Availability string `json:"availability,omitempty"`
 	ID           string `json:"id"`
@@ -88,17 +89,18 @@ type Notice struct {
 	Dangerous bool   `json:"dangerous,omitempty"`
 }
 type Profile struct {
-	SchemaVersion int         `json:"schema_version"`
-	BinarySets    []BinarySet `json:"binary_sets,omitempty"`
-	Source        string      `json:"source"`
-	Format        string      `json:"format"`
-	Nodes         []Node      `json:"nodes"`
-	Groups        []Group     `json:"groups"`
-	Rules         []Rule      `json:"rules"`
-	Final         string      `json:"final,omitempty"`
-	Notices       []Notice    `json:"notices,omitempty"`
-	Local         bool        `json:"local"`
-	Title         string      `json:"title,omitempty"`
+	Originals     map[string]Node `json:"originals,omitempty"`
+	SchemaVersion int             `json:"schema_version"`
+	BinarySets    []BinarySet     `json:"binary_sets,omitempty"`
+	Source        string          `json:"source"`
+	Format        string          `json:"format"`
+	Nodes         []Node          `json:"nodes"`
+	Groups        []Group         `json:"groups"`
+	Rules         []Rule          `json:"rules"`
+	Final         string          `json:"final,omitempty"`
+	Notices       []Notice        `json:"notices,omitempty"`
+	Local         bool            `json:"local"`
+	Title         string          `json:"title,omitempty"`
 	// Template marks a profile stored before plans took over the routing, whose groups and rules
 	// were subconv's template: it has no routing of its own.
 	Template *TemplateUse `json:"template,omitempty"`
@@ -135,6 +137,7 @@ func (c Candidate) Unchanged() bool { return c.unchanged }
 // shows (notices, title, format).
 func (p Profile) routing() Profile {
 	p = p.hashed()
+	p.Originals = nil
 	p.Notices, p.Title, p.Format = nil, "", ""
 	return p
 }

@@ -728,6 +728,9 @@ func templateWarningSummary(headers http.Header) string {
 }
 
 func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []byte, policy Policy) (candidate Candidate, failure error) {
+	if id == ManualSource {
+		return Candidate{}, errors.New("invalid_source")
+	}
 	f = f.withEgress()
 	t, r, e := store.begin(ctx, id, policy.ClockRetryGeneration, policy.Scheduled)
 	if e != nil {
@@ -840,6 +843,9 @@ func (f Fetcher) Refresh(ctx context.Context, store *Store, id string, file []by
 			}
 		}
 		return Candidate{}, e
+	}
+	if err := p.applyEdits(r.Current); err != nil {
+		return Candidate{}, err
 	}
 	policy.AllowLocalFallback = src.AllowLocalFallback
 	c := Assess(p, r.Current, policy)

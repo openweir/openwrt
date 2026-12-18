@@ -121,7 +121,7 @@ func (m *Manager) Status() Status {
 func (m *Manager) RunningSource(source string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.state.Phase == "running" && m.state.Intent.Source == source
+	return m.state.Phase == "running" && m.state.Intent.ReferencesSource(source)
 }
 
 // RuntimeState lets long-running kernel jobs observe activation without

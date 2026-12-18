@@ -355,7 +355,13 @@ func (s *app) autoProbe(source string) {
 
 func (s *app) testSource(ctx context.Context, source, method string, settings router.LatencySettings, ids []string) error {
 	st := s.m.Status()
-	profile, err := s.probeProfile(source, st.Intent)
+	var profile subscription.Profile
+	var err error
+	if ids == nil {
+		profile, err = s.tests.sources.Load(source)
+	} else {
+		profile, err = s.probeProfile(source, st.Intent)
+	}
 	if err != nil {
 		return errors.New("subscription unavailable")
 	}
@@ -371,11 +377,26 @@ func (s *app) testSource(ctx context.Context, source, method string, settings ro
 		}
 		return err
 	}
-	active := source == st.Intent.Source && st.Phase == "running"
+	duration := time.Duration(settings.Timeout) * time.Second
+	referenced := st.Intent.ReferencesSource(source)
+	running := func() bool {
+		if referenced {
+			return s.m.RunningSource(source)
+		}
+		phase, _, _ := s.m.RuntimeState()
+		return phase == "running"
+	}
+	var present map[string]bool
 	var connect connectProbe
 	var caps subscription.CoreFeatures
-	if active && method == "connect" {
-		connect = s.sys.Client().Measure
+	if st.Phase == "running" && method == "connect" {
+		client := s.sys.Client()
+		inventory, end := context.WithTimeout(ctx, duration)
+		present, _ = client.ProxyIDs(inventory, ids)
+		end()
+		if referenced || len(present) > 0 {
+			connect = client.Measure
+		}
 		for _, id := range ids {
 			if nodes[id].CapabilityKey() != "" {
 				caps = subscription.CurrentCoreFeatures(ctx)
@@ -383,14 +404,13 @@ func (s *app) testSource(ctx context.Context, source, method string, settings ro
 			}
 		}
 	}
-	duration := time.Duration(settings.Timeout) * time.Second
 	var after func(context.Context, string, probeResult)
-	if active && s.places != nil {
+	if connect != nil && s.places != nil {
 		s.places.testing(1)
 		defer s.places.testing(-1)
 		defer s.settle()
 		after = func(ctx context.Context, id string, r probeResult) {
-			if r.Latency != nil && s.m.RunningSource(source) {
+			if r.Latency != nil && r.Fallback == "" && running() {
 				s.placeTested(ctx, nodes[id], duration)
 			}
 		}
@@ -398,14 +418,7 @@ func (s *app) testSource(ctx context.Context, source, method string, settings ro
 	err = s.tests.run(ctx, method, ids, func(ctx context.Context, id string) probeResult {
 		timeout, end := context.WithTimeout(ctx, duration)
 		defer end()
-		if connect != nil && !s.m.RunningSource(source) {
-			return measureNode(timeout, nodes[id], method, settings.URL, duration, nil, caps)
-		}
-		r := measureNode(timeout, nodes[id], method, settings.URL, duration, connect, caps)
-		if connect != nil && r.Error != "" && !s.m.RunningSource(source) {
-			r.Error = "active source changed or core stopped"
-		}
-		return r
+		return measureImported(timeout, nodes[id], method, settings.URL, duration, connect, caps, present, running)
 	}, after)
 	if err == nil && s.m.Status().Intent.ReferencesSource(source) {
 		err = s.followRegions(ctx)
@@ -414,6 +427,24 @@ func (s *app) testSource(ctx context.Context, source, method string, settings ro
 }
 
 type connectProbe func(context.Context, string, string, time.Duration) (control.Latency, error)
+
+func measureImported(ctx context.Context, node subscription.Node, method, url string, duration time.Duration, connect connectProbe, caps subscription.CoreFeatures, present map[string]bool, running func() bool) probeResult {
+	if connect != nil {
+		switch {
+		case !running():
+			connect = nil
+		case caps.Availability(node.CapabilityKey()) == "unsupported":
+			return probeResult{Error: "mihomo_protocol_unsupported"}
+		case !present[node.ID]:
+			connect = nil
+		}
+	}
+	r := measureNode(ctx, node, method, url, duration, connect, caps)
+	if connect != nil && r.Error != "" && !running() {
+		r.Error = "active source changed or core stopped"
+	}
+	return r
+}
 
 func measureNode(ctx context.Context, node subscription.Node, method, url string, duration time.Duration, connect connectProbe, caps subscription.CoreFeatures) probeResult {
 	if method != "connect" || connect == nil {

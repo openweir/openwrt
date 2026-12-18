@@ -24,9 +24,12 @@ import (
 const storeDir = "/etc/openweir/sources"
 
 type input struct {
-	ClockRetryGeneration uint64 `json:"clock_retry_generation,omitempty"`
-	Scheduled            bool   `json:"scheduled,omitempty"`
-	ReplacementURL       string `json:"replacement_url,omitempty"`
+	Node                 string         `json:"node,omitempty"`
+	Name                 string         `json:"name,omitempty"`
+	Document             map[string]any `json:"document,omitempty"`
+	ClockRetryGeneration uint64         `json:"clock_retry_generation,omitempty"`
+	Scheduled            bool           `json:"scheduled,omitempty"`
+	ReplacementURL       string         `json:"replacement_url,omitempty"`
 	// Rules is the routing choice an older page still sends with a refresh: ignored.
 	Rules       *string           `json:"rules,omitempty"`
 	RuleSet     string            `json:"rule_set,omitempty"`
@@ -106,6 +109,29 @@ func nodeAvailability(ctx context.Context, nodes []sub.Member) []sub.Notice {
 }
 func run(ctx context.Context, store *sub.Store, method string, in input, f sub.Fetcher) (any, []string, error) {
 	switch method {
+	case "node":
+		p, e := store.Load(in.Source)
+		if e != nil {
+			return nil, nil, e
+		}
+		doc, edited, e := p.NodeDocument(in.Node)
+		if e != nil {
+			return nil, nil, e
+		}
+		return map[string]any{"document": doc, "edited": edited, "manual": in.Source == sub.ManualSource}, nil, nil
+	case "add_node", "edit_node", "restore_node", "remove_node":
+		if method == "add_node" {
+			in.Source = sub.ManualSource
+		}
+		id, e := store.ChangeNode(ctx, method, in.Source, in.Node, in.Name, in.Document, f.BeforeCommit)
+		if e != nil {
+			return nil, nil, e
+		}
+		var data any
+		if method == "add_node" {
+			data = map[string]string{"source": in.Source, "node": id}
+		}
+		return data, []string{in.Source}, nil
 	case "list":
 		v, e := store.List()
 		return v, nil, e

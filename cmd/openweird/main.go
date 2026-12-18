@@ -81,6 +81,7 @@ type app struct {
 	activeJobs      sync.WaitGroup
 	clockEvents     chan struct{}
 	refreshes       refreshWork
+	sizes           ruleSizes
 	tests           probeSet
 	exits           exitCache
 	places          *placer
@@ -136,6 +137,7 @@ func serve(ctx context.Context) error {
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	defer stopJobs()
 	s := &app{clockEvents: make(chan struct{}, 1), m: m, sys: sys, usage: router.NewUsage(), ctx: jobsCtx, stopJobs: stopJobs, busy: map[string]bool{}, jobs: map[string]job{}, exits: exitCache{lookup: lookupExit}}
+	s.sizes.open(router.Root + "/private/rule_sets.json")
 	if err := s.tests.open(router.Root+"/private/latencies.json", router.Sources()); err != nil {
 		sys.Records().Log("subscription", "warn", "node probe failed")
 	}
@@ -309,6 +311,12 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		}
 		events.Viewed()
 		return map[string]any{"items": events.Connections(r.Offset, r.Limit)}, nil
+	case "rule_sets":
+		var fetch func(context.Context) (map[string]int, error)
+		if status.Phase == "running" {
+			fetch = s.sys.Client().RuleSets
+		}
+		return map[string]any{"sets": s.sizes.read(ctx, fetch)}, nil
 	case "rule_hits":
 		events.Viewed()
 		return events.RuleHits(), nil
@@ -371,11 +379,12 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 				s.places.arm()
 			}
 		}
-		if p, err := router.Sources().Load(r.Source); err == nil {
+		p, loadErr := router.Sources().Load(r.Source)
+		if loadErr == nil {
 			s.m.PruneChoices(r.Source, p)
 		}
 		s.pruneExits()
-		if r.Action == "refresh" || r.Action == "rollback" {
+		if loadErr == nil && slices.Contains([]string{"refresh", "rollback", "add_node", "edit_node", "restore_node", "remove_node"}, r.Action) {
 			s.m.SourceUpdated(r.Source, true)
 		} else {
 			s.m.Refresh(r.Source)
@@ -614,12 +623,12 @@ func (s *app) dispatch(ctx context.Context, method string, r request) (any, erro
 	lane := method
 	switch method {
 	case "subscription_read":
-		if !slices.Contains([]string{"list", "status", "profile", "nodes", "groups", "rules", "agents", "set_match"}, r.Action) {
+		if !slices.Contains([]string{"list", "status", "profile", "nodes", "groups", "rules", "agents", "set_match", "node"}, r.Action) {
 			return nil, errors.New("unknown read operation")
 		}
 		return child(ctx, bin, arg, body)
 	case "subscription_write":
-		if !slices.Contains([]string{"login", "configure", "preferences", "refresh", "rollback", "revoke", "logout", "site", "methods", "send_code", "verify_two_factor", "account", "auto_renew"}, r.Action) {
+		if !slices.Contains([]string{"login", "configure", "preferences", "refresh", "rollback", "revoke", "logout", "site", "methods", "send_code", "verify_two_factor", "account", "auto_renew", "add_node", "edit_node", "restore_node", "remove_node"}, r.Action) {
 			return nil, errors.New("unknown subscription operation")
 		}
 		lane = ""

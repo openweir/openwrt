@@ -115,3 +115,26 @@ func TestConnectionIsRecordedAgainAsItsTrafficGrows(t *testing.T) {
 		t.Fatalf("%+v", seen)
 	}
 }
+
+func TestControllerRuleCountsAndProxyIDs(t *testing.T) {
+	client := serveController(t, func(r *http.Request) (int, string) {
+		if r.Method == "GET" {
+			switch r.URL.Path {
+			case "/providers/rules":
+				return 200, `{"providers":{"geo":{"ruleCount":1204,"type":"Rule"},"empty":{"ruleCount":0}}}`
+			case "/proxies":
+				return 200, `{"proxies":{"node:a":{},"DIRECT":{}}}`
+			}
+		}
+		t.Fatal(r.URL)
+		return 404, ""
+	})
+	counts, err := client.RuleSets(t.Context())
+	if err != nil || len(counts) != 2 || counts["geo"] != 1204 || counts["empty"] != 0 {
+		t.Fatal(counts, err)
+	}
+	ids, err := client.ProxyIDs(t.Context(), []string{"node:a", "node:b", "@direct"})
+	if err != nil || !ids["node:a"] || ids["node:b"] || !ids["@direct"] {
+		t.Fatal(ids, err)
+	}
+}

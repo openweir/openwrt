@@ -290,3 +290,83 @@ func TestAccountActions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestManualNodeActions(t *testing.T) {
+	store := sub.OpenStore(t.TempDir())
+	call := func(action string, in input) any {
+		t.Helper()
+		data, changed, err := run(t.Context(), store, action, in, sub.Fetcher{})
+		if err != nil {
+			t.Fatal(action, err)
+		}
+		if action == "node" || action == "list" || action == "nodes" {
+			if len(changed) != 0 {
+				t.Fatal(changed)
+			}
+		} else if len(changed) != 1 || changed[0] != sub.ManualSource {
+			t.Fatal(changed)
+		}
+		return data
+	}
+	add := func(name string) input {
+		doc := map[string]any{"name": name, "server": "host.example", "type": "ss", "cipher": "aes-128-gcm", "password": "secret", "port": 443}
+		result := call("add_node", input{Name: "Hand", Document: doc}).(map[string]string)
+		return input{Source: result["source"], Node: result["node"], Document: doc}
+	}
+	a, b := add("A"), add("B")
+	list := call("list", input{}).([]sub.Status)
+	if len(list) != 1 || list[0].Source != sub.ManualSource || list[0].Name != "Hand" || list[0].NodeCount != 2 {
+		t.Fatal(list)
+	}
+	r := call("node", a).(map[string]any)
+	doc := r["document"].(map[string]any)
+	if r["manual"] != true || r["edited"] != false || doc["password"] != "secret" || doc["type"] != "ss" {
+		t.Fatal(r)
+	}
+	a.Document["name"] = "B"
+	if _, _, err := run(t.Context(), store, "edit_node", a, sub.Fetcher{}); code(err) != "duplicate_node" {
+		t.Fatal(err)
+	}
+	a.Document["name"] = "C"
+	call("edit_node", a)
+	if call("node", a).(map[string]any)["document"].(map[string]any)["name"] != "C" {
+		t.Fatal("rename lost")
+	}
+	call("remove_node", a)
+	call("remove_node", b)
+	if len(call("list", input{}).([]sub.Status)) != 0 {
+		t.Fatal("manual source remains")
+	}
+}
+
+func TestSubscriptionNodeActions(t *testing.T) {
+	store := sub.OpenStore(t.TempDir())
+	if err := store.Configure(sub.Source{ID: "file", Kind: "file", Name: "File"}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(action string, in input) map[string]any {
+		t.Helper()
+		out, _, err := run(t.Context(), store, action, in, sub.Fetcher{})
+		if err != nil {
+			t.Fatal(action, err)
+		}
+		result, _ := out.(map[string]any)
+		return result
+	}
+	in := input{Source: "file", Content: "http://old.example:81#Edge"}
+	call("refresh", in)
+	in.Node = call("nodes", in)["items"].([]sub.Member)[0].ID
+	in.Document = call("node", in)["document"].(map[string]any)
+	in.Document["server"] = "local.example"
+	call("edit_node", in)
+	in.Content = "http://new.example:81#Edge"
+	call("refresh", in)
+	r := call("node", in)
+	if r["manual"] != false || r["edited"] != true || r["document"].(map[string]any)["server"] != "local.example" || !call("nodes", in)["items"].([]sub.Member)[0].Edited {
+		t.Fatal(r)
+	}
+	call("restore_node", in)
+	if call("node", in)["document"].(map[string]any)["server"] != "new.example" {
+		t.Fatal("restore lost latest endpoint")
+	}
+}

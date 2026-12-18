@@ -435,6 +435,7 @@ func (s *Store) commit(ctx context.Context, t Ticket, c Candidate, recheck func(
 			// takes only what the profile shows, and the rollback snapshot stays. Usually nothing
 			// of the record file changes.
 			shown := *r.Current
+			shown.Originals = c.Profile.Originals
 			shown.Notices, shown.Title, shown.Format = c.Profile.Notices, c.Profile.Title, c.Profile.Format
 			r.Current = &shown
 		} else {
@@ -621,6 +622,9 @@ func (s *Store) Configure(src Source) error {
 	return s.configure(src, false)
 }
 func (s *Store) configure(src Source, authenticated bool) error {
+	if src.ID == ManualSource {
+		return errors.New("invalid_source")
+	}
 	if e := src.validate(); e != nil {
 		return e
 	}
@@ -912,6 +916,7 @@ func (s *Store) Status(id string) (Status, error) {
 func (s *Store) List() ([]Status, error) {
 	entries, e := os.ReadDir(s.dir)
 	out := []Status{}
+	var manual *Status
 	if errors.Is(e, os.ErrNotExist) {
 		return out, nil
 	}
@@ -936,7 +941,17 @@ func (s *Store) List() ([]Status, error) {
 				return nil, e
 			}
 		}
+		if r.Source == ManualSource {
+			if !r.Revoked {
+				st := statusOf(r)
+				manual = &st
+			}
+			continue
+		}
 		out = append(out, statusOf(r))
+	}
+	if manual != nil {
+		out = append(out, *manual)
 	}
 	return out, nil
 }
@@ -963,7 +978,9 @@ type PublicProfile struct {
 func (p Profile) Summary() PublicProfile {
 	s := PublicProfile{Source: p.Source, Format: p.Format, Local: p.Local, Final: p.Final, Rules: p.Rules, Notices: p.Notices, Nodes: []Member{}, Groups: []PublicGroup{}}
 	for _, n := range p.Nodes {
-		s.Nodes = append(s.Nodes, n.Summary())
+		member := n.Summary()
+		_, member.Edited = p.Originals[n.Name]
+		s.Nodes = append(s.Nodes, member)
 	}
 	for _, g := range p.Groups {
 		member, _ := g.Options["default"].(string)

@@ -18,6 +18,7 @@
           "logs",
           "connections",
           "rule_hits",
+          "rule_sets",
           "rule_test",
           "providers",
           "regions",

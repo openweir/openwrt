@@ -250,3 +250,37 @@ func (c Client) CloseConnection(ctx context.Context, id string) error {
 	}
 	return c.call(ctx, "DELETE", "/connections/"+name, nil, nil)
 }
+
+func (c Client) RuleSets(ctx context.Context) (map[string]int, error) {
+	var reply struct {
+		Providers map[string]struct{ RuleCount *int }
+	}
+	if err := c.call(ctx, "GET", "/providers/rules", nil, &reply); err != nil {
+		return nil, err
+	}
+	if reply.Providers == nil {
+		return nil, errors.New("operation_failed")
+	}
+	counts := make(map[string]int, len(reply.Providers))
+	for name, p := range reply.Providers {
+		if p.RuleCount == nil || *p.RuleCount < 0 {
+			return nil, errors.New("operation_failed")
+		}
+		counts[name] = *p.RuleCount
+	}
+	return counts, nil
+}
+
+func (c Client) ProxyIDs(ctx context.Context, ids []string) (map[string]bool, error) {
+	ps, err := c.proxies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	present := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if _, ok := ps[toCore(id)]; ok {
+			present[id] = true
+		}
+	}
+	return present, nil
+}
