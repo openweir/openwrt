@@ -242,7 +242,8 @@ export async function importSource(u, source, content, feedback, confirmation, c
             ...(confirmation ? { confirm: confirmation } : {}),
             ...change,
         });
-        if (u.signal.aborted) return false;
+        // A redraw of the page under a dialog still open leaves the dialog's import to finish.
+        if (u.signal.aborted && !within?.open) return false;
         if (r?.decision === 'confirmation_required') {
             if (feedback) feedback.textContent = t('等待确认更改');
             // Applying can be undone from the snapshot, so it is the primary button, not a red one.
