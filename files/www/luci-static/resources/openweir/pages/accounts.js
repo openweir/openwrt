@@ -180,8 +180,8 @@ function currentCard(u, s, origin, relogin, synced) {
 	rows.push(h('div', { class: 'ow-kv ow-plan-head' }, h('span', { class: 'ow-plan-name' }, h('strong', {}, s ? (s.name?.includes(' · ') ? s.name.slice(s.name.indexOf(' · ') + 3) : s.name) : '—'), state)));
 	rows.push(row(t('本期流量'), h('span', { class: 'ow-usage' }, h('strong', { class: 'ow-num' }, total > 0 ? bytes(used) + ' / ' + bytes(total) : t('{used} · 不限流量', { used: bytes(used) })),
 		total > 0 && h('span', { class: 'ow-meter' + (share >= 0.9 ? ' bad' : share >= 0.8 ? ' warn' : ''), role: 'img', 'aria-label': t('已用 {percent}%', { percent: Math.round(share * 100) }) }, h('i', { style: { width: (share * 100).toFixed(1) + '%' } })))));
-	if (!relogin && p.resetMode !== undefined) rows.push(row(t('下次重置'), h('span', { class: 'ow-num' }, p.nextResetAt ? dateOf(p.nextResetAt) : t('不重置'))));
-	rows.push(row(t('到期'), h('span', { class: 'ow-num' }, p.expireAt ? dateOf(p.expireAt) : t('长期有效'))));
+	if (!relogin && p.resetMode !== undefined) rows.push(row(t('下次重置'), h('span', { class: 'ow-num' }, p.nextResetAt ? day(p.nextResetAt) : t('不重置'))));
+	rows.push(row(t('到期'), h('span', { class: 'ow-num' }, p.expireAt ? day(p.expireAt) : t('长期有效'))));
 	if (!relogin && p.onlineDevices != null)
 		rows.push(row(t('设备'), h('span', { class: 'ow-num' }, p.deviceLimit > 0 ? t('{online} / {limit} 台在线', { online: p.onlineDevices, limit: p.deviceLimit }) : t('{online} 台在线 · 不限台数', { online: p.onlineDevices }))));
 	if (!relogin && s && p.autoRenew != null) {
@@ -225,4 +225,3 @@ function ago(at) {
 	return t('{date} 同步', { date: day(at) });
 }
 
-const dateOf = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? s : day(s));

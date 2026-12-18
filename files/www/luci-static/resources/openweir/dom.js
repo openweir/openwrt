@@ -544,7 +544,7 @@ export function datetime(t) {
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' +
         p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
 }
-export const day = (t) => datetime(t).slice(0, 10);
+export const day = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : datetime(t).slice(0, 10));
 
 const luciErrors = {
     'XHR request timed out': t('路由器没有及时响应，请稍后重试'),

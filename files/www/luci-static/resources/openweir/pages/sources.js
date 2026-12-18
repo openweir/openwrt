@@ -45,7 +45,6 @@ export async function sourceURL(u, source) {
     if (result?.ok === false) throw new Error(result.error);
     return result?.data ?? result;
 }
-export const date = (s) => (s && Number.isFinite(Date.parse(s)) ? datetime(s).slice(0, 16) : '—');
 function when(s) {
     if (!s || !Number.isFinite(Date.parse(s))) return '';
     const text = datetime(s), now = datetime(Date.now());

@@ -1,6 +1,6 @@
-import { icon, bytes, providerMark, diagnosticMessage, segment } from '../dom.js';
+import { icon, bytes, day, providerMark, diagnosticMessage, segment } from '../dom.js';
 import { t } from '../i18n.js';
-import { write, input, field, form, importSource, date, ids, hostOf, importLater } from './sources.js';
+import { write, input, field, form, importSource, ids, hostOf, importLater } from './sources.js';
 
 export function login(u, d, mount, { head, done = null, extra = null, start = null, first = false } = {}) {
 	let providers = null, failed = false, query = '', picked = null;
@@ -263,7 +263,7 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 			const facts = [
 				p.trial ? t('试用') : !p.usable ? (p.status === 'expired' ? t('已到期') : t('暂不可用')) : t('有效'),
 				p.total > 0 ? t('已用 {used} / {total}', { used: bytes(used), total: bytes(p.total) }) : null,
-				p.expireAt ? (p.usable ? t('{date} 到期', { date: date(p.expireAt).slice(0, 10) }) : date(p.expireAt).slice(0, 10)) : t('长期有效'),
+				p.expireAt ? (p.usable ? t('{date} 到期', { date: day(p.expireAt) }) : day(p.expireAt)) : t('长期有效'),
 			].filter(Boolean).join(' · ');
 			if (!p.usable) {
 				const renew = u.h('a', { class: 'ow-button ow-sm', href: origin + '/subscription?id=' + p.id, target: '_blank', rel: 'noopener' }, t('续费'), icon('external', 12));
