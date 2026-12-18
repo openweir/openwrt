@@ -718,6 +718,17 @@ function usedOf(used, total) {
     return short(used) + ' / ' + short(total) + ' ' + units[i];
 }
 const ends = (at) => t('{date} 到期', { date: Math.abs(Date.parse(at) - Date.now()) < 365 * 864e5 ? day(at).slice(5) : day(at) });
+function amount(n) {
+    const units = ['B', 'K', 'M', 'G', 'T', 'P'];
+    let i = 0;
+    while (n >= 1024 && i < units.length - 1) {
+        n /= 1024;
+        i++;
+    }
+    return i ? n.toFixed(2) + units[i] : Math.round(n) + 'B';
+}
+const trafficLine = (plan) => ['↑:' + amount(Number(plan.upload) || 0), '↓:' + amount(Number(plan.download) || 0),
+    t('总量') + ':' + (plan.total > 0 ? amount(plan.total) : '∞'), t('到期') + ':' + (plan.expireAt ? day(plan.expireAt) : '∞')].join(',');
 const nearlyUsed = (plan, used) => plan.status === 'trafficLow' || (plan.total > 0 && used >= plan.total * 0.9);
 function sourceLine(u, s, canRefresh, using) {
     const expired = planExpired(s);
@@ -732,11 +743,7 @@ function sourceLine(u, s, canRefresh, using) {
     if (pending) return [pendingUpdates[pending.code]?.text || t('自动更新取到了新版本，点更新查看'), 'warn'];
     if (s.suspended) return [t('套餐暂不可用，请到服务商处查看'), 'warn'];
     if (s.needs_refresh) return [s.kind === 'file' ? t('内核已切换，请重新导入原文件') : t('内核已切换，等待重新获取订阅'), 'warn'];
-    if (plan) {
-        const high = nearlyUsed(plan, used);
-        return [[plan.total > 0 ? usedOf(used, plan.total) : t('已用 {used}', { used: bytes(used) }),
-            high ? t('用量快满了') : plan.expireAt && ends(plan.expireAt)].filter(Boolean).join(' · '), high ? 'high' : ''];
-    }
+    if (plan) return [trafficLine(plan), nearlyUsed(plan, used) ? 'high' : ''];
     if (s.kind === 'file') return [[localKind(s), !using && t('不加入节点池')].filter(Boolean).join(' · ')];
     return [updated ? t('{time} 更新', { time: updated }) : ''];
 }

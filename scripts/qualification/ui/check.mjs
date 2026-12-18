@@ -2833,7 +2833,7 @@ try {
 				await partial.getByRole('button', { name: '保留其余分流并应用' }).click();
 				await partial.waitFor({ state: 'detached' });
 				await page.waitForFunction(() => window.model.controls.partialReview === false);
-				await rowLine(account).filter({ hasText: /^42 \/ 200 GB · .+到期$/ }).waitFor();
+				await rowLine(account).filter({ hasText: /^↑:5\.00G,↓:37\.00G,总量:200\.00G,到期:2026-12-19$/ }).waitFor();
 				assert.equal(await account.locator('.ow-sub-title .ow-num').textContent(), '4 个节点');
 				assert.equal(await account.getAttribute('data-kind'), 'platform');
 				// A provider's subscription keeps its own name and link, and leaves with its account.
