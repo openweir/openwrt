@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -82,5 +83,23 @@ func TestFileChangedNoticesARewriteAndARemoval(t *testing.T) {
 	}
 	if !changed() || changed() {
 		t.Fatal("removal")
+	}
+}
+
+func TestTransparentListenersRequireWildcardAndProtocolState(t *testing.T) {
+	for _, tc := range []struct {
+		proto, line string
+		want        bool
+	}{
+		{"tcp", "00000000:4D32 00000000:0000 0A", true},
+		{"udp", "00000000000000000000000000000000:4d32 00000000:0000 07", true},
+		{"tcp", "0100007F:4D32 00000000:0000 0A", false},
+		{"udp", "00000000:4D32 00000000:0000 0A", false},
+		{"tcp", "00000000:4D31 00000000:4D32 0A", false},
+		{"tcp", "00000000:4D32", false},
+	} {
+		if hasListener(strings.NewReader("sl local_address rem_address st\n 1: "+tc.line+"\n"), tc.proto) != tc.want {
+			t.Error(tc)
+		}
 	}
 }

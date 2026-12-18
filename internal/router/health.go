@@ -2,8 +2,8 @@ package router
 
 import (
 	"bufio"
+	"bytes"
 	"context"
-
 	"errors"
 	"fmt"
 	"io"
@@ -68,20 +68,7 @@ func listening(protocol string, need6 bool) bool {
 		if e != nil {
 			continue
 		}
-		// Avoid materializing the system connection table on low-memory routers.
-		sc := bufio.NewScanner(f)
-		found := false
-		for sc.Scan() {
-			fields := strings.Fields(sc.Text())
-			if len(fields) < 4 || protocol == "tcp" && fields[3] != "0A" || protocol == "udp" && fields[3] != "07" {
-				continue
-			}
-			addr, port, ok := strings.Cut(fields[1], ":")
-			if ok && strings.EqualFold(port, fmt.Sprintf("%04X", TProxyPort)) && strings.Trim(addr, "0") == "" {
-				found = true
-				break
-			}
-		}
+		found := hasListener(f, protocol)
 		f.Close()
 		if found {
 			return true
@@ -89,6 +76,36 @@ func listening(protocol string, need6 bool) bool {
 	}
 	return false
 }
+
+func hasListener(r io.Reader, protocol string) bool {
+	port := []byte(fmt.Sprintf("%04X", TProxyPort))
+	state := "0A"
+	if protocol == "udp" {
+		state = "07"
+	}
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		// /proc/net/{tcp,udp}{,6}: slot, local, remote, state, then counters.
+		var field int
+		for value := range bytes.FieldsSeq(sc.Bytes()) {
+			field++
+			if field == 2 {
+				addr, p, ok := bytes.Cut(value, []byte(":"))
+				if !ok || !bytes.EqualFold(p, port) || len(bytes.Trim(addr, "0")) != 0 {
+					break
+				}
+			}
+			if field == 4 {
+				if string(value) == state {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
+}
+
 func (s *System) beat(ctx context.Context) error {
 	if e := s.ready(ctx); e != nil {
 		return e
