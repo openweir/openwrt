@@ -207,7 +207,7 @@ export function mount(root, invoke) {
 		if (disconnected) return;
 		const close = h('button', { type: 'button', 'aria-label': t('关闭') }, icon('x', 14, 2));
 		const back = undo && h('button', { type: 'button', class: 'ow-link ow-toast-undo' }, t('撤销'));
-		const item = h('div', { class: 'ow-toast' }, h('span', { class: 'ow-toast-icon' }, icon('check', 14, 2.4)),
+		const item = h('div', { class: 'ow-toast', 'data-page': undo ? route().page : null }, h('span', { class: 'ow-toast-icon' }, icon('check', 14, 2.4)),
 			h('div', {}, h('strong', {}, title), text && h('span', {}, text)), back, close);
 		const remove = () => item.remove();
 		close.addEventListener('click', remove);
@@ -788,9 +788,9 @@ export function mount(root, invoke) {
 			// The router's state, read every few seconds: a new phase, saved settings or repairs redraw
 			// the page, unless a dialog is open over it. each(st) sees every read, steady(st) the reads
 			// that change none of these.
-			// A node picked, here, elsewhere or by failover, changes the revision and the choices but no
-			// setting: the page follows it in place.
-			const settings = (saved) => JSON.stringify({ ...saved, revision: 0, choices: null });
+			// A node or region picked, here, elsewhere or by failover, changes the revision, the choices and
+			// the regions followed but no setting: the page follows it in place.
+			const settings = (saved) => JSON.stringify({ ...saved, revision: 0, choices: null, follow: null });
 			ui.watch = ({ each, steady } = {}, interval = 2500) => ui.poll(async () => {
 				const st = await rpc('status');
 				if (controller.signal.aborted) return;
@@ -806,6 +806,7 @@ export function mount(root, invoke) {
 				}
 				status.saved.revision = st.saved.revision;
 				status.saved.choices = st.saved.choices;
+				status.saved.follow = st.saved.follow;
 				await steady?.(st);
 			}, interval);
 			// The pages place nodes by the router's region table and the exits it saw: read once, again
@@ -871,9 +872,12 @@ export function mount(root, invoke) {
 		writing = next.catch(() => {});
 		return next;
 	}
+	// An undo belongs to the page it was offered on, as in the apps: leaving the page closes it.
 	function changePage() {
 		for (const d of root.querySelectorAll('dialog[open]')) d.close();
 		for (const close of [...openMenus.keys()]) close(false);
+		const now = route().page;
+		for (const item of toasts.querySelectorAll('.ow-toast[data-page]')) if (item.dataset.page !== now) item.remove();
 		render();
 	}
 	window.addEventListener('hashchange', changePage);
