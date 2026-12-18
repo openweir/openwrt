@@ -176,7 +176,7 @@
 	display: flex;
 	flex-direction: column;
 }
-.ow button.ow-node-row {
+.ow .ow-node-rows > button.ow-node-row {
 	display: flex;
 	align-items: center;
 	gap: 10px;
@@ -191,14 +191,15 @@
 	font-weight: inherit;
 	text-align: start;
 }
-.ow button.ow-node-row:hover {
+.ow .ow-node-rows > button.ow-node-row:hover {
 	background: var(--ow-tint);
 }
-.ow .ow-node-row > .ow-flag,
-.ow .ow-node-row > .ow-icon,
-.ow .ow-node-row > .ow-flag-space {
+.ow .ow-node-rows > .ow-node-row > :is(.ow-flag, .ow-icon, .ow-flag-space) {
 	flex: none;
 	width: 18px;
+}
+.ow .ow-node-rows > .ow-node-row > .ow-latency {
+	flex: none;
 }
 .ow .ow-node-text {
 	display: flex;
@@ -217,9 +218,6 @@
 .ow .ow-node-text > small {
 	color: var(--ow-subtle);
 	font-size: 12px;
-}
-.ow .ow-node-row > .ow-latency {
-	flex: none;
 }
 .ow .ow-node-empty {
 	display: flex;
