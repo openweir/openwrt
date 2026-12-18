@@ -90,6 +90,7 @@ type Notice struct {
 }
 type Profile struct {
 	Originals     map[string]Node `json:"originals,omitempty"`
+	DroppedEdits  int             `json:"dropped_edits,omitempty"`
 	SchemaVersion int             `json:"schema_version"`
 	BinarySets    []BinarySet     `json:"binary_sets,omitempty"`
 	Source        string          `json:"source"`
@@ -137,7 +138,7 @@ func (c Candidate) Unchanged() bool { return c.unchanged }
 // shows (notices, title, format).
 func (p Profile) routing() Profile {
 	p = p.hashed()
-	p.Originals = nil
+	p.Originals, p.DroppedEdits = nil, 0
 	p.Notices, p.Title, p.Format = nil, "", ""
 	return p
 }

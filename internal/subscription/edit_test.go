@@ -49,11 +49,11 @@ func TestNodeEditFollowsNameAndRestoresLatestPull(t *testing.T) {
 	}
 	change("edit_node")
 	p = pull("Other", "other.example")
-	if len(p.Originals) != 0 {
-		t.Fatal(p.Originals)
+	if len(p.Originals) != 0 || p.DroppedEdits != 1 {
+		t.Fatal(p.Originals, p.DroppedEdits)
 	}
 	p = pull("Edge", "returned.example")
-	if p.Nodes[0].Server != "returned.example" || p.Summary().Nodes[0].Edited {
+	if p.Nodes[0].Server != "returned.example" || p.Summary().Nodes[0].Edited || p.DroppedEdits != 0 {
 		t.Fatal(p)
 	}
 }

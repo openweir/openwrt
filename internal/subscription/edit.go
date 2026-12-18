@@ -171,6 +171,8 @@ func (p *Profile) applyEdits(old *Profile) error {
 			p.Nodes[i] = edit
 		}
 	}
+	// The edits of nodes the update no longer has go with them; the subscription's details count them.
+	p.DroppedEdits = len(edits) - len(p.Originals)
 	remap := func(id string) string {
 		if next, ok := ids[id]; ok {
 			return next

@@ -449,7 +449,7 @@ func (s *Store) commit(ctx context.Context, t Ticket, c Candidate, recheck func(
 			// takes only what the profile shows, and the rollback snapshot stays. Usually nothing
 			// of the record file changes.
 			shown := *r.Current
-			shown.Originals = c.Profile.Originals
+			shown.Originals, shown.DroppedEdits = c.Profile.Originals, c.Profile.DroppedEdits
 			shown.Notices, shown.Title, shown.Format = c.Profile.Notices, c.Profile.Title, c.Profile.Format
 			r.Current = &shown
 		} else {
@@ -833,6 +833,8 @@ type Status struct {
 	Name            string              `json:"name,omitempty"`
 	Kind            string              `json:"kind,omitempty"`
 	Origin          string              `json:"origin,omitempty"`
+	Host            string              `json:"host,omitempty"`
+	DroppedEdits    int                 `json:"dropped_edits,omitempty"`
 	Epoch           uint64              `json:"epoch"`
 	Generation      uint64              `json:"generation"`
 	Revoked         bool                `json:"revoked"`
@@ -869,6 +871,10 @@ func statusOf(r *record) Status {
 			st.Origin = r.Config.Origin
 			st.Account = r.Config.Account
 		}
+		// A link's host, without the credential its path or query may carry.
+		if u, e := url.Parse(r.Config.URL); r.Config.Kind == "external" && e == nil && (u.Scheme == "https" || u.Scheme == "http") {
+			st.Host = u.Hostname()
+		}
 		if r.Config.Kind != "file" {
 			agent := r.Config.subscriptionAgent()
 			for _, known := range UserAgents {
@@ -888,6 +894,7 @@ func statusOf(r *record) Status {
 		st.GroupCount = len(p.Groups)
 		st.RuleCount = len(p.Rules)
 		st.Notices = p.Notices
+		st.DroppedEdits = p.DroppedEdits
 	}
 	return st
 }
