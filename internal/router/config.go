@@ -865,7 +865,7 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			if !digestName.MatchString(set.SHA256) || filepath.Base(set.Filename()) != set.Filename() {
 				return nil, errors.New("invalid rule provider digest")
 			}
-			format := set.FileFormat()
+			format := set.Format
 			if !slices.Contains([]string{"yaml", "mrs", "text"}, format) {
 				return nil, errors.New("unsupported rule provider format")
 			}

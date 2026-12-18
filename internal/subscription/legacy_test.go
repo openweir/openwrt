@@ -7,7 +7,7 @@ import "testing"
 func TestSavedTelegramOnlyNodesAreLeftOut(t *testing.T) {
 	saved := &Profile{Nodes: []Node{{ID: "node:a", Protocol: "trojan"}, {ID: "node:mt", Protocol: "mtproxy"}}}
 	p, err := currentProfile(&record{Current: saved}, nil)
-	if err != nil || len(p.Nodes) != 1 || p.Nodes[0].ID != "node:a" || len(saved.Nodes) != 2 {
+	if err != nil || len(p.Nodes) != 1 || p.Nodes[0].ID != "node:a" || len(saved.Nodes) != 2 || saved.Nodes[1].ID != "node:mt" {
 		t.Fatal(p.Nodes, err)
 	}
 }

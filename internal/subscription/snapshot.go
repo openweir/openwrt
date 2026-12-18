@@ -23,11 +23,10 @@ type SnapshotReader struct {
 func (s *Store) SnapshotReader() *SnapshotReader { return &SnapshotReader{store: s} }
 
 func (s *SnapshotReader) Load(id string) (Profile, error) {
-	hash := sha256.New()
-	r, err := s.store.readWithChecksum(id, hash)
+	r, err := s.store.read(id)
 	profile, err := currentProfile(r, err)
 	if err == nil {
-		s.files = append(s.files, sourceSnapshot{s.store.path(id), s.store.withdrawalPath(r), hash.Sum(nil)})
+		s.files = append(s.files, sourceSnapshot{s.store.path(id), s.store.withdrawalPath(r), r.disk.digest})
 	}
 	return profile, err
 }

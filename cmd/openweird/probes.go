@@ -62,22 +62,11 @@ func (p *probeSet) save() error {
 	if p.path == "" || len(p.results) == 0 {
 		return nil
 	}
-	list, err := p.sources.List()
-	if err != nil {
-		return err
-	}
 	live := map[string]bool{}
-	for _, st := range list {
-		if !st.Ready {
-			continue
-		}
-		profile, err := p.sources.Load(st.Source)
-		if err != nil {
-			return err
-		}
-		for _, n := range profile.Nodes {
-			live[n.ID] = true
-		}
+	if err := p.sources.WalkNodes(func(n subscription.Node) {
+		live[n.ID] = true
+	}); err != nil {
+		return err
 	}
 	for _, results := range p.results {
 		for id := range results {

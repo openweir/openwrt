@@ -24,7 +24,6 @@ type BinarySet struct {
 
 const maxExpandedSet = 16 << 20
 
-func (s BinarySet) FileFormat() string { return s.Format }
 func (s BinarySet) Filename() string {
 	if s.Format == "text" {
 		return s.SHA256 + ".list"
@@ -159,18 +158,10 @@ func (s *Store) CollectSets(dir string) error {
 		return e
 	}
 	defer unlock(lock)
-	list, e := s.List()
-	if e != nil {
-		return e
-	}
 	keep := routingSets()
-	for _, v := range list {
-		r, e := s.read(v.Source)
-		if e != nil {
-			return e
-		}
+	if err := s.walk(func(r *record) {
 		if r.Revoked {
-			continue
+			return
 		}
 		for _, p := range []*Profile{r.Current, r.Previous} {
 			if p != nil {
@@ -179,6 +170,8 @@ func (s *Store) CollectSets(dir string) error {
 				}
 			}
 		}
+	}); err != nil {
+		return err
 	}
 	entries, e := os.ReadDir(dir)
 	if e != nil {

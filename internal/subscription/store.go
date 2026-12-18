@@ -254,9 +254,6 @@ func (s *Store) path(id string) string {
 func (s *Store) statusPath(id string) string {
 	return filepath.Join(s.dir, "status-"+digest(id)+".json")
 }
-func (s *Store) raw(id string) (*record, error) {
-	return s.decode(s.path(id), nil)
-}
 
 func openRecordFile(path string) (*os.File, error) {
 	f, e := os.Open(path)
@@ -275,18 +272,14 @@ func openRecordFile(path string) (*os.File, error) {
 	return f, nil
 }
 
-func (s *Store) decode(path string, checksum io.Writer) (*record, error) {
+func (s *Store) decode(path string) (*record, error) {
 	f, e := openRecordFile(path)
 	if e != nil {
 		return nil, e
 	}
 	defer f.Close()
 	sum := sha256.New()
-	var hashed io.Writer = sum
-	if checksum != nil {
-		hashed = io.MultiWriter(sum, checksum)
-	}
-	d := json.NewDecoder(io.TeeReader(io.LimitReader(f, maxRecord+1), hashed))
+	d := json.NewDecoder(io.TeeReader(io.LimitReader(f, maxRecord+1), sum))
 	d.UseNumber()
 	var r record
 	if d.Decode(&r) != nil || d.Decode(new(any)) != io.EOF || (r.SchemaVersion != SchemaVersion && r.SchemaVersion != 1) || !sourceIDValid(r.Source) || s.path(r.Source) != path || r.Epoch == 0 {
@@ -494,7 +487,10 @@ func currentProfile(r *record, e error) (Profile, error) {
 	p := *r.Current
 	// A profile saved before mtproxy was refused can still hold its Telegram-only nodes, which
 	// the core cannot run; groups and chains already left them out.
-	p.Nodes = slices.DeleteFunc(slices.Clone(p.Nodes), func(n Node) bool { return n.Protocol == "mtproxy" })
+	unsupported := func(n Node) bool { return n.Protocol == "mtproxy" }
+	if slices.ContainsFunc(p.Nodes, unsupported) {
+		p.Nodes = slices.DeleteFunc(slices.Clone(p.Nodes), unsupported)
+	}
 	return p, nil
 }
 func (s *Store) Rollback(id string) error { return s.RollbackChecked(context.Background(), id, nil) }
@@ -704,24 +700,8 @@ func (s *Store) saveAccount(a Account, loginIntent string, changed *[]string) er
 	for _, p := range a.Plans {
 		known[a.Source(p).ID] = true
 	}
-	prior, e := s.List()
-	if e != nil {
+	if e = s.revokeMissing(&account, known, changed); e != nil {
 		return e
-	}
-	for _, st := range prior {
-		if known[st.Source] {
-			continue
-		}
-		r, e := s.read(st.Source)
-		if e != nil {
-			return e
-		}
-		if r.Config != nil && r.Config.Kind == "platform" && r.Config.Origin == a.origin && r.Config.UserID == a.userID {
-			if e = s.Revoke(st.Source); e != nil {
-				return e
-			}
-			*changed = append(*changed, st.Source)
-		}
 	}
 	for _, p := range a.Plans {
 		src := a.Source(p)
@@ -914,46 +894,67 @@ func (s *Store) Status(id string) (Status, error) {
 	return statusOf(r), nil
 }
 func (s *Store) List() ([]Status, error) {
-	entries, e := os.ReadDir(s.dir)
 	out := []Status{}
 	var manual *Status
-	if errors.Is(e, os.ErrNotExist) {
-		return out, nil
-	}
-	if e != nil {
-		return nil, e
-	}
-	for _, file := range entries {
-		if !strings.HasPrefix(file.Name(), "subscription-") || filepath.Ext(file.Name()) != ".json" || !file.Type().IsRegular() {
-			continue
-		}
-		r, e := s.readPath(filepath.Join(s.dir, file.Name()), nil)
-		if e != nil {
-			return nil, e
-		}
-		if r.legacy {
-			// Re-read under the writer lock. A concurrent refresh may already have migrated it.
-			if e := s.update(r.Source, func(*record) error { return nil }); e != nil {
-				return nil, e
-			}
-			r, e = s.read(r.Source)
-			if e != nil {
-				return nil, e
-			}
-		}
+	err := s.walk(func(r *record) {
+		st := statusOf(r)
 		if r.Source == ManualSource {
 			if !r.Revoked {
-				st := statusOf(r)
 				manual = &st
 			}
-			continue
+		} else {
+			out = append(out, st)
 		}
-		out = append(out, statusOf(r))
+	})
+	if err != nil {
+		return nil, err
 	}
 	if manual != nil {
 		out = append(out, *manual)
 	}
 	return out, nil
+}
+
+// WalkNodes visits the usable nodes of all ready sources, one record in memory at a time.
+func (s *Store) WalkNodes(visit func(Node)) error {
+	return s.walk(func(r *record) {
+		if p, err := currentProfile(r, nil); err == nil {
+			for _, n := range p.Nodes {
+				visit(n)
+			}
+		}
+	})
+}
+
+func (s *Store) walk(visit func(*record)) error {
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, file := range entries {
+		if !strings.HasPrefix(file.Name(), "subscription-") || filepath.Ext(file.Name()) != ".json" || !file.Type().IsRegular() {
+			continue
+		}
+		r, err := s.readPath(filepath.Join(s.dir, file.Name()))
+		if err != nil {
+			return err
+		}
+		if r.legacy {
+			// Re-read under the writer lock. A concurrent refresh may already have migrated it.
+			if err := s.update(r.Source, func(*record) error { return nil }); err != nil {
+				return err
+			}
+			r, err = s.read(r.Source)
+			if err != nil {
+				return err
+			}
+		}
+		visit(r)
+	}
+	return nil
 }
 
 type PublicGroup struct {
@@ -1065,36 +1066,36 @@ func (s *Store) markAccount(c *Source) error {
 	return atomicfile.SyncDir(s.dir)
 }
 func (s *Store) purgeAccount(c *Source) ([]string, error) {
-	list, e := s.List()
-	if e != nil {
-		return nil, e
-	}
 	var changed []string
-	for _, v := range list {
-		r, e := s.raw(v.Source)
-		if e != nil {
-			return changed, e
+	err := s.revokeMissing(c, nil, &changed)
+	return changed, err
+}
+
+// The account lock covers the scan and revocations. Finish the scan before changing any plan.
+func (s *Store) revokeMissing(c *Source, keep map[string]bool, changed *[]string) error {
+	var gone []string
+	if err := s.walk(func(r *record) {
+		if !keep[r.Source] && r.Config != nil && r.Config.Kind == "platform" && r.Config.Origin == c.Origin && r.Config.UserID == c.UserID {
+			gone = append(gone, r.Source)
 		}
-		if r.Config == nil || r.Config.Kind != "platform" || r.Config.Origin != c.Origin || r.Config.UserID != c.UserID {
-			continue
-		}
-		if e = s.Revoke(v.Source); e != nil {
-			return changed, e
-		}
-		changed = append(changed, v.Source)
+	}); err != nil {
+		return err
 	}
-	return changed, nil
+	for _, id := range gone {
+		if err := s.Revoke(id); err != nil {
+			return err
+		}
+		*changed = append(*changed, id)
+	}
+	return nil
 }
+
 func (s *Store) read(id string) (*record, error) {
-	return s.readWithChecksum(id, nil)
+	return s.readPath(s.path(id))
 }
 
-func (s *Store) readWithChecksum(id string, checksum io.Writer) (*record, error) {
-	return s.readPath(s.path(id), checksum)
-}
-
-func (s *Store) readPath(path string, checksum io.Writer) (*record, error) {
-	r, e := s.decode(path, checksum)
+func (s *Store) readPath(path string) (*record, error) {
+	r, e := s.decode(path)
 	if e != nil {
 		return nil, e
 	}
@@ -1109,8 +1110,6 @@ func (s *Store) readPath(path string, checksum io.Writer) (*record, error) {
 	}
 	return r, nil
 }
-
-func (s *Store) Suspend(t Ticket) error { return s.suspend(t, nil) }
 
 // suspend keeps the plan billing showed unavailable, when the refresh read it.
 func (s *Store) suspend(t Ticket, plan *Plan) error {

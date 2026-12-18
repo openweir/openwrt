@@ -79,3 +79,32 @@ func TestStartupSnapshotDetectsSameSizePreservedTimeEdit(t *testing.T) {
 		t.Fatal("in-place source edit accepted")
 	}
 }
+
+func (s *Store) raw(id string) (*record, error) { return s.decode(s.path(id)) }
+
+func TestWalkNodesSkipsInactiveAndUnsupportedNodes(t *testing.T) {
+	store := OpenStore(t.TempDir())
+	for _, id := range []string{"live", "suspended", "revoked", "pending"} {
+		err := store.update(id, func(r *record) error {
+			if id != "pending" {
+				r.Current = &Profile{Source: id, SchemaVersion: SchemaVersion, Nodes: []Node{{ID: id, Protocol: "http"}, {ID: "legacy", Protocol: "mtproxy"}}}
+			}
+			r.Suspended = id == "suspended"
+			r.Revoked = id == "revoked"
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []string
+	if err := store.WalkNodes(func(n Node) { ids = append(ids, n.ID) }); err != nil || len(ids) != 1 || ids[0] != "live" {
+		t.Fatal(ids, err)
+	}
+	if err := os.WriteFile(store.path("bad"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WalkNodes(func(Node) {}); err == nil {
+		t.Fatal("ignored a broken record")
+	}
+}

@@ -501,23 +501,11 @@ func (s *app) pruneExits() {
 	if s.places == nil {
 		return
 	}
-	sources := router.Sources()
-	list, err := sources.List()
-	if err != nil {
-		return
-	}
 	keys := map[string]bool{}
-	for _, st := range list {
-		if !st.Ready {
-			continue
-		}
-		p, err := sources.Load(st.Source)
-		if err != nil {
-			return
-		}
-		for _, n := range p.Nodes {
-			keys[exitplace.NodeKey(n)] = true
-		}
+	if err := router.Sources().WalkNodes(func(n subscription.Node) {
+		keys[exitplace.NodeKey(n)] = true
+	}); err != nil {
+		return
 	}
 	if s.places.store.Edit(func(c *exitplace.Cache) bool { return c.Prune(keys) }) {
 		_ = s.places.store.Save()
@@ -532,25 +520,13 @@ func (s *app) exitSpots() map[string]*exitplace.Spot {
 	if s.places == nil {
 		return out
 	}
-	sources := router.Sources()
-	list, err := sources.List()
-	if err != nil {
-		return out
-	}
 	table, cache := subscription.Regions(), s.places.store.Read()
-	for _, st := range list {
-		if !st.Ready {
-			continue
+	if err := router.Sources().WalkNodes(func(n subscription.Node) {
+		if spot := cache.Spot(table, exitplace.NodeKey(n)); spot != nil {
+			out[n.ID] = spot
 		}
-		p, err := sources.Load(st.Source)
-		if err != nil {
-			continue
-		}
-		for _, n := range p.Nodes {
-			if spot := cache.Spot(table, exitplace.NodeKey(n)); spot != nil {
-				out[n.ID] = spot
-			}
-		}
+	}); err != nil {
+		return map[string]*exitplace.Spot{}
 	}
 	return out
 }

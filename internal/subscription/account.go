@@ -565,27 +565,19 @@ func (s *Store) updateAccount(a Account) ([]string, error) {
 	for _, p := range a.Plans {
 		listed[a.Source(p).ID] = true
 	}
-	list, e := s.List()
-	if e != nil {
-		return nil, e
-	}
 	held := false
 	var gone []string
-	for _, st := range list {
-		if st.Kind != "platform" || st.Origin != a.origin {
-			continue
+	if err := s.walk(func(r *record) {
+		c := r.Config
+		if r.Revoked || c == nil || c.Kind != "platform" || c.Origin != a.origin || c.UserID != a.userID {
+			return
 		}
-		r, e := s.read(st.Source)
-		if e != nil {
-			return nil, e
+		held = held || c.Token == a.token
+		if !listed[r.Source] {
+			gone = append(gone, r.Source)
 		}
-		if r.Revoked || r.Config == nil || r.Config.UserID != a.userID {
-			continue
-		}
-		held = held || r.Config.Token == a.token
-		if !listed[st.Source] {
-			gone = append(gone, st.Source)
-		}
+	}); err != nil {
+		return nil, err
 	}
 	// A sign-in since replaced the token, or a refused request dropped it.
 	if !held {
