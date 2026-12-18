@@ -684,6 +684,14 @@ export function fixture(empty = false, preparing = false, state = '') {
 					throw Error('invalid network preferences');
 				prefs = { ...prefs, ...r.args, latency };
 				updateRegions();
+				if (controls.holdSave) {
+					// controls.releaseSave() lets a held save finish, as a router still applying it would.
+					controls.holdSave = false;
+					const { task } = job({});
+					tasks.set(task, { stage: 'running' });
+					controls.releaseSave = () => tasks.set(task, { stage: 'done', result: {} });
+					return { task };
+				}
 				return job({});
 			// Today's traffic counts from the viewer's midnight, which the page says how long ago was.
 			case 'devices': {

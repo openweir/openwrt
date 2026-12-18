@@ -2439,11 +2439,19 @@ try {
 		await page.getByRole('spinbutton', { name: '更新间隔（小时）' }).waitFor();
 		assert.equal((await page.evaluate(() => window.model.rpc('network_preferences'))).auto_update, true);
 		assert.equal((await page.evaluate(() => window.model.rpc('network_preferences'))).update_hours, 8);
+		// A save the router is still applying finishes after 设置 is left; it must not redraw 首页.
+		await page.evaluate(() => { window.model.controls.holdSave = true; });
 		await hours.fill('6');
 		await hours.blur();
-		await page.waitForFunction(async () => (await window.model.rpc('network_preferences')).update_hours === 6);
+		await page.waitForFunction(() => window.model.controls.releaseSave);
 		await go(page, '首页');
 		await stateTitle(page, '全屋已保护').waitFor();
+		const home = await page.locator('.ow-main > *').first().elementHandle();
+		await page.evaluate(() => window.model.controls.releaseSave());
+		await page.waitForFunction(() => !JSON.parse(sessionStorage.getItem('openweir.pending.' + location.pathname) || '[]').length);
+		assert.equal(await page.locator('.ow-main').getAttribute('aria-busy'), 'false');
+		assert.equal(await home.evaluate((e) => e.isConnected), true);
+		assert.equal((await page.evaluate(() => window.model.rpc('network_preferences'))).update_hours, 6);
 		// The running core supports URL probes. Exercise cancellation before completing another batch.
 		const panel = page.getByRole('complementary', { name: '策略组与节点' });
 		const runningBatch = panel.getByRole('button', { name: '测速', exact: true });

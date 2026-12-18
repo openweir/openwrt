@@ -656,7 +656,7 @@ export function mount(root, invoke) {
 				status,
 				sources,
 				signal: controller.signal,
-				refresh: render,
+				refresh: async () => route().page === page && render(),
 				write,
 				savePolicy: (edit) => write((saved) => run('policy', { revision: saved.revision, policy: edit(saved.policy || {}) })),
 			};
