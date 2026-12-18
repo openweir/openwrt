@@ -951,7 +951,10 @@ export async function rowKit(u, sources) {
                 use(s).catch((err) => err.name !== 'AbortError' && u.toast(t('没有换成「{name}」', { name: title }), diagnosticMessage(err.message), { tone: 'error' }));
             }, 220);
         });
-        const refresh = canRefresh(s) && refreshButton(u, t('更新「{name}」', { name: title }), () => update(s).catch(() => {}));
+        const refresh = canRefresh(s) && refreshButton(u, t('更新「{name}」', { name: title }), () => {
+            shown.get(s.source)?.busy();
+            return update(s).catch(() => {});
+        });
         const more = u.menu(t('「{name}」的更多操作', { name: title }), () => items(s, false));
         const check = u.h('span', { class: 'ow-sub-check', role: 'img', 'aria-label': using ? t('使用中') : null }, using ? icon('check', 16, 2.4) : null);
         const row = u.h('div', { class: 'ow-sub-row' + (tone ? ' is-warn' : '') }, disclose, main, u.h('div', { class: 'ow-actions' }, refresh, more, check));
@@ -967,7 +970,6 @@ export async function rowKit(u, sources) {
                 if (refresh) refresh.setAttribute('aria-busy', 'true');
             },
         });
-        if (refresh) refresh.addEventListener('click', () => shown.get(s.source)?.busy(), { capture: true });
         return u.h('div', { class: 'ow-sub', 'data-source': s.source, 'data-kind': s.kind }, row, nodes);
     }
     return { sourceRow, updateMany, updateAll, planName, canRefresh, prefs, items, update, use, ownRules };
