@@ -63,7 +63,6 @@ export function groupPanel(ui, cat, net, changed) {
 	// A choice the router has yet to answer shows at once; one it refused shows over the group.
 	const choosing = new Map();
 	const failed = new Map();
-	const slow = new Map();
 	let probeJob = null;
 	const nowOf = (g) => {
 		const c = choosing.get(g.id);
@@ -71,18 +70,6 @@ export function groupPanel(ui, cat, net, changed) {
 		return net.picks[g.id]?.saved || preferred(g.id) || (g.kind === 'selector' ? g.default || g.members[0] : '');
 	};
 	const followOf = (g) => (choosing.has(g.id) ? choosing.get(g.id).region || '' : net.picks[g.id]?.follow || '');
-	// A switch the core has not taken a second after it was made reads 正在应用….
-	const applying = (g) => {
-		if (!choosing.has(g.id) && net.picks[g.id]?.state !== 'pending') {
-			slow.delete(g.id);
-			return false;
-		}
-		if (!slow.has(g.id)) {
-			slow.set(g.id, Date.now());
-			setTimeout(() => !ui.signal.aborted && draw(), 1000);
-		}
-		return Date.now() - slow.get(g.id) >= 1000;
-	};
 	const endOf = (g) => route(g.id).slice(1).at(-1) || '';
 	const sample = (id) => net.speeds[id];
 	// A node of the batch is measured once it has a new result: the router drops its old one as the
@@ -113,10 +100,11 @@ export function groupPanel(ui, cat, net, changed) {
 		const ms = (id) => sample(route(id).at(-1))?.latency?.delay_ms || Infinity;
 		return [...ids].sort((a, b) => ms(a) - ms(b) || 0);
 	};
-	const canMeasure = () => direct || ui.status.phase === 'running';
+	// TCP and ICMP reach a node's server directly, as CONNECT does while the proxy is stopped.
+	const straight = () => direct || ui.status.phase !== 'running';
 	const measurable = (id) => {
 		const end = route(id).at(-1);
-		return end?.startsWith('node:') && data.get(end)?.availability !== 'unsupported' && (!direct || data.get(end)?.tcp_probe !== false) ? end : '';
+		return end?.startsWith('node:') && data.get(end)?.availability !== 'unsupported' && (!straight() || data.get(end)?.tcp_probe !== false) ? end : '';
 	};
 	async function measure(ids, { quiet = false } = {}) {
 		const candidates = new Set(ids.map(measurable).filter(Boolean));
@@ -151,12 +139,14 @@ export function groupPanel(ui, cat, net, changed) {
 		if (cancelled || quiet || ui.signal.aborted) return;
 		const best = fastest([...candidates]);
 		const silent = [...candidates].filter((id) => sample(id)?.error).length;
-		tell(t('测速完成'), [best && t('最快 {node} {ms} ms', { node: label(best.id), ms: best.ms }), silent && t('{n} 个节点超时', { n: silent })].filter(Boolean).join(' · '));
+		const tcp = [...candidates].some((id) => sample(id)?.fallback === 'tcp');
+		tell(t('测速完成'), [best && t('最快 {node} {ms} ms', { node: label(best.id), ms: best.ms }), silent && t('{n} 个节点超时', { n: silent }),
+			tcp && t('代理未运行，改用 TCP 测速')].filter(Boolean).join(' · '));
 	}
 	// An opened region tests the nodes measured more than five minutes ago, once in that time.
 	const stale = (id) => Date.now() - Math.max((sample(id)?.latency?.measured_at || 0) * 1000, state.tried.get(id) || 0) > 300000;
 	function refresh(ids) {
-		if (probeJob || !canMeasure() || ui.signal.aborted) return;
+		if (probeJob || ui.signal.aborted) return;
 		const due = ids.filter((id) => measurable(id) && stale(id));
 		if (due.length) queueMicrotask(() => measure(due, { quiet: true }));
 	}
@@ -181,9 +171,6 @@ export function groupPanel(ui, cat, net, changed) {
 	testAll.dataset.focusKey = 'panel:test';
 	const cancel = ui.button(t('取消'), () => ui.run('cancel_tests', {}), 'ow-sm');
 	cancel.dataset.focusKey = 'panel:cancel';
-	// Why 测速 cannot run shows under the head, as its tooltip is out of reach on a phone.
-	const unmeasurable = t('CONNECT 测速需要先连接；可在设置里改用 TCP 或 ICMP');
-	const reason = h('small', { class: 'ow-disabled-reason ow-phone-only', hidden: true }, unmeasurable);
 	const stamp = h('small', { class: 'ow-num' });
 	const avatar = providerMark({ name: primary?.name || t('订'), logo: primary?.kind === 'platform' ? siteLogo(primary.origin) : '' }, 40),
 		title = h('span', { class: 'ow-panel-title' }, h('strong', {}, primary?.name || primary?.source || t('当前订阅')), stamp);
@@ -197,12 +184,10 @@ export function groupPanel(ui, cat, net, changed) {
 		const done = probeJob ? [...probeJob.candidates].filter((id) => !pending(id)).length : 0;
 		const total = probeJob?.candidates.size || 0;
 		const last = Math.max(0, ...Object.values(net.speeds).map((s) => s?.latency?.measured_at || 0));
-		testAll.disabled = !canMeasure();
-		testAll.title = canMeasure() ? t('测速') : unmeasurable;
+		testAll.title = t('测速');
 		const together = (ui.status.intent.pool || []).length;
 		stamp.textContent = probeJob ? t('正在测速 {done} / {total}', { done, total })
 			: [!global && t('{n} 个策略组', { n: groups.length }), t('{n} 个节点', { n: nodes.length }), together && t('{n} 份订阅一起用', { n: together + 1 }), since(last)].filter(Boolean).join(' · ');
-		reason.hidden = canMeasure() || !!probeJob;
 		// 测速 and 取消 take each other's place, and the focus with it.
 		const action = probeJob ? cancel : testAll;
 		if (head.lastChild !== action) {
@@ -298,7 +283,7 @@ export function groupPanel(ui, cat, net, changed) {
 		const node = data.get(id),
 			chosen = (alone && regionChosen(g, r)) || (r.own && holdsNow(g, r) && nowOf(g) === id);
 		const unavailable = node?.availability === 'unsupported' ? t('当前内核不支持') : node?.availability === 'unverified' ? t('待选择内核后确认') : '';
-		const detail = pending(id) ? t('测速中') : chosen && applying(g) ? t('正在应用…') : unavailable || protocolNames[node?.protocol] || node?.protocol || '';
+		const detail = pending(id) ? t('测速中') : unavailable || protocolNames[node?.protocol] || node?.protocol || '';
 		return pickRow({
 			key: 'node:' + g.id + ':' + id, cls: 'ow-node-row' + (alone ? ' ow-lone' : ''), lead: nodeMark(id), name: label(id), detail, end: latency(id), chosen,
 			silent: !!sample(id)?.error && !pending(id), disabled: node?.availability === 'unsupported',
@@ -389,7 +374,7 @@ export function groupPanel(ui, cat, net, changed) {
 					const tail = route(id).slice(1).at(-1);
 					rows.push(pickRow({
 						key: 'member:' + g.id + ':' + id, lead: grey(data.get(id)?.kind === 'selector' ? 'layers' : 'gauge'), name: label(id),
-						detail: chosen && applying(g) ? t('正在应用…') : tail ? label(tail) : '', end: latency(tail, { dash: false }), chosen,
+						detail: tail ? label(tail) : '', end: latency(tail, { dash: false }), chosen,
 						press: selector ? () => !chosen && choose(g, { node: id }) : null,
 					}));
 				}
@@ -404,7 +389,7 @@ export function groupPanel(ui, cat, net, changed) {
 				const expanded = r.own && (searching || (opened.has(r.code) ? opened.get(r.code) : r.code === state.leads.get(g.id)));
 				const chosen = regionChosen(g, r);
 				const best = fastest(ids);
-				const detail = searching ? t('{n} 个结果', { n: ids.length }) : ids.some(pending) ? t('测速中') : chosen && applying(g) ? t('正在应用…') : t('{n} 个节点', { n: ids.length });
+				const detail = searching ? t('{n} 个结果', { n: ids.length }) : ids.some(pending) ? t('测速中') : t('{n} 个节点', { n: ids.length });
 				const disclose = r.own ? h('button', { type: 'button', class: 'ow-disclose', 'aria-expanded': String(expanded),
 					'aria-label': expanded ? t('收起{region}的节点', { region: r.name }) : t('展开{region}的节点', { region: r.name }), 'data-focus-key': 'region:' + g.id + ':' + r.code }, grey(expanded ? 'chevron' : 'right'))
 					: h('span', { class: 'ow-disclose' }, grey('gauge'));
@@ -431,7 +416,7 @@ export function groupPanel(ui, cat, net, changed) {
 					const chosen = settled && nowOf(g) === id;
 					rows.push(pickRow({
 						key: 'exit:' + g.id + ':' + id, lead: grey(id === '@reject' ? 'block' : 'direct'), name: label(id),
-						detail: chosen && applying(g) ? t('正在应用…') : '', chosen, press: selector ? () => !chosen && choose(g, { node: id }) : null,
+						detail: '', chosen, press: selector ? () => !chosen && choose(g, { node: id }) : null,
 					}));
 				}
 			block.append(...rows.filter(Boolean));
@@ -476,7 +461,7 @@ export function groupPanel(ui, cat, net, changed) {
 	const legend = h('p', { class: 'ow-latency-legend' }, h('span', {}, t('延迟')),
 		h('span', { class: 'ow-latency', 'data-tone': 'good' }, '<100'), h('span', { class: 'ow-latency', 'data-tone': 'slow' }, '100–300'),
 		h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('>300 / 超时')));
-	const panel = h('aside', { class: 'ow-panel', 'aria-label': t('策略组与节点') }, h('div', { class: 'ow-panel-inner' }, head, reason, progress, notice, tools, list, legend));
+	const panel = h('aside', { class: 'ow-panel', 'aria-label': t('策略组与节点') }, h('div', { class: 'ow-panel-inner' }, head, progress, notice, tools, list, legend));
 	panel.redraw = draw;
 	draw();
 	return panel;

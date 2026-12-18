@@ -1157,7 +1157,7 @@ async function checkInPlace(browser, base) {
 		await page.evaluate(() => { window.model.saved.revision += 3; });
 		await go(page, '规则');
 		// Tab out of a menu goes on from its button: the default plan's ⋯ to the plan after it.
-		await page.locator('.ow-plan-side').getByRole('button', { name: '「默认方案」的更多操作' }).focus();
+		await page.locator('.ow-plan-side').getByRole('button', { name: '「默认」的更多操作' }).focus();
 		await page.keyboard.press('Enter');
 		await page.getByRole('menu').waitFor();
 		await page.keyboard.press('Tab');
@@ -1772,7 +1772,7 @@ async function checkPlans(browser, base) {
 		const planMore = (name) => planItem(name).getByRole('button', { name: '「' + name + '」的更多操作' });
 		const inUse = () => side.locator('.ow-plan-row[aria-current="true"] .ow-plan-text > strong').textContent();
 		await head.getByRole('heading', { name: '日常' }).waitFor();
-		assert.deepEqual(await side.locator('.ow-plan-row strong').allTextContents(), ['默认方案', '示例服务商 · 标准套餐', '日常'], 'the default, the subscription\'s, then the user\'s');
+		assert.deepEqual(await side.locator('.ow-plan-row strong').allTextContents(), ['默认', '示例服务商 · 标准套餐', '日常'], 'the default, the subscription\'s, then the user\'s');
 		assert.equal(await inUse(), '日常', 'the plan in use is checked');
 		assert.deepEqual(await side.locator('.ow-plan-icon').evaluateAll((els) => els.map((el) => el.dataset.tint)), ['indigo', 'blue', 'gray'],
 			'the default plan\'s shield, the subscription\'s link, a list for a plan with no icon');
@@ -1789,60 +1789,61 @@ async function checkPlans(browser, base) {
 		assert.deepEqual(heads, ['策略组', '地区', '链式出口'], 'targets under their heads');
 		await page.keyboard.press('Escape');
 		// 检查模板更新, in the default plan's menu, says when the template is the newest.
-		await choose(page, planMore('默认方案'), '检查模板更新');
+		await choose(page, planMore('默认'), '检查模板更新');
 		await side.getByText('分流模板已是最新（2026-12-15）').waitFor();
-		// Choosing a plan uses it. The default plan follows the template until it is changed; 恢复默认
-		// brings it back.
-		await planItem('默认方案').locator('.ow-plan-row').click();
+		// Choosing a plan uses it. The default plan follows the template and is never changed: a change
+		// to it is made on a copy, 默认 - 1, which takes its place.
+		await planItem('默认').locator('.ow-plan-row').click();
 		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'default');
-		await head.getByRole('heading', { name: '默认方案' }).waitFor();
-		assert.equal(await inUse(), '默认方案');
+		await head.getByRole('heading', { name: '默认' }).waitFor();
+		assert.equal(await inUse(), '默认');
 		await head.getByText(/跟随分流模板/).waitFor();
 		await page.locator('.ow-rule-table').first().getByRole('button', { name: /^OpenAI 规则集/ }).waitFor();
 		await page.locator('.ow-rule-final .ow-rule-open').click();
 		const fallback = page.getByRole('dialog', { name: '其他流量' });
 		await fallback.getByRole('radio', { name: 'Proxy', exact: true }).check();
 		await page.waitForFunction(() => {
-			const d = window.model.saved.policy.plans.find((p) => p.id === 'default');
-			return d?.edited && d.final === 'local:Proxy' && d.rules.length === 8;
+			const { plans, plan_id } = window.model.saved.policy;
+			const copy = plans.find((p) => p.id === plan_id);
+			return copy?.name === '默认 - 1' && copy.final === 'local:Proxy' && copy.rules.length === 8 && !plans.find((p) => p.id === 'default')?.edited;
 		});
 		await fallback.getByRole('button', { name: '完成' }).click();
-		await head.getByText(/已修改，不再跟随分流模板/).waitFor();
-		await choose(page, planMore('默认方案'), '恢复默认…');
-		await page.getByRole('dialog', { name: '恢复默认方案？' }).getByRole('button', { name: '恢复默认' }).click();
-		await page.waitForFunction(() => !window.model.saved.policy.plans.find((p) => p.id === 'default')?.edited);
-		// The subscription's own routing is only listed; 复制 makes it a plan to change.
+		await head.getByRole('heading', { name: '默认 - 1' }).waitFor();
+		assert.equal(await inUse(), '默认 - 1', 'the copy takes the default plan\'s place');
+		// The subscription's own routing follows the subscription; a copy of it is named after it
+		// unless a name is typed.
 		await planItem('示例服务商 · 标准套餐').locator('.ow-plan-row').click();
 		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'subscription');
-		await head.getByText('只读', { exact: true }).waitFor();
-		await head.getByText(/来自订阅「示例服务商 · 标准套餐」，随订阅更新。要修改，请复制一份。/).waitFor();
-		assert.equal(await page.locator('.ow-page-head').getByRole('button', { name: '新建规则' }).count(), 0, 'no rule is added to the subscription\'s own');
+		await head.getByText(/随订阅更新/).waitFor();
 		await page.locator('.ow-rule-table').first().getByText('Streaming', { exact: true }).waitFor();
-		await page.locator('.ow-page-head').getByRole('button', { name: '复制', exact: true }).click();
+		assert.equal(await page.locator('.ow-page-head').getByRole('button', { name: '新建规则' }).count(), 1, 'a rule can be added, to a copy');
+		await choose(page, planMore('示例服务商 · 标准套餐'), '复制方案…');
 		const copying = page.getByRole('dialog', { name: '复制方案' });
-		await copying.getByLabel('名称').fill('订阅副本');
+		assert.equal(await copying.getByLabel('名称').inputValue(), '');
+		assert.equal(await copying.getByLabel('名称').getAttribute('placeholder'), '示例服务商 · 标准套餐 - 1');
 		await copying.getByRole('radio', { name: '飞机' }).click();
 		await copying.getByRole('checkbox', { name: '创建后改用这套方案' }).uncheck();
 		await copying.getByRole('button', { name: '复制', exact: true }).click();
 		await copying.waitFor({ state: 'detached' });
 		let saved = await policy();
-		const copy = saved.plans.find((p) => p.name === '订阅副本');
+		const copy = saved.plans.find((p) => p.name === '示例服务商 · 标准套餐 - 1');
 		assert.deepEqual([saved.plan_id, copy.rules.length, copy.final, copy.icon], ['subscription', 4, 'local:watch', 'plane'], 'the copy waits, with the subscription\'s rules and its icon');
-		await head.getByRole('heading', { name: '订阅副本' }).waitFor();
-		assert.equal(await planItem('订阅副本').locator('.ow-plan-icon').getAttribute('data-tint'), 'cyan');
+		await head.getByRole('heading', { name: '示例服务商 · 标准套餐 - 1' }).waitFor();
+		assert.equal(await planItem('示例服务商 · 标准套餐 - 1').locator('.ow-plan-icon').getAttribute('data-tint'), 'cyan');
 		// A new plan from the template, used at once, with an icon no plan has; renamed with another
 		// icon; deleted, which goes back to the default.
 		await side.getByRole('button', { name: '新建方案' }).click();
 		const naming = page.getByRole('dialog', { name: '新建方案' });
-		assert.equal(await naming.getByLabel('名称').inputValue(), '新方案');
-		assert.equal(await naming.locator('[role="radio"][aria-checked="true"]').getAttribute('aria-label'), '定位针');
+		assert.equal(await naming.getByLabel('名称').inputValue(), '');
+		assert.equal(await naming.getByLabel('名称').getAttribute('placeholder'), '默认 - 2');
+		assert.equal(await naming.locator('[role="radio"][aria-checked="true"]').getAttribute('aria-label'), '公文包');
 		assert.ok(await naming.getByRole('checkbox', { name: '创建后改用这套方案' }).isChecked());
 		await naming.getByRole('button', { name: '创建' }).click();
 		await naming.waitFor({ state: 'detached' });
 		saved = await policy();
 		const fresh = saved.plans.find((p) => p.id === saved.plan_id);
-		assert.ok(fresh.id.startsWith('plan-') && fresh.name === '新方案' && fresh.icon === 'pin' && fresh.rules.length === 8, 'the new plan starts from the template and is in use');
-		await choose(page, planMore('新方案'), '重命名和图标…');
+		assert.ok(fresh.id.startsWith('plan-') && fresh.name === '默认 - 2' && fresh.icon === 'briefcase' && fresh.rules.length === 8, 'the new plan starts from the template, named after it, and is in use');
+		await choose(page, planMore('默认 - 2'), '重命名和图标…');
 		const renaming = page.getByRole('dialog', { name: '重命名和图标' });
 		await renaming.getByLabel('名称').fill('游戏');
 		await renaming.getByRole('radio', { name: '手柄' }).click();
@@ -2348,13 +2349,13 @@ try {
 		assert.ok(await page.locator('.ow-alert').isHidden(), 'no alert above the page');
 		await page.screenshot({ path: path.join(output, 'start-failure-' + width + '.png') });
 		await page.evaluate(() => { delete window.model.controls.fail; });
-		// In global mode the panel lists every node under 全局; URL tests need a running core, and
-		// the test method lives in 设置.
+		// In global mode the panel lists every node under 全局; with the core stopped a URL test
+		// reaches the servers over TCP instead, and the test method lives in 设置.
 		await modes.getByRole('button', { name: '全局', exact: true }).click();
 		const all = panel.locator('.ow-group.ow-global');
 		await all.waitFor();
 		assert.equal(await panel.locator('.ow-group').count(), 1, 'groups wait while global mode is on');
-		assert.equal(await panel.getByRole('button', { name: '测速', exact: true }).isDisabled(), true, 'URL tests need a running core');
+		assert.equal(await panel.getByRole('button', { name: '测速', exact: true }).isDisabled(), false, 'a stopped core still tests, over TCP');
 		await go(page, '设置');
 		await page.getByRole('group', { name: '连通性测试' }).getByRole('button', { name: 'TCP' }).click();
 		await page.getByText('直接测试节点服务器，不经过代理。').waitFor();
@@ -2369,7 +2370,10 @@ try {
 		await go(page, '设置');
 		await page.getByRole('group', { name: '连通性测试' }).getByRole('button', { name: 'CONNECT' }).click();
 		await go(page, '首页');
-		assert.equal(await panel.getByText('12 ms', { exact: true }).count(), 0);
+		// The core is stopped, so CONNECT reaches the servers over TCP, by itself as a region opens or
+		// from 测速.
+		await panel.getByRole('button', { name: '测速', exact: true }).click();
+		await panel.getByRole('button', { name: /香港 01/ }).getByText('12 ms').waitFor();
 		await go(page, '设置');
 		await page.getByRole('group', { name: '连通性测试' }).getByRole('button', { name: 'TCP' }).click();
 		await go(page, '首页');

@@ -403,14 +403,14 @@ export function fixture(empty = false, preparing = false, state = '') {
 				const entryOf = (p) => {
 					const e = planOf(p.id);
 					const groups = e.groups.length + ['local:Proxy', 'local:Auto'].filter((id) => !e.groups.some((g) => g.id === id)).length;
-					return { id: p.id, ...(p.name ? { name: p.name } : {}), ...(p.icon ? { icon: p.icon } : {}), ...(p.edited ? { edited: true } : {}), ...(p.template ? { template: p.template } : {}), rules: e.rules.length, groups };
+					return { id: p.id, ...(p.name ? { name: p.name } : {}), ...(p.icon ? { icon: p.icon } : {}), ...(p.template ? { template: p.template } : {}), rules: e.rules.length, groups };
 				};
 				const plans = [entryOf(stored('default') || { id: 'default' })];
-				if (saved.source || current === 'subscription') plans.push({ id: 'subscription', read_only: true, rules: ownRules.length, groups: groups.length });
+				if (saved.source || current === 'subscription') plans.push({ id: 'subscription', rules: ownRules.length, groups: groups.length });
 				for (const p of saved.policy.plans || []) if (p.id !== 'default') plans.push(entryOf(p));
 				if (!plans.some((p) => p.id === id)) throw Error('plan unavailable');
 				const plan = planOf(id);
-				return { template, template_plan: templatePlan(), current, plans, plan, groups: composed(plan),
+				return { template, current, plans, plan, groups: composed(plan),
 					nodes: saved.source ? Object.fromEntries(nodes.map((n) => [n.id, n.name])) : {}, final: plan.final || 'local:Proxy',
 					pool: saved.pool || [], scope: scopeOf(id), choices: saved.choices[scopeOf(id)] || {} };
 			}
@@ -715,15 +715,17 @@ export function fixture(empty = false, preparing = false, state = '') {
 				return probes[methodOf(r)];
 			case 'test_nodes': {
 				const method = methodOf(r);
-				if (r.source !== saved.source || (method === 'connect' && phase() !== 'running')) throw Error('active source changed or core stopped');
+				if (!sources.some(s => s.source === r.source)) throw Error('subscription unavailable');
+				const fallback = method === 'connect' && (r.source !== saved.source || phase() !== 'running');
 				const record = (id, delay_ms) => {
 					const node = nodes.find(n => n.id === id);
 					if (!node) throw Error('Invalid fixture probe target');
-					probes[method][id] = method !== 'connect' && !node.tcp_probe
-						? { node: id, error: 'not_applicable' }
-						: { node: id, latency: { measured_at: Math.floor(Date.now() / 1000), delay_ms } };
+					const measured_at = Math.floor(Date.now() / 1000);
+					const result = { node: id, measured_at, ...(fallback ? { fallback: 'tcp' } : {}) };
+					probes[method][id] = (fallback || method !== 'connect') && !node.tcp_probe
+						? { ...result, error: 'not_applicable' }
+						: { ...result, latency: { measured_at, delay_ms } };
 				};
-				for (const id of r.args.nodes) delete probes[method][id];
 				if (controls.holdProbe) {
 					controls.holdProbe = false;
 					pendingProbe = job({}).task;
@@ -742,7 +744,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 					};
 					return {task: pendingProbe};
 				}
-				for (const id of r.args.nodes) record(id, method === 'connect' ? 87 : 12);
+				for (const id of r.args.nodes) record(id, method === 'connect' && !fallback ? 87 : 12);
 				updateRegions();
 				return job({});
 			}
@@ -792,9 +794,6 @@ export function fixture(empty = false, preparing = false, state = '') {
 			}
 			case 'source':
 				if (r.revision !== saved.revision) throw Error('configuration revision changed');
-				probes.connect = {};
-				probes.icmp = {};
-				probes.tcp = {};
 				saved.source = r.source;
 				break;
 			case 'mode':

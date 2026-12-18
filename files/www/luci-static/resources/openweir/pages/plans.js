@@ -1,10 +1,11 @@
 import { h, nodeLabel, field, select, pages, icon, emptyState, regionFlag, latencyTone, protocolNames, segment } from '../dom.js';
 import { regionOf, region } from '../regions.js';
 import { t } from '../i18n.js';
+import { importSource } from './sources.js';
 
 // 分流方案: each plan holds the whole routing, its groups, rules and where everything else goes. The
-// default one follows the routing template until it is edited; the subscription's own routing is a
-// plan to look at and copy.
+// default one follows the routing template and the subscription's own routing follows the
+// subscription; a change to either is made on a copy of it.
 export const DEFAULT = 'default';
 export const SUBSCRIPTION = 'subscription';
 export const PROXY = 'local:Proxy';
@@ -18,11 +19,10 @@ export async function loadView(u, id) {
 	const v = await u.rpc('routing', id ? { id } : {});
 	v.groups = (v.groups || []).map((g) => (g.id.startsWith('region:') ? { ...g, name: region(g.id.slice(7))?.name || g.name } : g));
 	v.id = v.plan.id;
-	v.readOnly = v.id === SUBSCRIPTION;
 	// The routing as the router keeps it, to tell a change made elsewhere; the groups as it routes
 	// by them, Proxy and Auto among them even where the plan leaves them out.
 	v.stored = JSON.stringify([v.plan.groups || [], v.plan.rules || [], v.plan.final || '']);
-	if (!v.readOnly) v.plan.groups = withBuiltins(v.plan.groups);
+	v.plan.groups = withBuiltins(v.plan.groups);
 	v.entry = v.plans.find((p) => p.id === v.id) || { id: v.id };
 	const names = new Map([...(v.groups || []).map((g) => [g.id, nodeLabel(g.name)]), ...(v.plan.groups || []).map((g) => [g.id, nodeLabel(g.name)]), ...Object.entries(v.nodes || {}).map(([id, name]) => [id, nodeLabel(name)])]);
 	v.name = (id) => ({ '@direct': t('直连'), '@reject': t('拦截'), 'region:*': t('所有地区'), 'exit:warp': t('WARP 出口'), 'exit:vpngate': t('VPN Gate 出口') })[id]
@@ -37,7 +37,7 @@ function withBuiltins(groups = []) {
 	return [...groups, ...builtins.filter((b) => !groups.some((g) => g.id === b.id))];
 }
 export function planTitle(u, id, entry) {
-	if (id === DEFAULT) return t('默认方案');
+	if (id === DEFAULT) return t('默认');
 	if (id === SUBSCRIPTION) return (u.sources || []).find((s) => s.source === u.status.intent?.source)?.name || t('订阅自带');
 	return entry?.name || id;
 }
@@ -52,27 +52,41 @@ export function planIcon(id, entry, size = 24) {
 }
 // The icon a new plan suggests: the first one no other plan has.
 const freeIcon = (plans) => Object.keys(planIcons).find((id) => !plans.some((p) => p.icon === id)) || 'pin';
+// The name a copy of a plan gets: its name and the first number no plan has, as in every language.
+export function copyName(name, taken) {
+	for (let n = 1; ; n++) if (!taken.includes(`${name} - ${n}`)) return `${name} - ${n}`;
+}
 
 // The plans in the order the list shows them: the default, the subscription's, then the user's.
 export const planOrder = (plans) => [...plans.filter((p) => p.id === DEFAULT), ...plans.filter((p) => p.id === SUBSCRIPTION), ...plans.filter((p) => p.id !== DEFAULT && p.id !== SUBSCRIPTION)];
 
-// A change to the shown plan, made by edit on it as the router keeps it now. The default plan's
-// first change to its groups or rules starts from the template's copy the page shows; a plan
-// changed elsewhere since the page read it is not changed over.
-export function savePlan(u, v, edit, { routing = true } = {}) {
-	return u.savePolicy((now) => {
+// A change to the shown plan, made by edit on it as the router keeps it now; it resolves to the
+// plan changed. The default and the subscription's plans are never changed: the change is made on a
+// copy named after it, which takes its place where it is used and shown. A plan changed elsewhere
+// since the page read it is not changed over.
+export async function savePlan(u, v, edit, { routing = true } = {}) {
+	if (v.id === DEFAULT || v.id === SUBSCRIPTION) {
+		const plan = { ...copyOf(v.plan), id: newID('plan-'), icon: freeIcon(v.plans),
+			name: copyName(planTitle(u, v.id, v.entry), v.plans.map((p) => planTitle(u, p.id, p))) };
+		plan.groups = withBuiltins(plan.groups);
+		edit(plan);
+		await u.savePolicy((now) => ({ ...now, plans: [...(now.plans || []), plan], plan_id: v.current === v.id ? plan.id : now.plan_id }));
+		u.memory.plan = plan.id;
+		return plan.id;
+	}
+	await u.savePolicy((now) => {
 		const plans = now.plans || [];
 		const at = plans.findIndex((p) => p.id === v.id);
-		let plan = structuredClone(at >= 0 ? plans[at] : { id: v.id });
+		const plan = structuredClone(at >= 0 ? plans[at] : { id: v.id });
 		if (routing) {
-			if (v.id === DEFAULT && !plan.edited) plan = { ...plan, ...structuredClone({ rules: v.plan.rules, final: v.plan.final, template: v.plan.template }), edited: true };
-			else if (JSON.stringify([plan.groups || [], plan.rules || [], plan.final || '']) !== v.stored)
+			if (JSON.stringify([plan.groups || [], plan.rules || [], plan.final || '']) !== v.stored)
 				throw Error('configuration revision changed');
 			plan.groups = withBuiltins(structuredClone(v.plan.groups));
 		}
 		edit(plan);
 		return { ...now, plans: at >= 0 ? plans.map((p, i) => (i === at ? plan : p)) : [...plans, plan] };
 	});
+	return v.id;
 }
 export async function usePlan(u, id) {
 	await u.savePolicy((now) => ({ ...now, plan_id: id }));
@@ -102,15 +116,20 @@ export async function checkTemplate(u) {
 }
 
 // A plan's menu in the list, as its right-click or ⋯ opens it: copy; rename and its icon; check the
-// template and restore the default; delete. What acts on a plan reads it first.
+// template, or update the subscription; delete. What acts on a plan reads it first.
 export function planMenu(u, v, entry) {
 	const id = entry.id, user = id !== DEFAULT && id !== SUBSCRIPTION;
+	const source = (u.sources || []).find((s) => s.source === u.status.intent?.source);
+	const renewable = id === SUBSCRIPTION && source && source.kind !== 'file' && !source.login_required;
 	const read = async () => (id === v.id ? v : loadView(u, id));
 	return u.menu(t('「{name}」的更多操作', { name: planTitle(u, id, entry) }), () => [
 		[t('复制方案…'), async () => nameDialog(u, await read(), 'duplicate'), entry.rules > maxRules ? { disabled: true, note: t('规则超过 {n} 条，不能复制', { n: maxRules }) } : {}],
 		user && [t('重命名和图标…'), async () => nameDialog(u, await read(), 'rename')],
 		id === DEFAULT && [t('检查模板更新'), () => checkTemplate(u), { disabled: u.memory.template === 'checking' }],
-		id === DEFAULT && entry.edited && [t('恢复默认…'), () => resetPlan(u), { danger: true }],
+		renewable && [t('更新'), async () => {
+			await importSource(u, source.source);
+			await u.refresh();
+		}],
 		user && '-',
 		user && [t('删除方案…'), async () => removePlan(u, await read()), { danger: true }],
 	]);
@@ -122,10 +141,12 @@ const copyOf = (p) => structuredClone(Object.fromEntries(['groups', 'rules', 'fi
 // 新建, 复制 and 重命名 share one form: the name, what a new plan starts from, and whether to use it.
 export function nameDialog(u, v, mode) {
 	const shown = planTitle(u, v.id, v.entry);
-	const taken = new Set(v.plans.filter((p) => p.id !== SUBSCRIPTION && !(mode === 'rename' && p.id === v.id)).map((p) => planTitle(u, p.id, p)));
-	const input = h('input', { required: true, maxlength: 64, placeholder: t('比如：工作、出差'),
-		value: mode === 'rename' ? shown : mode === 'duplicate' ? t('{name} 副本', { name: shown }) : t('新方案') });
-	let base = 'template';
+	const taken = new Set(v.plans.filter((p) => !(mode === 'rename' && p.id === v.id)).map((p) => planTitle(u, p.id, p)));
+	const input = h('input', { required: mode === 'rename', maxlength: 64, value: mode === 'rename' ? shown : '' });
+	let base = 'default';
+	// Left empty, a new plan or a copy is named after what it starts from.
+	const unnamed = () => copyName(mode === 'duplicate' ? shown : base === 'blank' ? t('空白方案') : t('默认'), [...taken]);
+	if (mode !== 'rename') input.placeholder = unnamed();
 	let chosen = mode === 'rename' && planIcons[v.entry.icon] ? v.entry.icon : freeIcon(v.plans);
 	const use = h('input', { type: 'checkbox', checked: true });
 	const icons = h('div', { class: 'ow-plan-icons', role: 'radiogroup', 'aria-label': t('图标') }, ...Object.keys(planIcons).map((id) => {
@@ -151,18 +172,19 @@ export function nameDialog(u, v, mode) {
 	});
 	const fields = [field(t('名称'), input), h('div', { class: 'ow-field' }, h('span', {}, t('图标')), icons)];
 	if (mode === 'new') fields.push(h('div', { class: 'ow-field' }, h('span', {}, t('基于')),
-		segment(u, t('基于'), [['template', t('内置分流模板')], ['blank', t('空白方案')]], base, (x) => { base = x; }, { full: true }),
+		segment(u, t('基于'), [['default', t('默认')], ['blank', t('空白方案')]], base, (x) => { base = x; input.placeholder = unnamed(); }, { full: true }),
 		h('small', {}, t('空白方案只有 Proxy、Auto 和按地区自动生成的组'))));
 	if (mode !== 'rename') fields.push(h('label', { class: 'ow-check' }, use, t('创建后改用这套方案')));
 	const save = u.button(mode === 'rename' ? t('重命名') : mode === 'duplicate' ? t('复制') : t('创建'), async (e) => {
 		e?.preventDefault?.();
-		const name = input.value.trim();
+		const name = input.value.trim() || (mode === 'rename' ? '' : unnamed());
 		if (!input.reportValidity()) return;
 		if (taken.has(name)) throw Error(t('已有同名的方案'));
 		if (mode === 'rename') {
 			await u.savePolicy((now) => ({ ...now, plans: (now.plans || []).map((p) => (p.id === v.id ? { ...p, name, icon: chosen } : p)) }));
 		} else {
-			const plan = { ...(mode === 'duplicate' ? copyOf(v.plan) : base === 'template' ? copyOf(v.template_plan) : blank()), id: newID('plan-'), name, icon: chosen };
+			const seed = mode === 'duplicate' ? v.plan : base === 'blank' ? blank() : v.id === DEFAULT ? v.plan : (await loadView(u, DEFAULT)).plan;
+			const plan = { ...copyOf(seed), id: newID('plan-'), name, icon: chosen };
 			await u.savePolicy((now) => ({ ...now, plans: [...(now.plans || []), plan], plan_id: use.checked ? plan.id : now.plan_id }));
 			u.memory.plan = plan.id;
 		}
@@ -178,12 +200,6 @@ export function nameDialog(u, v, mode) {
 	const d = u.dialog(mode === 'rename' ? t('重命名和图标') : mode === 'duplicate' ? t('复制方案') : t('新建方案'), body,
 		{ description: mode === 'duplicate' ? t('复制「{name}」的规则、策略组、链式出口和组网', { name: shown }) : '' });
 	input.select();
-}
-function resetPlan(u) {
-	return u.confirm(t('恢复默认方案？'), t('默认方案会回到内置分流模板，对它的规则和策略组做的修改会丢失；链式出口和组网保留。'), t('恢复默认'), async () => {
-		await u.savePolicy((now) => ({ ...now, plans: (now.plans || []).map((p) => (p.id === DEFAULT ? { id: DEFAULT, ...copyOf({ hidden_regions: p.hidden_regions, exits: p.exits, mesh: p.mesh }) } : p)) }));
-		await u.refresh();
-	}, { tone: 'primary' });
 }
 function removePlan(u, v) {
 	const name = planTitle(u, v.id, v.entry), n = (v.plan.rules || []).length;
@@ -277,12 +293,12 @@ function showRules(u, name) {
 // Deleting a group no rule or group uses takes effect at once; 撤销 puts it back for five seconds.
 async function deleteGroup(u, v, g) {
 	const at = (v.plan.groups || []).indexOf(g);
-	await savePlan(u, v, (p) => {
+	const id = await savePlan(u, v, (p) => {
 		p.groups = p.groups.filter((x) => x.id !== g.id);
 	});
 	await u.refresh();
 	u.toast(t('已删除「{name}」', { name: g.name }), '', { seconds: 5, undo: async () => {
-		const now = await loadView(u, v.id);
+		const now = await loadView(u, id);
 		await savePlan(u, now, (p) => {
 			const next = p.groups.slice();
 			next.splice(Math.min(at, next.length), 0, g);
@@ -293,15 +309,8 @@ async function deleteGroup(u, v, g) {
 }
 
 // 策略组: the plan's groups, Proxy and Auto first, then the regions made from the node names; the
-// plan's networks and chained exits beside them. The subscription's own groups are only listed.
+// plan's networks and chained exits beside them.
 export function groupsTab(u, v, exits) {
-	if (v.readOnly) {
-		const shown = (v.groups || []).filter((g) => !g.hidden);
-		return h('div', { class: 'ow-groups-tab' }, h('section', { class: 'ow-group-section' },
-			h('div', { class: 'ow-group-section-head' }, h('strong', {}, t('策略组')), h('small', {}, t('{n} 个 · 只读', { n: shown.length }))),
-			h('div', { class: 'ow-card ow-group-card' }, ...shown.map((g) => h('div', { class: 'ow-group-item' },
-				h('span', { class: 'ow-group-text' }, h('strong', {}, g.name), h('small', {}, [kindNames[g.kind] || g.kind, t('{n} 个成员', { n: g.members.length })].join(' · '))))))));
-	}
 	const groups = v.plan.groups || [];
 	const saveGroups = (next) => savePlan(u, v, (p) => { p.groups = next; }).then(() => u.refresh());
 	const listOf = (title, note, ids) => {
@@ -547,7 +556,7 @@ export async function groupDialog(u, v, id = '') {
 // networks, the chained exits, then 直连 and 拦截.
 export function targetHeads(v, current) {
 	const heads = [
-		[t('策略组'), (v.readOnly ? (v.groups || []).filter((g) => !g.hidden && !g.id.startsWith('region:')) : v.plan.groups || []).map((g) => [g.id, g.name])],
+		[t('策略组'), (v.plan.groups || []).map((g) => [g.id, g.name])],
 		[t('地区'), (v.groups || []).filter((g) => g.id.startsWith('region:')).map((g) => [g.id, v.name(g.id)])],
 		[t('组网'), (v.plan.mesh || []).map((m) => ['mesh:' + m.id, m.name])],
 		[t('链式出口'), [['exit:warp', t('WARP 出口')], ['exit:vpngate', t('VPN Gate 出口')]]],
