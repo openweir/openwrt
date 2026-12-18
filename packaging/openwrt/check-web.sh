@@ -15,7 +15,7 @@ uci add_list rpcd.webprobe.read=openweir
 uci add_list rpcd.webprobe.write=openweir
 uci commit rpcd
 ubusd >/tmp/web-ubus.log 2>&1 & bus=$!
-rpc= daemon= web= peer=
+rpc='' daemon='' web='' peer=''
 stage=socket
 cleanup() {
  code=$?
@@ -36,7 +36,7 @@ cleanup() {
 }
 trap cleanup EXIT
 wait_ready() {
- for attempt in $(seq 1 15); do
+ for _ in $(seq 1 15); do
   if "$@" >/dev/null 2>&1; then return 0; fi
   sleep 1
  done
@@ -60,7 +60,7 @@ post() { curl -fsS --max-time 4 -H 'Content-Type: application/json' -d "$1" "$or
 anon=00000000000000000000000000000000
 stage=login
 login() {
- for attempt in $(seq 1 15); do
+ for _ in $(seq 1 15); do
   sid=$(post "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"call\",\"params\":[\"$anon\",\"session\",\"login\",{\"username\":\"$1\",\"password\":\"$password\"}]}" | jsonfilter -e '@.result[1].ubus_rpc_session') || sid=
   if [ -n "$sid" ] && [ "$sid" != "$anon" ]; then printf '%s\n' "$sid"; return 0; fi
   sleep 1
@@ -103,7 +103,7 @@ rpc_call() {
  post "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"call\",\"params\":[\"$writer\",\"openweir\",\"$1\",$2]}" > /tmp/web-result
  [ "$(jsonfilter -i /tmp/web-result -e '@.result[0]')" = 0 ]
 }
-stage=node-credentials
+stage='node-credentials'
 node_args="{\"action\":\"node\",\"args\":{\"source\":\"package-probes\",\"node\":\"$node\"}}"
 post "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"call\",\"params\":[\"$session\",\"openweir\",\"subscription_read\",$node_args]}" > /tmp/web-result
 [ "$(jsonfilter -i /tmp/web-result -e '@.result[1].error')" = 'Permission denied' ]
@@ -116,13 +116,13 @@ rpc_call status '{}'
 wait_task() {
  job=$(jsonfilter -i /tmp/web-result -e '@.result[1].task')
  [ -n "$job" ]
- for i in $(seq 1 25); do
+ for _ in $(seq 1 25); do
   rpc_call task "{\"task\":\"$job\"}"
   case "$(jsonfilter -i /tmp/web-result -e '@.result[1].stage')" in
    done) break ;; running) sleep 1 ;; *) return 1 ;;
   esac
  done
- [ "$(jsonfilter -i /tmp/web-result -e '@.result[1].stage')" = done ]
+ [ "$(jsonfilter -i /tmp/web-result -e '@.result[1].stage')" = 'done' ]
 }
 stage=fail-open-preference
 for toggle in false true; do
