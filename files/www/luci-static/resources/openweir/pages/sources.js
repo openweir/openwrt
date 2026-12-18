@@ -10,6 +10,8 @@ import { nodesOf, nodeRows, testSource, nodePage } from './nodes.js';
 // Subscription secrets are submitted directly to rpcd and never enter a route, storage key or
 // display label.
 const untitled = tc('name', '订阅');
+// The router's one source of nodes added by hand.
+const handAdded = (s) => s?.source === 'local:manual';
 export const ids = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
 const actions = (u, ...children) => u.h('div', { class: 'ow-actions' }, ...children);
@@ -766,7 +768,7 @@ export function contextMenu(row, trigger) {
 }
 // What a subscription is called: a provider's plan by its own name, a list of nodes added by hand
 // as such.
-const planName = (s) => (s.kind === 'platform' && s.name?.includes(' · ') ? s.name.slice(s.name.indexOf(' · ') + 3) : s.name || (s.manual ? t('手动添加的节点') : untitled));
+const planName = (s) => (s.kind === 'platform' && s.name?.includes(' · ') ? s.name.slice(s.name.indexOf(' · ') + 3) : s.name || (handAdded(s) ? t('手动添加的节点') : untitled));
 // A subscription's second line: what goes wrong, in words that say what to do, else its traffic and
 // when it runs out, else when it was updated.
 function sourceLine(u, s, canRefresh) {
@@ -792,7 +794,7 @@ export async function rowKit(u, sources) {
     const [prefs] = await Promise.all([u.rpc('network_preferences').catch(() => ({})), u.catalog().catch(() => null)]);
     const current = u.status.intent?.source;
     const combine = combined(u);
-    const canRefresh = (s) => s.kind !== 'file' && !s.login_required && !s.manual;
+    const canRefresh = (s) => s.kind !== 'file' && !s.login_required && !handAdded(s);
     // Each row's way to show that it waits or updates, by subscription.
     const shown = new Map();
     const opened = (u.memory.opened ||= new Set());
@@ -889,7 +891,7 @@ export async function rowKit(u, sources) {
             [t('测速'), () => testSource(u, s).then(() => redrawNodes(s)), { disabled: importing || !s.ready }],
             renewal ? [[t('续费'), icon('external', 12)], () => window.open(renewal + '/subscription?id=' + (s.plan?.id || ''), '_blank', 'noopener')]
                 : s.pasted ? [t('导入更多节点…'), () => nodesDialog(u, s)]
-                : s.kind === 'file' && !s.manual ? [t('重新导入…'), () => reimport(u, s.source)]
+                : s.kind === 'file' && !handAdded(s) ? [t('重新导入…'), () => reimport(u, s.source)]
                 : s.login_required ? [t('重新登录…'), () => u.go('subscriptions', 'login:' + s.source)]
                 : canRefresh(s) && [t('更新'), () => runUpdate(s), { disabled: importing }],
             !details && [t('详细信息'), () => u.go('subscriptions', 'source:' + s.source)],
@@ -897,7 +899,7 @@ export async function rowKit(u, sources) {
             '-',
             s.kind !== 'platform' && [s.kind === 'external' ? t('编辑名称和地址…') : t('编辑名称…'), () => editSource(u, s), { disabled: importing }],
             [t('编辑覆写…'), () => overrideDialog(u, s)],
-            !s.pasted && !s.manual && [t('使用它的规则'), () => ownRules(s), { disabled: !s.ready || !!s.login_required }],
+            !s.pasted && !handAdded(s) && [t('使用它的规则'), () => ownRules(s), { disabled: !s.ready || !!s.login_required }],
             !isCurrent && [t('加入节点池'), () => toggleUsed(u, s), { checked: usingOf(s), disabled: !usingOf(s) && (!s.ready || !!s.login_required || !!s.suspended || importing) }],
             s.kind !== 'platform' && '-',
             s.kind !== 'platform' && [t('删除…'), () => removeSource(u, s), { danger: !isCurrent, disabled: isCurrent, note: isCurrent ? t('使用中') : '' }],
@@ -990,7 +992,7 @@ function sourcePage(u, kit, s) {
             u.h('span', { class: 'ow-page-note ow-num' }, [t('{n} 个节点', { n: s.node_count || 0 }), using && t('使用中')].filter(Boolean).join(' · '))),
         actions(u, update, more));
     const fix = tone && (s.login_required ? u.button(t('重新登录…'), () => u.go('subscriptions', 'login:' + s.source))
-        : s.kind === 'file' && !s.manual ? u.button(t('重新导入…'), () => reimport(u, s.source))
+        : s.kind === 'file' && !handAdded(s) ? u.button(t('重新导入…'), () => reimport(u, s.source))
         : kit.canRefresh(s) && !planExpired(s) && u.button(t('立即重试'), () => kit.update(s).catch(() => {})));
     const facts = [];
     const fact = (label, value, ...controls) => facts.push(u.h('div', { class: 'ow-kv' }, u.h('span', { class: 'ow-label' }, u.h('span', {}, label), value ? u.h('small', {}, value) : null), ...controls));
@@ -999,7 +1001,7 @@ function sourcePage(u, kit, s) {
             u.h('i', { style: { width: (share * 100).toFixed(1) + '%' } }));
         fact(t('本期流量'), [plan.total > 0 ? bytes(used) + ' / ' + bytes(plan.total) : bytes(used), plan.expireAt && t('{date} 到期', { date: day(plan.expireAt) })].filter(Boolean).join(' · '), meter);
     }
-    const origin = s.kind === 'platform' ? s.name?.split(' · ')[0] || hostOf(s.origin || '') : s.kind === 'external' ? t('订阅链接') : s.manual ? t('手动添加') : s.pasted ? t('粘贴的节点') : t('本地文件');
+    const origin = s.kind === 'platform' ? s.name?.split(' · ')[0] || hostOf(s.origin || '') : s.kind === 'external' ? t('订阅链接') : handAdded(s) ? t('手动添加') : s.pasted ? t('粘贴的节点') : t('本地文件');
     const copy = s.kind === 'external' && u.button(t('复制'), () => copyLink(u, s), 'ow-sm');
     const edit = s.kind === 'external' && u.button(t('编辑'), () => editSource(u, s), 'ow-sm');
     fact(t('来源'), s.kind === 'platform' ? [origin, s.account].filter(Boolean).join(' · ') : origin, ...(tone && edit ? [edit] : copy ? [copy] : []));
@@ -1024,7 +1026,7 @@ function sourcePage(u, kit, s) {
         u.h('div', { class: 'ow-list ow-kv-list' }, ...facts),
         u.h('div', { class: 'ow-list ow-kv-list' },
             link(t('编辑覆写'), overridden ? t('已设置') : t('未设置'), () => overrideDialog(u, s)),
-            !s.pasted && !s.manual && s.ready && link(t('使用它的规则'), '', () => kit.ownRules(s).catch((e) => e.name !== 'AbortError' && u.toast(t('没有换成它的规则'), diagnosticMessage(e.message), { tone: 'error' })))),
+            !s.pasted && !handAdded(s) && s.ready && link(t('使用它的规则'), '', () => kit.ownRules(s).catch((e) => e.name !== 'AbortError' && u.toast(t('没有换成它的规则'), diagnosticMessage(e.message), { tone: 'error' })))),
         noticeSummary(s.notices) && u.h('details', { class: 'ow-notices' }, u.h('summary', {}, noticeSummary(s.notices).split(' · ')[0], icon('right', 14, 2)), review(u, s)));
     const search = u.h('input', { type: 'search', placeholder: t('搜索这个订阅里的节点'), 'aria-label': t('搜索这个订阅里的节点') });
     const list = u.h('div', { class: 'ow-list ow-node-list' });

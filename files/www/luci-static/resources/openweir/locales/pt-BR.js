@@ -1740,4 +1740,9 @@ export default {
 	"搜索这个订阅里的节点": "Buscar nós desta assinatura",
 	"没有导入「{name}」": "“{name}” não importada",
 	"服务器地址": "Servidor",
+	"已有同名节点": "Já existe um nó com este nome",
+	"添加节点": "Adicionar nó",
+	"保存节点": "Salvar nó",
+	"还原节点": "Restaurar nó",
+	"删除节点": "Excluir nó",
 };

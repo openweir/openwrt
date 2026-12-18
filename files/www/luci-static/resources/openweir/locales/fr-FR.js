@@ -1740,4 +1740,9 @@ export default {
 	"搜索这个订阅里的节点": "Rechercher dans les nœuds de cet abonnement",
 	"没有导入「{name}」": "« {name} » non importé",
 	"服务器地址": "Serveur",
+	"已有同名节点": "Un nœud porte déjà ce nom",
+	"添加节点": "Ajouter un nœud",
+	"保存节点": "Enregistrer le nœud",
+	"还原节点": "Restaurer le nœud",
+	"删除节点": "Supprimer le nœud",
 };

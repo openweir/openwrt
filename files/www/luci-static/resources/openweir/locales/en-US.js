@@ -1740,4 +1740,9 @@ export default {
 	"搜索这个订阅里的节点": "Search this subscription’s nodes",
 	"没有导入「{name}」": "Didn’t import “{name}”",
 	"服务器地址": "Server",
+	"已有同名节点": "A node with this name already exists",
+	"添加节点": "Add node",
+	"保存节点": "Save node",
+	"还原节点": "Restore node",
+	"删除节点": "Delete node",
 };

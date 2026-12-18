@@ -531,6 +531,7 @@ const diagnosticText = {
     invalid_subscription_snapshot: t('订阅快照文件无效'),
     // Import notices the subscriptions page reads here (noticeRows).
     invalid_endpoint: t('节点的地址、端口或名称无效'),
+    duplicate_node: t('已有同名节点'),
     ambiguous_group: t('策略组与其他节点或策略组同名，对它的引用无法使用'),
     mihomo_unavailable_member: t('策略组的部分成员不存在或不可用，已移除'),
     invalid_group: t('策略组没有可用成员或配置无效，已跳过'),
@@ -543,6 +544,10 @@ const diagnosticText = {
 
 const taskText = {
     'subscription_write/refresh': t('更新订阅'),
+    'subscription_write/add_node': t('添加节点'),
+    'subscription_write/edit_node': t('保存节点'),
+    'subscription_write/restore_node': t('还原节点'),
+    'subscription_write/remove_node': t('删除节点'),
     'kernel/bootstrap': t('首次准备内核'),
     save_network: t('保存网络设置'),
     health_check: t('连通性检测'),

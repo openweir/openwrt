@@ -1740,4 +1740,9 @@ export default {
 	"搜索这个订阅里的节点": "Buscar nodos de esta suscripción",
 	"没有导入「{name}」": "No se importó «{name}»",
 	"服务器地址": "Servidor",
+	"已有同名节点": "Ya hay un nodo con este nombre",
+	"添加节点": "Añadir nodo",
+	"保存节点": "Guardar nodo",
+	"还原节点": "Restaurar nodo",
+	"删除节点": "Eliminar nodo",
 };

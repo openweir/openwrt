@@ -1740,4 +1740,9 @@ export default {
 	"搜索这个订阅里的节点": "Knoten dieses Abos durchsuchen",
 	"没有导入「{name}」": "„{name}“ nicht importiert",
 	"服务器地址": "Server",
+	"已有同名节点": "Es gibt schon einen Knoten mit diesem Namen",
+	"添加节点": "Knoten hinzufügen",
+	"保存节点": "Knoten speichern",
+	"还原节点": "Knoten wiederherstellen",
+	"删除节点": "Knoten löschen",
 };
