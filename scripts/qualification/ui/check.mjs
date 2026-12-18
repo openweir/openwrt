@@ -1321,6 +1321,8 @@ async function checkRedesign(browser, base) {
 		await ruleCount(count + 1);
 		await choose(page, rowMore(lastRule()), '删除');
 		await ruleCount(count);
+		const undo = page.locator('.ow-toast').filter({ has: page.getByRole('button', { name: '撤销' }) });
+		await undo.waitFor();
 		// A rule's details say where it is and change where it goes at once.
 		await page.locator('.ow-rule-table .ow-rule-row').first().locator('.ow-rule-open').click();
 		const detail = page.locator('dialog[open]');
@@ -1328,8 +1330,10 @@ async function checkRedesign(browser, base) {
 		await detail.getByRole('radio', { name: '流媒体', exact: true }).check();
 		await page.waitForFunction(() => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).rules[0].target === 'local:watch');
 		await detail.getByRole('button', { name: '完成' }).click();
-		// A batch of tests counts up in the panel's head, over a bar, and can be cancelled.
+		// The undo stays with the rules page.
 		await go(page, '首页');
+		assert.equal(await undo.count(), 0, 'leaving the page closes its undo');
+		// A batch of tests counts up in the panel's head, over a bar, and can be cancelled.
 		const panel = page.getByRole('complementary', { name: '策略组与节点' });
 		await page.evaluate(() => { window.model.controls.holdProbe = true; });
 		await panel.getByRole('button', { name: '测速', exact: true }).click();
@@ -1424,17 +1428,20 @@ async function checkRedesign(browser, base) {
 		await fresh.waitFor({ state: 'detached' });
 		const planGroups = () => page.evaluate(() => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).groups);
 		assert.equal((await planGroups()).find((g) => g.name === 'LAN QA').kind, 'fallback');
-		// Its row under 服务 carries ⋯: 编辑… opens the same form; 删除… asks first.
-		await choose(page, page.getByRole('button', { name: '「LAN QA」的更多操作' }), '编辑…');
+		// Its row under 服务 carries ⋯: 编辑… opens the same form; 删除 deletes it at once, with 撤销
+		// for five seconds.
+		const groupMore = page.getByRole('button', { name: '「LAN QA」的更多操作' });
+		const hasGroup = (on) => page.waitForFunction((on) => window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).groups.some((g) => g.name === 'LAN QA') === on, on);
+		await choose(page, groupMore, '编辑…');
 		const editing = page.getByRole('dialog', { name: '编辑策略组' });
 		await editing.getByText('LAN QA · 故障转移').waitFor();
 		await editing.getByRole('button', { name: '取消' }).click();
-		await choose(page, page.getByRole('button', { name: '「LAN QA」的更多操作' }), '删除…');
-		const asked = page.getByRole('dialog', { name: '删除策略组「LAN QA」？' });
-		await asked.getByText('删除后无法找回。').waitFor();
-		await asked.getByRole('button', { name: '删除', exact: true }).click();
-		await page.waitForFunction(() => !window.model.saved.policy.plans.find((x) => x.id === window.model.saved.policy.plan_id).groups.some((g) => g.name === 'LAN QA'));
-		await asked.waitFor({ state: 'detached' });
+		await choose(page, groupMore, '删除');
+		await hasGroup(false);
+		await page.locator('.ow-toast').filter({ hasText: '已删除「LAN QA」' }).getByRole('button', { name: '撤销' }).click();
+		await hasGroup(true);
+		await choose(page, groupMore, '删除');
+		await hasGroup(false);
 		// A provider already signed in shows 已添加 and cannot be picked again.
 		await page.evaluate(() => { window.model.sources[0].origin = 'https://platform.example'; });
 		await go(page, '订阅');
