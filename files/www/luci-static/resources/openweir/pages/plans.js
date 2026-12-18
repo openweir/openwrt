@@ -426,7 +426,7 @@ export async function groupDialog(u, v, id = '') {
 			choice.row = h('label', { class: 'ow-pick' }, b, regionFlag(where) || h('span', { 'aria-hidden': 'true' }),
 				h('span', {}, h('strong', {}, n.name), h('small', {}, [protocolNames[n.protocol] || n.protocol, several && (s.name || s.source)].filter(Boolean).join(' · '))),
 				sample?.latency ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample) }, sample.latency.delay_ms + ' ms')
-					: sample?.error ? h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('未响应')) : h('span'));
+					: sample?.error ? h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('超时')) : h('span'));
 			return choice.row;
 		};
 		choices.push(choice);

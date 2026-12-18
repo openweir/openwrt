@@ -330,7 +330,7 @@ export async function overview(ui) {
 		const node = byId.get(out.node);
 		const sample = node ? net.speeds[node.id] : null;
 		const ms = sample?.latency?.delay_ms;
-		const delay = ms != null ? ms + ' ms' : sample?.error && sample.error !== 'not_applicable' ? t('未响应') : '';
+		const delay = ms != null ? ms + ' ms' : sample?.error && sample.error !== 'not_applicable' ? t('超时') : '';
 		return { name: out.viaRegion || !node ? out.place.name : nodeLabel(node.name), delay, tone: delay && latencyTone(sample) };
 	}
 	function cards() {

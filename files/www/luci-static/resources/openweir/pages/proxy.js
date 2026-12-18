@@ -28,7 +28,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	const { nodes, groups: allGroups, primary } = cat;
 	const { intent } = ui.status,
 		global = intent.mode === 'global' && !only;
-	const groups = only ? allGroups.filter((g) => g.id === only) : allGroups.filter((g) => (!g.hidden && !g.id.startsWith('region:')) || g.id === ui.detail);
 	const state = only ? { open: new Set([only]), regions: new Map(), leads: new Map(), tried: new Map(), query: '', touched: true }
 		: (ui.memory.proxy ||= { open: new Set(), regions: new Map(), leads: new Map(), tried: new Map(), query: '' });
 	if (ui.detail && !only) state.open.add(ui.detail);
@@ -46,6 +45,16 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		return places.get(id);
 	};
 	const codeOf = (id) => place(id)?.code || OTHER;
+	// An automatic group of one region's nodes stands for that region: a region row of the groups
+	// holding it, and not a group of the panel's own.
+	const regionIn = (id) => {
+		const g = data.get(id);
+		if (!g?.members?.length || g.kind === 'selector' || !g.members.every((m) => m.startsWith('node:'))) return '';
+		const code = codeOf(g.members[0]);
+		return g.members.every((m) => codeOf(m) === code) ? code : '';
+	};
+	const groups = only ? allGroups.filter((g) => g.id === only)
+		: allGroups.filter((g) => (!g.hidden && !g.id.startsWith('region:') && !regionIn(g.id)) || g.id === ui.detail);
 	let routes = new Map();
 	const follow = router(cat, net, running);
 	const route = (id) => {
@@ -71,7 +80,7 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 			return h('span', { class: 'ow-latency ow-muted' }, t('不支持'));
 		const s = sample(id);
 		if (s?.latency) return h('span', { class: 'ow-latency', 'data-tone': latencyTone(s) }, s.latency.delay_ms + ' ms');
-		if (s?.error && !pending(id)) return h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('未响应'));
+		if (s?.error && !pending(id)) return h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('超时'));
 		return dash ? h('span', { class: 'ow-latency ow-muted' }, '—') : h('span', { class: 'ow-latency' });
 	}
 	const fastest = (ids) => {
@@ -125,7 +134,7 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		const best = fastest([...candidates]);
 		const silent = [...candidates].filter((id) => sample(id)?.error).length;
 		const tcp = [...candidates].some((id) => sample(id)?.fallback === 'tcp');
-		tell(t('测速完成'), [best && t('最快 {node} {ms} ms', { node: label(best.id), ms: best.ms }), silent && t('{n} 个节点超时', { n: silent }),
+		ui.toast(t('测速完成'), [best && t('最快 {node} {ms} ms', { node: label(best.id), ms: best.ms }), silent && t('{n} 个节点超时', { n: silent }),
 			tcp && t('代理未运行，改用 TCP 测速')].filter(Boolean).join(' · '));
 	}
 	const stale = (id) => Date.now() - Math.max((sample(id)?.latency?.measured_at || 0) * 1000, state.tried.get(id) || 0) > 300000;
@@ -134,17 +143,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		const due = ids.filter((id) => measurable(id) && stale(id));
 		if (due.length) queueMicrotask(() => measure(due, { quiet: true }));
 	}
-	const notice = h('div', { class: 'ow-panel-notice', role: 'status', hidden: true });
-	let noticeTimer;
-	function tell(title, text) {
-		const close = h('button', { type: 'button', class: 'ow-icon-button ow-ghost ow-sm', 'aria-label': t('关闭') }, icon('x', 14, 2));
-		close.addEventListener('click', () => (notice.hidden = true));
-		notice.replaceChildren(h('span', { class: 'ow-toast-icon' }, icon('check', 14, 2.4)), h('span', {}, h('strong', {}, title), text && h('small', {}, text)), close);
-		notice.hidden = false;
-		clearTimeout(noticeTimer);
-		noticeTimer = setTimeout(() => (notice.hidden = true), 8000);
-	}
-	ui.signal.addEventListener('abort', () => clearTimeout(noticeTimer), { once: true });
 	const reachable = (id) => (id.startsWith('region:') ? data.get(id)?.members || [] : [id]);
 	const visibleIds = () => [...new Set((global ? nodes.map((n) => n.id) : groups.flatMap((g) => g.members.flatMap(reachable))).filter((id) => matches(label(id))))];
 	const head = h('div', { class: 'ow-panel-head' });
@@ -197,12 +195,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	const lineOf = (id) => {
 		if (!lines.has(id)) lines.set(id, ui.feedback());
 		return lines.get(id);
-	};
-	const regionIn = (id) => {
-		const g = data.get(id);
-		if (!g?.members?.length || g.kind === 'selector' || !g.members.every((m) => m.startsWith('node:'))) return '';
-		const code = codeOf(g.members[0]);
-		return g.members.every((m) => codeOf(m) === code) ? code : '';
 	};
 	function layoutOf(g, lead) {
 		const members = [], exits = [], rows = new Map();
@@ -308,14 +300,18 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	function groupBlock(g) {
 		const searching = query() !== '';
 		const open = searching || state.open.has(g.id);
+		// The region of the choice leads, open unless the choice is its region group.
 		if (!open) state.leads.delete(g.id);
 		else if (!state.leads.has(g.id)) {
 			const first = layoutOf(g, '').regions.find((r) => regionChosen(g, r) || holdsNow(g, r));
-			state.leads.set(g.id, first?.code || '');
+			state.leads.set(g.id, { code: first?.code || '', open: !!first && !(first.via && regionChosen(g, first)) });
 		}
-		const layout = layoutOf(g, state.leads.get(g.id) || '');
-		const shown = layout.regions.map((r) => ({ r, ids: !searching ? r.nodes : r.nodes.filter((id) => matches(r.name + ' ' + label(id) + ' ' + (data.get(id)?.protocol || ''))) }))
-			.filter((x) => x.ids.length);
+		const lead = state.leads.get(g.id) || { code: '', open: false };
+		const layout = layoutOf(g, lead.code);
+		// A region the group reaches only through its region group lists no nodes: the search finds
+		// it by its name.
+		const found = (r) => (!r.own ? (matches(r.name) ? r.nodes : []) : r.nodes.filter((id) => matches(r.name + ' ' + label(id) + ' ' + (data.get(id)?.protocol || ''))));
+		const shown = layout.regions.map((r) => ({ r, ids: searching ? found(r) : r.nodes })).filter((x) => x.ids.length);
 		if (searching && !shown.length) return null;
 		const end = endOf(g);
 		const toggle = pickRow({
@@ -354,10 +350,10 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 					if (!searching) tests.push(ids[0]);
 					continue;
 				}
-				const expanded = r.own && (searching || (opened.has(r.code) ? opened.get(r.code) : r.code === state.leads.get(g.id)));
+				const expanded = r.own && (searching || (opened.has(r.code) ? opened.get(r.code) : lead.open && r.code === lead.code));
 				const chosen = regionChosen(g, r);
 				const best = fastest(ids);
-				const detail = searching ? t('{n} 个结果', { n: ids.length }) : ids.some(pending) ? t('测速中') : t('{n} 个节点', { n: ids.length });
+				const detail = searching && r.own ? t('{n} 个结果', { n: ids.length }) : ids.some(pending) ? t('测速中') : t('{n} 个节点', { n: ids.length });
 				const disclose = r.own ? h('button', { type: 'button', class: 'ow-disclose', 'aria-expanded': String(expanded),
 					'aria-label': expanded ? t('收起{region}的节点', { region: r.name }) : t('展开{region}的节点', { region: r.name }), 'data-focus-key': 'region:' + g.id + ':' + r.code }, grey(expanded ? 'chevron' : 'right'))
 					: h('span', { class: 'ow-disclose' }, grey('gauge'));
@@ -384,7 +380,7 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 					const chosen = settled && nowOf(g) === id;
 					rows.push(pickRow({
 						key: 'exit:' + g.id + ':' + id, lead: grey(id === '@reject' ? 'block' : 'direct'), name: label(id),
-						detail: '', chosen, press: selector ? () => !chosen && choose(g, { node: id }) : null,
+						detail: id === '@reject' ? 'REJECT' : 'DIRECT', chosen, press: selector ? () => !chosen && choose(g, { node: id }) : null,
 					}));
 				}
 			block.append(...rows.filter(Boolean));
@@ -417,7 +413,7 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		list.replaceChildren(...blocks.filter(Boolean));
 		if (!list.children.length)
 			list.append(state.query
-				? emptyState({ icon: 'search', title: t('没有匹配项'), text: t('换个名称或协议再试'), flat: true, action: ui.button(t('清除搜索'), () => { search.value = ''; search.dispatchEvent(new Event('input')); }, 'ow-primary') })
+				? h('p', { class: 'ow-empty' }, t('没有匹配的节点'))
 				: planExpired(primary)
 					? emptyState({ icon: 'alert', title: t('套餐已到期'), text: t('续费后在订阅页更新，节点就会回来'), flat: true, action: ui.button(t('去订阅'), () => ui.go('subscriptions'), 'ow-primary') })
 					: emptyState({ icon: 'server', title: t('暂无可用节点'), text: t('当前订阅没有可选的策略组'), flat: true }));
@@ -428,7 +424,7 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		h('span', { class: 'ow-latency', 'data-tone': 'good' }, '<100'), h('span', { class: 'ow-latency', 'data-tone': 'slow' }, '100–300'),
 		h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('>300 / 超时')));
 	const panel = h('aside', { class: 'ow-panel' + (only ? ' ow-panel-one' : ''), 'aria-label': only ? groups[0]?.name : t('策略组与节点') },
-		h('div', { class: 'ow-panel-inner' }, head, progress, notice, tools, list, only ? null : legend));
+		h('div', { class: 'ow-panel-inner' }, head, progress, tools, list, only ? null : legend));
 	panel.redraw = draw;
 	draw();
 	return panel;
