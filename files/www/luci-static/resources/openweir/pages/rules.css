@@ -145,6 +145,11 @@
 	display: none;
 	width: 200px;
 }
+.ow .ow-plan-pick-tools {
+	display: none;
+	align-items: center;
+	gap: 4px;
+}
 .ow .ow-plan-main > .ow-segment {
 	justify-self: start;
 }
@@ -202,11 +207,6 @@
 .ow .ow-rule-row > .ow-feedback:empty {
 	display: none;
 }
-.ow .ow-rule-row.is-hit {
-	margin: 0 -12px;
-	padding: 4px 12px;
-	background: var(--ow-brand-tint);
-}
 .ow .ow-rule-grip {
 	display: grid;
 	place-items: center;
@@ -228,8 +228,9 @@
 .ow .ow-rule-row .ow-rule-target {
 	color: var(--ow-subtle);
 }
-.ow .ow-rule-row.is-hit .ow-rule-target {
+.ow .ow-rule-open > small.ow-rule-hit-line {
 	color: var(--ow-link);
+	font-weight: 500;
 }
 .ow .ow-rule-final .ow-rule-name > .ow-icon {
 	align-self: center;
@@ -293,6 +294,9 @@
 	color: var(--ow-text);
 	font-size: 14px;
 	cursor: pointer;
+}
+.ow label.ow-target > .ow-latency {
+	margin-left: auto;
 }
 .ow label.ow-target:hover {
 	background: var(--ow-recessed);
@@ -398,28 +402,8 @@
 	font: 12px/18px var(--ow-mono);
 	overflow-wrap: anywhere;
 }
-.ow .ow-rule-ref {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 12px;
-	min-height: 40px;
-	padding: 8px 0;
-	border-top: 1px solid var(--ow-hair);
-}
-.ow .ow-rule-ref:first-child {
-	border-top: 0;
-}
-.ow .ow-rule-ref > strong {
-	min-width: 0;
-	overflow: hidden;
-	color: var(--ow-strong);
-	font-weight: 500;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
 
-/* The rule set dialog: three facts in a row, the check, then the rules that use the set. */
+/* A rule's facts, two to a row. */
 .ow .ow-set-facts {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -438,39 +422,6 @@
 	margin: 0;
 	color: var(--ow-strong);
 	font-weight: 600;
-}
-.ow .ow-set-answer {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	color: var(--ow-text);
-	font-size: 13px;
-}
-.ow .ow-set-answer:empty {
-	display: none;
-}
-.ow .ow-set-answer[data-result='hit'] > .ow-icon {
-	color: var(--ow-success);
-}
-.ow .ow-set-answer[data-result='error'] {
-	color: var(--ow-danger-text);
-}
-.ow .ow-set-rules {
-	padding: 0 14px;
-}
-.ow .ow-set-rules > p {
-	padding: 12px 0;
-}
-.ow pre.ow-preview {
-	margin: 0;
-	padding: 8px 12px;
-	border-radius: 10px;
-	background: var(--ow-recessed);
-	box-shadow: inset 0 0 0 1px var(--ow-hair);
-	color: var(--ow-strong);
-	font: 12px/18px var(--ow-mono);
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
 }
 
 .ow .ow-groups-tab {
@@ -693,6 +644,9 @@
 	}
 	.ow .ow-plan-pick {
 		display: block;
+	}
+	.ow .ow-plan-pick-tools {
+		display: inline-flex;
 	}
 	.ow .ow-plan-title > h2 {
 		display: none;

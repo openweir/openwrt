@@ -31,13 +31,15 @@ export function router(cat, net, running) {
 // place to its member groups, its regions and 直连 / 拦截. A region row chooses the region, its
 // chevron only opens it; a region of one node is that node's row. net holds what the router said about choices,
 // latencies and the running groups; changed() tells the home page a choice moved, so the map follows.
-export function groupPanel(ui, cat, net, changed) {
+// With only, the panel is that one group's details: its members open, without the panel's head.
+export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	const { nodes, groups: allGroups, primary } = cat;
 	const { intent } = ui.status,
-		global = intent.mode === 'global';
-	const groups = allGroups.filter((g) => (!g.hidden && !g.id.startsWith('region:')) || g.id === ui.detail);
-	const state = (ui.memory.proxy ||= { open: new Set(), regions: new Map(), leads: new Map(), tried: new Map(), query: '' });
-	if (ui.detail) state.open.add(ui.detail);
+		global = intent.mode === 'global' && !only;
+	const groups = only ? allGroups.filter((g) => g.id === only) : allGroups.filter((g) => (!g.hidden && !g.id.startsWith('region:')) || g.id === ui.detail);
+	const state = only ? { open: new Set([only]), regions: new Map(), leads: new Map(), tried: new Map(), query: '', touched: true }
+		: (ui.memory.proxy ||= { open: new Set(), regions: new Map(), leads: new Map(), tried: new Map(), query: '' });
+	if (ui.detail && !only) state.open.add(ui.detail);
 	const method = net.method;
 	const data = new Map([...nodes, ...allGroups].map((x) => [x.id, x]));
 	const label = (id) => (id === '@direct' ? t('直连') : id === '@reject' ? t('拦截') : data.get(id) ? nodeLabel(data.get(id).name) : ui.name(id));
@@ -189,10 +191,11 @@ export function groupPanel(ui, cat, net, changed) {
 		stamp.textContent = probeJob ? t('正在测速 {done} / {total}', { done, total })
 			: [!global && t('{n} 个策略组', { n: groups.length }), t('{n} 个节点', { n: nodes.length }), together && t('{n} 份订阅一起用', { n: together + 1 }), since(last)].filter(Boolean).join(' · ');
 		// 测速 and 取消 take each other's place, and the focus with it.
+		if (only) stamp.textContent = probeJob ? t('正在测速 {done} / {total}', { done, total }) : [uses(groups[0]), since(last)].filter(Boolean).join(' · ');
 		const action = probeJob ? cancel : testAll;
 		if (head.lastChild !== action) {
 			const focused = document.activeElement === testAll || document.activeElement === cancel;
-			head.replaceChildren(avatar, title, action);
+			head.replaceChildren(...(only ? [stamp] : [avatar, title]), action);
 			if (focused) action.focus({ preventScroll: true });
 		}
 		progress.hidden = !probeJob;
@@ -363,7 +366,7 @@ export function groupPanel(ui, cat, net, changed) {
 		});
 		toggle.removeAttribute('aria-pressed');
 		toggle.setAttribute('aria-expanded', String(open));
-		const block = h('section', { class: 'ow-group' + (open ? ' is-open' : ''), 'aria-label': g.name }, toggle);
+		const block = h('section', { class: 'ow-group' + (open ? ' is-open' : ''), 'aria-label': g.name }, only ? '' : toggle);
 		if (open) {
 			const selector = g.kind === 'selector';
 			const settled = !followOf(g);
@@ -461,7 +464,8 @@ export function groupPanel(ui, cat, net, changed) {
 	const legend = h('p', { class: 'ow-latency-legend' }, h('span', {}, t('延迟')),
 		h('span', { class: 'ow-latency', 'data-tone': 'good' }, '<100'), h('span', { class: 'ow-latency', 'data-tone': 'slow' }, '100–300'),
 		h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('>300 / 超时')));
-	const panel = h('aside', { class: 'ow-panel', 'aria-label': t('策略组与节点') }, h('div', { class: 'ow-panel-inner' }, head, progress, notice, tools, list, legend));
+	const panel = h('aside', { class: 'ow-panel' + (only ? ' ow-panel-one' : ''), 'aria-label': only ? groups[0]?.name : t('策略组与节点') },
+		h('div', { class: 'ow-panel-inner' }, head, progress, notice, tools, list, only ? null : legend));
 	panel.redraw = draw;
 	draw();
 	return panel;
@@ -476,3 +480,45 @@ export function emptyPanel(ui, hasSources) {
 			h('span', { class: 'ow-panel-title' }, h('strong', {}, t('还没有订阅')), h('small', {}, t('添加后这里列出策略组和节点')))),
 		h('div', { class: 'ow-skeleton', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'), h('i'))));
 }
+
+// What the router says of the groups of the plan in use: each group's way down to the node it uses
+// now, the node's name and its latency.
+export async function liveGroups(ui) {
+	const running = ui.status.phase === 'running';
+	const [cat, picks, speeds, live, prefs] = await Promise.all([ui.catalog(), ui.rpc('groups').catch(() => ({})), ui.rpc('latencies').catch(() => ({})),
+		running ? ui.rpc('live_groups').catch(() => ({ items: [] })) : { items: [] }, ui.rpc('network_preferences').catch(() => ({}))]);
+	const net = { method: prefs.latency?.method || 'connect', sorted: prefs.sort_by_latency !== false, picks, speeds,
+		live: new Map((live.items || []).map((g) => [g.tag, g.selected])), changed: null };
+	const names = new Map([...cat.nodes, ...cat.groups].map((x) => [x.id, x.name]));
+	const follow = router(cat, net, running);
+	const known = new Set(cat.groups.map((g) => g.id));
+	const label = (id) => (id === '@direct' ? t('直连') : id === '@reject' ? t('拦截') : nodeLabel(names.get(id) || ui.name(id)));
+	return {
+		cat, net,
+		has: (id) => known.has(id),
+		// The node a group uses now, and its latency.
+		now(id) {
+			if (!known.has(id)) return null;
+			const end = follow(id).slice(1).at(-1);
+			return end ? { name: label(end), sample: speeds[end] || null } : null;
+		},
+		// The details of a group, the node panel's way; it follows the router while it shows.
+		panel(id) {
+			const panel = groupPanel(ui, cat, net, () => {}, { only: id });
+			net.update = async () => {
+				if (!panel.isConnected) return;
+				const [s, l, x] = await Promise.all([ui.rpc('groups'), ui.rpc('latencies'),
+					ui.status.phase === 'running' ? ui.rpc('live_groups').catch(() => ({ items: [] })) : { items: [] }]);
+				net.picks = s;
+				net.speeds = l;
+				net.live = new Map((x.items || []).map((g) => [g.tag, g.selected]));
+				if (panel.isConnected) panel.redraw();
+			};
+			ui.poll(() => net.update(), 4500);
+			return panel;
+		},
+	};
+}
+// A latency as the lists show it at a row's end.
+export const latencyText = (sample) => sample?.latency ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample) }, sample.latency.delay_ms + ' ms')
+	: sample?.error ? h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('超时')) : null;

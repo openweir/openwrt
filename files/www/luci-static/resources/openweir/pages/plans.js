@@ -1,7 +1,8 @@
-import { h, nodeLabel, field, select, pages, icon, emptyState, regionFlag, latencyTone, protocolNames, segment } from '../dom.js';
+import { h, nodeLabel, field, select, pages, icon, emptyState, regionFlag, latencyTone, protocolNames, segment, diagnosticMessage } from '../dom.js';
 import { regionOf, region } from '../regions.js';
 import { t } from '../i18n.js';
 import { importSource } from './sources.js';
+import { latencyText } from './proxy.js';
 
 // 分流方案: each plan holds the whole routing, its groups, rules and where everything else goes. The
 // default one follows the routing template and the subscription's own routing follows the
@@ -93,26 +94,27 @@ export async function usePlan(u, id) {
 	u.memory.plan = undefined;
 	await u.refresh();
 }
-// The template's state as the plan list's note says it.
-export function templateNote(v, checked) {
+// The template 默认 follows, as the plan list's note says it.
+export function templateNote(v) {
 	const when = v.template?.generated ? v.template.generated.slice(0, 10) : '';
-	if (checked === 'checking') return t('正在检查分流模板的更新…');
-	if (checked === 'latest') return t('分流模板已是最新{when}', { when: when && t('（{date}）', { date: when }) });
-	if (checked === 'updated') return t('分流模板已更新到 {date}', { date: when });
-	if (checked === 'failed') return t('暂时无法检查，请稍后再试');
-	return when ? t('默认方案基于 {date} 的分流模板', { date: when }) : t('默认方案基于内置分流模板');
+	return when ? t('「默认」基于 {date} 的分流模板', { date: when }) : t('「默认」基于内置分流模板');
 }
+// 检查模板更新: what it found goes to a toast.
 export async function checkTemplate(u) {
 	u.memory.template = 'checking';
-	await u.refresh();
 	try {
 		const r = await u.run('template_check');
-		u.memory.template = r?.updated ? 'updated' : 'latest';
+		if (r?.updated) {
+			const v = await loadView(u, DEFAULT).catch(() => null);
+			u.toast(t('分流模板已更新'), v?.template?.generated ? t('更新到 {date}', { date: v.template.generated.slice(0, 10) }) : '');
+			await u.refresh();
+		} else u.toast(t('分流模板已是最新'));
 	} catch (e) {
-		u.memory.template = 'failed';
 		if (e.name === 'AbortError') throw e;
+		u.toast(t('暂时无法检查分流模板'), diagnosticMessage(e.message), { tone: 'error' });
+	} finally {
+		u.memory.template = '';
 	}
-	await u.refresh();
 }
 
 // A plan's menu in the list, as its right-click or ⋯ opens it: copy; rename and its icon; check the
@@ -205,7 +207,7 @@ function removePlan(u, v) {
 	const name = planTitle(u, v.id, v.entry), n = (v.plan.rules || []).length;
 	const inUse = v.current === v.id;
 	return u.confirm(t('删除「{name}」？', { name }),
-		inUse ? t('这是正在使用的方案，删除后改用默认方案。它的 {n} 条规则会一起删除，无法恢复。', { n })
+		inUse ? t('这是正在使用的方案，删除后改用「默认」。它的 {n} 条规则会一起删除，无法恢复。', { n })
 			: t('它的 {n} 条规则会一起删除，无法恢复。正在使用的「{current}」不受影响。', { n, current: planTitle(u, v.current, v.plans.find((p) => p.id === v.current)) }),
 		t('删除'), async () => {
 			await u.savePolicy((now) => ({ ...now, plans: (now.plans || []).filter((p) => p.id !== v.id), plan_id: now.plan_id === v.id ? DEFAULT : now.plan_id }));
@@ -308,12 +310,28 @@ async function deleteGroup(u, v, g) {
 	} });
 }
 
+// A group's details, as the node panel shows it, with 编辑策略组; a group the router does not run
+// now opens its form.
+function groupDetail(u, v, g, live) {
+	if (!live?.has(g.id)) return groupDialog(u, v, g.id);
+	const edit = u.button(t('编辑策略组'), () => {
+		d.close();
+		return groupDialog(u, v, g.id);
+	}, 'ow-text');
+	const d = u.dialog(g.name, h('div', { class: 'ow-stack ow-group-detail' }, live.panel(g.id), u.foot(edit, h('span', { class: 'ow-spacer' }), u.button(t('完成'), () => d.close(), 'ow-primary'))),
+		{ size: 'l', description: groupLine(v, g) });
+}
+// A group's row: its name over how it picks and the node it uses now, then that node's latency.
+function groupNow(v, g, live) {
+	const now = live?.now(g.id);
+	return { line: now ? [kindNames[g.kind || 'selector'] || g.kind, now.name].join(' · ') : groupLine(v, g), latency: now && latencyText(now.sample) };
+}
 // 策略组: the plan's groups, Proxy and Auto first, then the regions made from the node names; the
-// plan's networks and chained exits beside them.
-export function groupsTab(u, v, exits) {
+// plan's networks and chained exits beside them. live is what the router runs, for the plan in use.
+export function groupsTab(u, v, exits, live = null) {
 	const groups = v.plan.groups || [];
 	const saveGroups = (next) => savePlan(u, v, (p) => { p.groups = next; }).then(() => u.refresh());
-	const listOf = (title, note, ids) => {
+	const listOf = (title, ids) => {
 		const rows = ids.map((id, at) => {
 			const g = groups.find((x) => x.id === id);
 			const index = groups.indexOf(g);
@@ -329,10 +347,11 @@ export function groupsTab(u, v, exits) {
 				[uses ? t('删除（{n} 处在用）', { n: uses }) : t('删除'), () => deleteGroup(u, v, g), { danger: !uses, disabled: !!uses || id === PROXY, note: uses ? t('先改掉在用它的规则和策略组') : '' }],
 			]);
 			more.dataset.focusKey = 'group-more:' + id;
-			const open = h('button', { type: 'button', class: 'ow-group-open-text' }, h('strong', {}, g.name), h('small', {}, groupLine(v, g)));
-			open.addEventListener('click', () => groupDialog(u, v, id));
+			const now = groupNow(v, g, live);
+			const open = h('button', { type: 'button', class: 'ow-group-open-text' }, h('strong', {}, g.name), h('small', {}, now.line));
+			open.addEventListener('click', () => groupDetail(u, v, g, live));
 			const row = h('div', { class: 'ow-group-item ow-group-row', draggable: 'true', 'data-index': String(index) },
-				h('span', { class: 'ow-rule-grip', 'aria-hidden': 'true' }, icon('grip', 16)), open, more);
+				h('span', { class: 'ow-rule-grip', 'aria-hidden': 'true' }, icon('grip', 16)), open, now.latency || h('span'), more);
 			row.addEventListener('contextmenu', (e) => {
 				e.preventDefault();
 				more.click();
@@ -341,7 +360,7 @@ export function groupsTab(u, v, exits) {
 		});
 		const list = sortable(u, h('div', { class: 'ow-card ow-group-card' }, ...rows), (from, to) => saveGroups(moved(groups, from, to)));
 		return h('section', { class: 'ow-group-section', 'aria-label': title },
-			h('div', { class: 'ow-group-section-head' }, h('strong', {}, title), note && h('small', {}, note)),
+			h('div', { class: 'ow-group-section-head' }, h('strong', {}, title)),
 			rows.length ? list : h('div', { class: 'ow-card ow-group-card' }, emptyState({ icon: 'layers', title: t('还没有策略组'), text: t('新建一个，再让规则指向它'), flat: true })));
 	};
 	const hidden = v.plan.hidden_regions || [];
@@ -361,17 +380,17 @@ export function groupsTab(u, v, exits) {
 	const services = groups.filter((g) => !base.includes(g.id)).map((g) => g.id);
 	return h('div', { class: 'ow-groups-tab' },
 		h('div', { class: 'ow-stack' },
-			listOf(t('基础'), t('每组默认用第一项；在首页的节点里切换'), groups.filter((g) => base.includes(g.id)).map((g) => g.id)),
-			listOf(t('服务'), '', services),
+			listOf(t('基础'), groups.filter((g) => base.includes(g.id)).map((g) => g.id)),
+			listOf(t('服务'), services),
 			h('section', { class: 'ow-group-section', 'aria-label': t('地区') },
-				h('div', { class: 'ow-group-section-head' }, h('strong', {}, t('地区')), h('small', {}, t('按节点名称自动生成'))),
+				h('div', { class: 'ow-group-section-head' }, h('strong', {}, t('地区'))),
 				regionRows.length ? h('div', { class: 'ow-card ow-group-card' }, ...regionRows) : h('p', { class: 'ow-muted' }, t('节点名称里没有认得出的地区')))),
 		h('div', { class: 'ow-stack' },
-			section(t('组网'), t('只作规则的目标，用来访问自己的设备'), meshRows(u, v, exits)),
-			section(t('链式出口'), t('经由代理节点再出去'), exitRows(u, v, exits))));
+			section(t('组网'), meshRows(u, v, exits)),
+			section(t('链式出口'), exitRows(u, v, exits))));
 }
-const section = (title, note, rows) => h('section', { class: 'ow-group-section', 'aria-label': title },
-	h('div', { class: 'ow-group-section-head' }, h('strong', {}, title), note && h('small', {}, note)), h('div', { class: 'ow-card ow-group-card' }, ...rows));
+const section = (title, rows) => h('section', { class: 'ow-group-section', 'aria-label': title },
+	h('div', { class: 'ow-group-section-head' }, h('strong', {}, title)), h('div', { class: 'ow-card ow-group-card' }, ...rows));
 
 // The members a group can have besides nodes, in the order the list offers them.
 function otherChoices(v, self) {
@@ -540,7 +559,7 @@ export async function groupDialog(u, v, id = '') {
 		h('label', { class: 'ow-check' }, everyNode, t('包含所有节点')),
 		h('div', { class: 'ow-field-pair' }, field(t('按名称匹配（可选）'), filter), field(t('排除（可选）'), exclude)),
 		filterHint,
-		h('div', { class: 'ow-field' }, h('span', { class: 'ow-row' }, t('手动挑选的节点'), count), h('label', { class: 'ow-search ow-search-lg' }, icon('search', 14), query), picker),
+		h('div', { class: 'ow-field ow-stacked' }, h('span', { class: 'ow-row' }, t('手动挑选的节点'), count), h('label', { class: 'ow-search ow-search-lg' }, icon('search', 14), query), picker),
 		u.foot(u.button(t('取消'), () => d.close()), save));
 	drawOthers();
 	matched();
@@ -697,7 +716,7 @@ export async function vpnGateDialog(u, v) {
 		h('div', { class: 'ow-field-pair' }, field(t('经由'), viaPick), field(t('服务器数量'), count)),
 		h('div', { class: 'ow-field' }, h('span', {}, t('国家')), chips, h('small', {}, t('一台服务器失效后，分到它的网站可能换到另一个国家的服务器'))),
 		h('label', { class: 'ow-field' }, h('span', {}, t('分配方式')), mode, hint),
-		h('div', { class: 'ow-field' }, h('span', { class: 'ow-row' }, h('span', {}, t('服务器'), ' ', usedCount), h('span', { class: 'ow-spacer' }), again), servers),
+		h('div', { class: 'ow-field ow-stacked' }, h('span', { class: 'ow-row' }, h('span', {}, t('服务器'), ' ', usedCount), h('span', { class: 'ow-spacer' }), again), servers),
 		u.foot(u.button(t('完成'), async () => {
 			d.close();
 			await u.refresh();

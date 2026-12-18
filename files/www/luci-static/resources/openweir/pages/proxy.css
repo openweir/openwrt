@@ -257,7 +257,7 @@
 }
 .ow .ow-field-pair {
 	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+	grid-template-columns: minmax(0, 1fr);
 	gap: 12px;
 }
 .ow .ow-region-picker {
@@ -329,8 +329,24 @@
 		overflow: visible;
 	}
 }
-@container (max-width: 650px) {
-	.ow .ow-field-pair {
-		grid-template-columns: minmax(0, 1fr);
-	}
+
+/* A group's details over the rules page: the panel's rows for that group, in the dialog's flow. */
+.ow .ow-panel.ow-panel-one {
+	box-shadow: none;
+}
+.ow .ow-panel-one > .ow-panel-inner {
+	position: static;
+	padding: 0;
+}
+.ow .ow-panel-one .ow-panel-head > small {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--ow-subtle);
+	font-size: 13px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ow .ow-panel-one .ow-group-list {
+	overflow: visible;
 }
