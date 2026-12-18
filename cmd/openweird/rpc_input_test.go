@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -125,4 +128,51 @@ func TestManagerUsesSameValidationForFramedAndStreamedRequests(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestRequestFrameLength(t *testing.T) {
+	s := app{sys: router.NewSystem()}
+	for _, test := range []struct {
+		body string
+		size int64
+	}{
+		{"{}", 3}, {"{} ", 2}, {"", 2},
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/logs", strings.NewReader(test.body))
+		if test.body == "" {
+			r.Body = http.NoBody
+		}
+		r.ContentLength = test.size
+		s.ServeHTTP(w, r)
+		if w.Code != 400 {
+			t.Errorf("%q advertised as %d bytes returned %d", test.body, test.size, w.Code)
+		}
+	}
+}
+
+func FuzzManagerRequestDecoders(f *testing.F) {
+	for _, body := range []string{
+		"", " ", "null", "[]", "{}{}", "{} false", "{", "{}\n", `{"other":true}`,
+		`{"ACTION":"list","action":"node","action":null}`,
+		`{"args":{"future":1,"future":2},"revision":18446744073709551615}`,
+		`{"policy":{"layout":2,"unknown":true},"args":null}`,
+		`{"policy":{"layout":2},"policy":{"devices":[{}]}}`,
+		`{"revision":18446744073709551616}`, `{"limit":1.0}`, `{"limit":"2"}`,
+		`{"args":1e99999,"limit":0,"limit":3}`, `{"source":"\ud800"}`, "{\"node\":\"\xff\"}",
+	} {
+		f.Add(body)
+	}
+	f.Fuzz(func(t *testing.T, body string) {
+		size := int64(len(body))
+		reader := func() *io.LimitedReader {
+			return &io.LimitedReader{R: strings.NewReader(body), N: size + 1}
+		}
+		var framed, stream request
+		a := decodeRequest(reader(), size, &framed)
+		b := decodeStream(reader(), &stream)
+		if a != b || a && !reflect.DeepEqual(framed, stream) {
+			t.Fatalf("decoder mismatch for %.100q: framed=%v stream=%v", body, a, b)
+		}
+	})
 }

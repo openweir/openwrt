@@ -225,7 +225,7 @@ func (s *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req request
-	if r.Body != http.NoBody {
+	if r.Body != http.NoBody || r.ContentLength > 0 {
 		body := &io.LimitedReader{R: r.Body, N: limit + 1}
 		valid := decodeRequest(body, r.ContentLength, &req)
 		if body.N == 0 {

@@ -4,6 +4,7 @@ package main
 
 import "io"
 
-func decodeRequest(body *io.LimitedReader, _ int64, req *request) bool {
-	return decodeStream(body, req)
+func decodeRequest(body *io.LimitedReader, size int64, req *request) bool {
+	before := body.N
+	return decodeStream(body, req) && (size <= 0 || before-body.N == size)
 }
