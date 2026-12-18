@@ -138,3 +138,26 @@ func TestControllerRuleCountsAndProxyIDs(t *testing.T) {
 		t.Fatal(ids, err)
 	}
 }
+
+func TestConnectionPollClearsMissingFieldsAndPreservesHistory(t *testing.T) {
+	replies := []string{
+		`{"connections":[{"id":"a","metadata":{"host":"first"},"chains":["DIRECT"],"upload":10}]}`,
+		`{"connections":[{"id":"a","chains":["REJECT"]}]}`,
+		`{}`,
+	}
+	client := serveController(t, func(*http.Request) (int, string) {
+		reply := replies[0]
+		replies = replies[1:]
+		return 200, reply
+	})
+	var seen []Connection
+	err := client.Connections(t.Context(), func(context.Context) error {
+		if len(replies) == 0 {
+			return context.Canceled
+		}
+		return nil
+	}, func(v Connection) { seen = append(seen, v) })
+	if !errors.Is(err, context.Canceled) || len(seen) != 3 || seen[0].Chain[0] != "@direct" || seen[1].Outbound != "@reject" || seen[1].Upload != 0 || seen[1].Destination != "" || seen[2].Closed == 0 {
+		t.Fatal(seen, err)
+	}
+}

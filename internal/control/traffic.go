@@ -50,28 +50,40 @@ func join(host, port string) string {
 	}
 	return net.JoinHostPort(host, port)
 }
-func (t tracked) connection() Connection {
+
+type counters struct{ upload, download, upRate, downRate uint64 }
+
+type flow struct {
+	counters
+	chain []string
+}
+
+func (c counters) update(id string) Connection {
+	result := "routed"
+	if c.upload != 0 || c.download != 0 {
+		result = "traffic_observed"
+	}
+	return Connection{ID: id, Result: result, Upload: c.upload, Download: c.download, UpRate: c.upRate, DownRate: c.downRate}
+}
+
+func (t *tracked) connection(c counters) Connection {
 	m := t.Metadata
 	dest := m.Host
 	if dest == "" {
 		dest = m.DestinationIP
 	}
-	// The device is its address; the source port only tells one connection from the next.
-	r := Connection{ID: t.ID, Source: m.SourceIP, Destination: join(dest, m.DestinationPort), Network: m.Network, Rule: t.Rule, Result: "routed", Chain: t.Chains, Upload: t.Upload, Download: t.Download}
+	r := c.update(t.ID)
+	r.Source, r.Network, r.Destination = m.SourceIP, m.Network, join(dest, m.DestinationPort)
+	r.Rule = t.Rule
 	if t.RulePayload != "" {
 		r.Rule += "," + t.RulePayload
 	}
-	for i, n := range r.Chain {
-		r.Chain[i] = fromCore(n)
-	}
+	r.Chain = t.Chains
 	if len(r.Chain) > 0 {
 		r.Outbound = r.Chain[0]
 	}
 	if !t.Start.IsZero() {
 		r.Created = t.Start.UnixMilli()
-	}
-	if t.Upload > 0 || t.Download > 0 {
-		r.Result = "traffic_observed"
 	}
 	return r
 }
@@ -103,42 +115,55 @@ func FailedDial(line string, now int64) (Connection, bool) {
 // carried so far, comparing one snapshot with the next. wait sets the pace: a connection opened
 // and closed between two snapshots is never seen.
 func (c Client) Connections(ctx context.Context, wait func(context.Context) error, record func(Connection)) error {
-	previous := map[string]Connection{}
+	var previous map[string]flow
+	var snapshot struct{ Connections []tracked }
 	var last time.Time
 	for {
-		var snapshot struct{ Connections []tracked }
 		if err := c.call(ctx, "GET", "/connections", nil, &snapshot); err != nil {
 			return err
 		}
 		now := time.Now()
 		elapsed := now.Sub(last).Seconds()
 		last = now
-		active := make(map[string]Connection, len(snapshot.Connections))
-		for _, t := range snapshot.Connections {
+		active := make(map[string]flow, len(snapshot.Connections))
+		for i := range snapshot.Connections {
+			t := &snapshot.Connections[i]
 			if t.ID == "" {
 				continue
 			}
-			item := t.connection()
-			old, ok := previous[item.ID]
-			if ok && elapsed > 0 {
-				item.UpRate, item.DownRate = rate(old.Upload, item.Upload, elapsed), rate(old.Download, item.Download, elapsed)
+			for j, name := range t.Chains {
+				t.Chains[j] = fromCore(name)
 			}
-			active[item.ID] = item
+			old, ok := previous[t.ID]
+			counts := counters{upload: t.Upload, download: t.Download}
+			if ok && elapsed > 0 {
+				counts.upRate, counts.downRate = rate(old.upload, t.Upload, elapsed), rate(old.download, t.Download, elapsed)
+			}
+			active[t.ID] = flow{counts, t.Chains}
 			switch {
-			case !ok || old.Outbound != item.Outbound || !slices.Equal(old.Chain, item.Chain):
-				record(item)
-			case old.Result != item.Result || old.Upload != item.Upload || old.Download != item.Download || old.UpRate != item.UpRate || old.DownRate != item.DownRate:
-				// Only the traffic moved: this updates a kept record and never brings back a dropped one.
-				record(Connection{ID: item.ID, Result: item.Result, Upload: item.Upload, Download: item.Download, UpRate: item.UpRate, DownRate: item.DownRate})
+			case !ok || !slices.Equal(old.chain, t.Chains):
+				record(t.connection(counts))
+			case old.counters != counts:
+				// Counter updates must never bring back a dropped record.
+				record(counts.update(t.ID))
 			}
 		}
 		for id, item := range previous {
 			if _, ok := active[id]; !ok {
-				// As with the counters, a close ends a kept record and never brings back a dropped one.
-				record(Connection{ID: id, Result: item.Result, Upload: item.Upload, Download: item.Download, Closed: time.Now().UnixMilli()})
+				item.upRate, item.downRate = 0, 0
+				closed := item.update(id)
+				closed.Closed = now.UnixMilli()
+				record(closed)
 			}
 		}
 		previous = active
+		// Omitted JSON fields must not inherit values from an earlier snapshot.
+		if cap(snapshot.Connections) > 4096 {
+			snapshot.Connections = nil
+		} else {
+			clear(snapshot.Connections)
+			snapshot.Connections = snapshot.Connections[:0]
+		}
 		if err := wait(ctx); err != nil {
 			return err
 		}
