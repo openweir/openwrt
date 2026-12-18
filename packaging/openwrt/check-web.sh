@@ -166,3 +166,26 @@ tcp_probe
 [ "$(jsonfilter -i /tmp/web-result -e '@.result[1].*.error')" = 'no confirmed measurement' ]
 [ -z "$(jsonfilter -i /tmp/web-result -e '@.result[1].*.latency.measured_at')" ]
 echo 'Installed LuCI RPC measured a loopback TCP handshake, detected the closed peer and kept stopped-core URL tests separate'
+
+stage='override-credentials'
+rpc_call status '{}'
+revision=$(jsonfilter -i /tmp/web-result -e '@.result[1].saved.revision')
+rpc_call policy "{\"revision\":$revision,\"policy\":{\"layout\":2,\"plan_id\":\"default\",\"override\":\"# global-fixture\",\"overrides\":{\"package-probes\":\"# source-fixture\"}}}"
+case "$(jsonfilter -i /tmp/web-result -e '@.result[1].task')" in
+ intent-*) ;; *) wait_task ;;
+esac
+rpc_call status '{}'
+[ "$(jsonfilter -i /tmp/web-result -e '@.result[1].saved.policy.override')" = '# global-fixture' ]
+[ "$(jsonfilter -i /tmp/web-result -e '@.result[1].saved.policy.overrides.*')" = '# source-fixture' ]
+query "$session" > /tmp/web-result
+[ "$(jsonfilter -i /tmp/web-result -e '@.result[1].saved.source')" = package-probes ]
+[ -z "$(jsonfilter -i /tmp/web-result -e '@.result[1].saved.policy.override')" ]
+[ -z "$(jsonfilter -i /tmp/web-result -e '@.result[1].saved.policy.overrides')" ]
+
+stage='failed-permission-lookup'
+# Exercise the helper directly since uhttpd rejects unknown sessions before rpcd.
+if printf '%s' '{"ubus_rpc_session":"ffffffffffffffffffffffffffffffff"}' |
+ openweird call status >/tmp/web-result; then
+ exit 1
+fi
+[ ! -s /tmp/web-result ]

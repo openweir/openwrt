@@ -59,13 +59,41 @@ func TestRPCCredentialAccess(t *testing.T) {
 }
 
 func TestRPCCredentialCheckFailsClosed(t *testing.T) {
-	access := func(context.Context, string) (bool, error) { return false, errors.New("ubus unavailable") }
+	access := func(_ context.Context, sid string) (bool, error) {
+		if sid != "0123456789abcdef0123456789abcdef" {
+			t.Fatal("invalid session sent to helper")
+		}
+		return false, errors.New("ubus unavailable")
+	}
 	send := func(context.Context, string, []byte) ([]byte, error) { t.Fatal("sent private read"); return nil, nil }
-	for _, sid := range []string{`null`, `""`, `"0123456789abcdef0123456789abcdef"`} {
+	for _, sid := range []string{`null`, `""`, `"0123456789abcdef0123456789abcdeg"`, `"0123456789abcdef0123456789abcdef"`} {
 		out, err := rpcCall(t.Context(), "subscription_read", strings.NewReader(`{"ubus_rpc_session":`+sid+`,"action":"node"}`), access, send)
 		if err == nil || out != nil {
 			t.Fatal("unverified session")
 		}
+	}
+}
+
+func TestRPCStatusLookupFailureDiscardsPrivateReply(t *testing.T) {
+	const authenticated = `{"ubus_rpc_session":"0123456789abcdef0123456789abcdef"}`
+	const private = `{"saved":{"policy":{"layout":2,"overrides":{"one":"token"}}}}`
+	const public = `{"phase":"direct"}`
+	lookupErr := errors.New("ubus unavailable")
+	access := func(context.Context, string) (bool, error) { return false, lookupErr }
+	reply := private
+	send := func(context.Context, string, []byte) ([]byte, error) { return []byte(reply), nil }
+	call := func(input string) ([]byte, error) {
+		return rpcCall(t.Context(), "status", strings.NewReader(input), access, send)
+	}
+	if out, err := call(authenticated); out != nil || !errors.Is(err, lookupErr) {
+		t.Fatal("private reply survived failed session access", err)
+	}
+	if out, err := call(`{}`); err != nil || string(out) != private {
+		t.Fatal("local root status was restricted", err)
+	}
+	reply = public
+	if out, err := call(authenticated); err != nil || string(out) != public {
+		t.Fatal("public status depended on session access", err)
 	}
 }
 
