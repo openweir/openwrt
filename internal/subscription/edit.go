@@ -8,6 +8,8 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"github.com/openweir/openwrt/internal/proxyspec"
 )
 
 const ManualSource = "local:manual"
@@ -42,9 +44,35 @@ func (p Profile) NodeDocument(id string) (map[string]any, bool, error) {
 	return nil, false, errors.New("not_found")
 }
 
+// nodeError answers a refused node with the import notice that names why.
+func nodeError(code string) error {
+	switch code {
+	case "invalid_endpoint":
+		return errors.New("invalid_endpoint")
+	case "node_limit":
+		return errors.New("node_limit")
+	case "mihomo_protocol_unsupported":
+		return errors.New("mihomo_protocol_unsupported")
+	case "node_missing_credential":
+		return errors.New("node_missing_credential")
+	case errInvalidCredential.Error():
+		return errInvalidCredential
+	case errSnellCredential.Error():
+		return errSnellCredential
+	case "dialer_proxy_unavailable":
+		return errors.New("dialer_proxy_unavailable")
+	case "dialer_proxy_cycle":
+		return errors.New("dialer_proxy_cycle")
+	}
+	return errors.New("unsupported_node")
+}
+
 func (p *Profile) parseNode(doc map[string]any) (Node, error) {
 	if doc == nil {
 		return Node{}, errors.New("invalid_endpoint")
+	}
+	if err := proxyspec.Safe(doc); err != nil {
+		return Node{}, err
 	}
 	// Resolve chains against this source, not the single proxy being parsed.
 	via, chained := doc["dialer-proxy"]
@@ -57,7 +85,7 @@ func (p *Profile) parseNode(doc map[string]any) (Node, error) {
 	if err != nil || len(parsed.Nodes) != 1 {
 		for _, notice := range parsed.Notices {
 			if notice.Code != "" {
-				return Node{}, errors.New(notice.Code)
+				return Node{}, nodeError(notice.Code)
 			}
 		}
 		if err != nil {
@@ -103,7 +131,7 @@ func (p *Profile) checkChains() error {
 	before := len(p.Notices)
 	p.chains(ids, func(id string) bool { return ids[id] == "" })
 	if len(p.Notices) > before {
-		return errors.New(p.Notices[before].Code)
+		return nodeError(p.Notices[before].Code)
 	}
 	return nil
 }
