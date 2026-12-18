@@ -392,3 +392,15 @@ func TestUsageExcludesFutureBucketsAfterClockCorrection(t *testing.T) {
 		t.Fatal("lost traffic while waiting for clock sync", got)
 	}
 }
+
+func TestConntrackRejectsIncompleteDump(t *testing.T) {
+	u := NewUsage()
+	code := -int32(syscall.ENOBUFS)
+	interrupted := netlinkMessage(nlmsgDone, nil)
+	binary.NativeEndian.PutUint16(interrupted[6:], 0x12)
+	for _, b := range [][]byte{interrupted, netlinkMessage(nlmsgDone, binary.NativeEndian.AppendUint32(nil, uint32(code))), netlinkMessage(nlmsgError, nil), {1, 2, 3}} {
+		if done, err := ctBatch(b, &u.hash, nil); err == nil || done {
+			t.Errorf("accepted incomplete dump %x", b)
+		}
+	}
+}

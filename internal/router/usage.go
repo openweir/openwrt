@@ -615,6 +615,7 @@ func parseCount(b []byte) (n uint64, ok bool) {
 
 // Netlink and ctnetlink numbers, from linux/netlink.h and linux/netfilter/nfnetlink_conntrack.h.
 const (
+	nlmDumpIntr        = 0x10
 	nlmsgError         = 2
 	nlmsgDone          = 3
 	nfnlSubsysCT       = 1
@@ -638,7 +639,13 @@ const (
 // ctBatch reads one receive of a conntrack dump. visit sees every entry and whether it carried
 // byte counts; done is the end of the dump.
 func ctBatch(b []byte, h *maphash.Hash, visit func(c ctFlow, counted bool)) (done bool, err error) {
-	for len(b) >= 16 {
+	for len(b) > 0 {
+		if len(b) < 16 {
+			return false, errors.New("truncated netlink message")
+		}
+		if binary.NativeEndian.Uint16(b[6:])&nlmDumpIntr != 0 {
+			return false, syscall.EINTR
+		}
 		n := int(binary.NativeEndian.Uint32(b))
 		if n < 16 || n > len(b) {
 			return false, errors.New("truncated netlink message")
@@ -646,13 +653,15 @@ func ctBatch(b []byte, h *maphash.Hash, visit func(c ctFlow, counted bool)) (don
 		typ, data := binary.NativeEndian.Uint16(b[4:]), b[16:n]
 		b = b[min((n+3)&^3, len(b)):]
 		switch typ {
-		case nlmsgDone:
-			return true, nil
-		case nlmsgError:
-			if len(data) >= 4 {
-				if code := int32(binary.NativeEndian.Uint32(data)); code != 0 {
-					return false, syscall.Errno(-code)
-				}
+		case nlmsgDone, nlmsgError:
+			if typ == nlmsgDone && len(data) == 0 {
+				return true, nil
+			}
+			if len(data) < 4 {
+				return false, errors.New("truncated netlink message")
+			}
+			if code := int32(binary.NativeEndian.Uint32(data)); code != 0 {
+				return false, syscall.Errno(-code)
 			}
 			return true, nil
 		case nfnlSubsysCT<<8 | ipctnlMsgCtNew:
