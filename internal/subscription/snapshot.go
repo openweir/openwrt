@@ -60,7 +60,7 @@ func (s sourceSnapshot) authorized() bool {
 }
 
 func matchesFile(path string, digest []byte, limit int64, buf []byte) bool {
-	f, err := openRecordFile(path)
+	f, err := openRecordFile(path, limit)
 	if err != nil {
 		return false
 	}

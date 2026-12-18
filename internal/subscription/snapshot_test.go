@@ -229,3 +229,43 @@ func TestRefreshScheduleIsolatesDamagedSources(t *testing.T) {
 		t.Fatal("an incomplete subscription list looked complete")
 	}
 }
+
+func TestReplacedRecordCannotDisappearFromAnOwnershipScan(t *testing.T) {
+	s := OpenStore(t.TempDir())
+	for _, id := range []string{"healthy", "replaced"} {
+		if _, err := s.Begin(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := s.RefreshSchedule()
+	if list, err := read(); err != nil || len(list) != 2 {
+		t.Fatal(list, err)
+	}
+	path := s.path("replaced")
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path+".old", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Status("replaced"); err == nil {
+		t.Error("direct read followed a replaced record")
+	}
+	if list, err := read(); err == nil || len(list) != 1 || list[0].Source != "healthy" {
+		t.Error("missing partial-read warning", list, err)
+	}
+	if _, err := s.List(); err == nil {
+		t.Error("presented an incomplete list")
+	}
+	dir := t.TempDir()
+	candidate := dir + "/" + digest("set") + ".mrs"
+	if err := os.WriteFile(candidate, []byte("rule data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CollectSets(dir); err == nil {
+		t.Error("trusted an incomplete ownership scan")
+	}
+	if _, err := os.Stat(candidate); err != nil {
+		t.Fatal("deleted a possible live set", err)
+	}
+}

@@ -255,8 +255,8 @@ func (s *Store) statusPath(id string) string {
 	return filepath.Join(s.dir, "status-"+digest(id)+".json")
 }
 
-func openRecordFile(path string) (*os.File, error) {
-	f, e := os.Open(path)
+func openRecordFile(path string, limit int64) (*os.File, error) {
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return nil, e
 	}
@@ -265,7 +265,7 @@ func openRecordFile(path string) (*os.File, error) {
 		f.Close()
 		return nil, e
 	}
-	if !st.Mode().IsRegular() || st.Size() > maxRecord {
+	if !st.Mode().IsRegular() || st.Size() > limit {
 		f.Close()
 		return nil, errors.New("invalid subscription storage")
 	}
@@ -280,7 +280,7 @@ const (
 )
 
 func (s *Store) decode(path string, mode recordRead) (*record, error) {
-	f, e := openRecordFile(path)
+	f, e := openRecordFile(path, maxRecord)
 	if e != nil {
 		return nil, e
 	}
@@ -339,14 +339,11 @@ func (s *Store) decode(path string, mode recordRead) (*record, error) {
 // none (record). A status file that is missing or unreadable leaves the record file's own
 // fields; the next update writes it again.
 func (s *Store) readStatus(r *record) {
-	f, err := os.Open(s.statusPath(r.Source))
+	f, err := openRecordFile(s.statusPath(r.Source), maxStatus)
 	if err != nil {
 		return
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() || st.Size() > maxStatus {
-		return
-	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxStatus+1))
 	if err != nil || len(raw) > maxStatus {
 		return
@@ -960,7 +957,7 @@ func (s *Store) recordPaths() ([]string, error) {
 	}
 	var paths []string
 	for _, file := range entries {
-		if strings.HasPrefix(file.Name(), "subscription-") && filepath.Ext(file.Name()) == ".json" && file.Type().IsRegular() {
+		if strings.HasPrefix(file.Name(), "subscription-") && filepath.Ext(file.Name()) == ".json" {
 			paths = append(paths, filepath.Join(s.dir, file.Name()))
 		}
 	}
