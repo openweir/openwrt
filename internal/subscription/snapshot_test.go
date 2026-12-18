@@ -204,3 +204,28 @@ func TestCurrentReadValidatesRollbackIdentityAndHashesItsContent(t *testing.T) {
 		t.Fatal("accepted another source's rollback")
 	}
 }
+
+func TestRefreshScheduleIsolatesDamagedSources(t *testing.T) {
+	s := OpenStore(t.TempDir())
+	for _, id := range []string{"healthy", "damaged"} {
+		if _, err := s.Begin(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := s.RefreshSchedule()
+	if list, err := read(); err != nil || len(list) != 2 {
+		t.Fatal(list, err)
+	}
+	if err := os.WriteFile(s.path("damaged"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		list, err := read()
+		if err == nil || len(list) != 1 || list[0].Source != "healthy" {
+			t.Fatal(list, err)
+		}
+	}
+	if _, err := s.List(); err == nil {
+		t.Fatal("an incomplete subscription list looked complete")
+	}
+}

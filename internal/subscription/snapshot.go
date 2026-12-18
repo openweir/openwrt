@@ -72,6 +72,7 @@ func matchesFile(path string, digest []byte, limit int64, buf []byte) bool {
 
 // RefreshSchedule returns a single scheduler's reader. Recheck both files and
 // account withdrawals on every tick without keeping or decoding unchanged profiles.
+// A damaged source returns an error alongside the other sources that can still refresh.
 func (s *Store) RefreshSchedule() func() ([]Status, error) {
 	type entry struct {
 		sourceSnapshot
@@ -85,6 +86,7 @@ func (s *Store) RefreshSchedule() func() ([]Status, error) {
 		if err != nil {
 			return nil, err
 		}
+		var failed error
 		next := make(map[string]entry, len(paths))
 		list := make([]Status, 0, len(paths))
 		for _, path := range paths {
@@ -97,7 +99,8 @@ func (s *Store) RefreshSchedule() func() ([]Status, error) {
 			}
 			r, err := s.listedRecord(path)
 			if err != nil {
-				return nil, err
+				failed = errors.Join(failed, err)
+				continue
 			}
 			st := statusOf(r)
 			if st.Revoked {
@@ -110,6 +113,6 @@ func (s *Store) RefreshSchedule() func() ([]Status, error) {
 			}
 		}
 		previous = next
-		return list, nil
+		return list, failed
 	}
 }

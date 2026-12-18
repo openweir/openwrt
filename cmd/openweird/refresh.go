@@ -249,6 +249,7 @@ func (s *app) schedule(ctx context.Context) {
 	attempt := map[string]time.Time{}
 	previous := time.Now()
 	savedLang := previous
+	failedRead := false
 	// A helper that observed the old clock can still be finishing its RPC
 	// when NTP fires. Include its result on the next minute ticks.
 	drainUntil := previous.Add(2 * time.Minute)
@@ -292,9 +293,10 @@ func (s *app) schedule(ctx context.Context) {
 			}
 		}
 		list, err := readSchedule()
-		if err != nil {
-			continue
+		if err != nil && !failedRead {
+			s.sys.Records().Log("subscription", "warn", "subscription unavailable")
 		}
+		failedRead = err != nil
 		clockJobs := 0
 		for _, src := range list {
 			clock := !now.After(drainUntil) && recoveredClock(src, now)
