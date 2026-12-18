@@ -2191,6 +2191,35 @@ async function checkCombine(browser, base) {
 }
 // 设置 › 故障与恢复 exports the diagnostics; 备份与恢复 exports a file and restores one, merging or
 // replacing.
+// A subscription list the router cannot read leaves 活动 and 设置 usable, with the failure said on them
+// and backups held back; the pages that show subscriptions still stop.
+async function checkUnreadableList(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await page.goto(base + '/#settings');
+		await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+		await page.evaluate(() => { window.model.controls.failList = true; });
+		await go(page, '活动');
+		const banner = page.locator('.ow-main [role=alert]').filter({ hasText: '订阅列表读取失败' });
+		await banner.waitFor();
+		await go(page, '设置');
+		await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+		await banner.waitFor();
+		for (const name of ['导出到文件', '从文件恢复'])
+			assert.equal(await page.locator('.ow-kv').filter({ hasText: name }).getByRole('button').isDisabled(), true, name + ' waits for the list');
+		assert.equal(await page.locator('.ow-kv').filter({ hasText: '诊断信息' }).getByRole('button', { name: '导出…' }).isDisabled(), false, 'diagnostics still export');
+		await page.screenshot({ path: path.join(output, 'settings-unreadable-list-1280.png') });
+		await go(page, '订阅');
+		await page.getByText('无法加载页面', { exact: true }).waitFor();
+		await page.evaluate(() => { window.model.controls.failList = false; });
+		await go(page, '设置');
+		await page.locator('.ow-kv').filter({ hasText: '导出到文件' }).getByRole('button', { disabled: false }).waitFor();
+		assert.equal(await banner.count(), 0);
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
 async function checkBackup(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	const errors = [];
@@ -2989,8 +3018,9 @@ try {
 	await checkActivity(browser, base);
 	await checkPlans(browser, base);
 	await checkCombine(browser, base);
+	await checkUnreadableList(browser, base);
 	await checkBackup(browser, base);
-	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, exits, networks, several subscriptions together, sorting nodes by latency, backups and diagnostics passed');
+	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, exits, networks, several subscriptions together, sorting nodes by latency, 活动 and 设置 without the subscription list, backups and diagnostics passed');
 	await checkRealStates(browser, base);
 	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in seven router states: the home fits without scrolling, and no page shows null, undefined or NaN passed');
 } finally {

@@ -502,6 +502,7 @@ export default {
 	"任务未完成": "A tarefa não terminou",
 	"已离开页面": "Saiu da página",
 	"无法加载页面": "Não foi possível carregar esta página",
+	"订阅列表读取失败：{error}": "Não foi possível ler a lista de assinaturas: {error}",
 	"上次任务未完成": "A última tarefa não terminou",
 	"代理": "Proxy",
 	"在线": "Online",

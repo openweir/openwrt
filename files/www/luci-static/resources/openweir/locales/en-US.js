@@ -502,6 +502,7 @@ export default {
 	"任务未完成": "The task didn't finish",
 	"已离开页面": "Left the page",
 	"无法加载页面": "Can't load this page",
+	"订阅列表读取失败：{error}": "Can't read the subscription list: {error}",
 	"上次任务未完成": "The last task didn't finish",
 	"代理": "Proxy",
 	"在线": "Online",

@@ -442,7 +442,8 @@ export function fixture(empty = false, preparing = false, state = '') {
 			case 'subscription_read': {
 				const action = r.action;
 				reads.push(action);
-				if (action === 'list') return { ok: true, data: sources };
+				// controls.failList: a damaged record stops the router listing the subscriptions.
+				if (action === 'list') return controls.failList ? { ok: false, error: 'invalid subscription record' } : { ok: true, data: sources };
 				if (action === 'node') {
 					const { source, node } = r.args;
 					if (source === 'local:manual') {

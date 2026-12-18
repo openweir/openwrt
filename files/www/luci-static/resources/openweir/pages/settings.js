@@ -104,6 +104,8 @@ export async function settings(ui) {
 	backup.dataset.focusKey = 'backup';
 	const recover = ui.button(t('恢复…'), () => restoreDialog(ui), 'ow-sm');
 	recover.dataset.focusKey = 'restore';
+	// Without the subscription list a backup would leave them out, and a merge could not see what is already here.
+	backup.disabled = recover.disabled = ui.sourcesFailed;
 	const restoreGroup = group(t('备份与恢复'),
 		lined(kv(t('导出到文件'), t('插件设置、订阅、方案和覆写；不含服务商的登录凭据'), backup), 'backup'),
 		lined(kv(t('从文件恢复'), t('选择合并或替换现在的内容'), recover), 'restore'),

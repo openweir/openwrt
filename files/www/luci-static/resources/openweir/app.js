@@ -619,9 +619,13 @@ export function mount(root, invoke) {
 			if (!main.firstChild) main.replaceChildren(h('div', { class: 'ow-page-loading' }, h('span', { class: 'ow-spinner', 'aria-hidden': 'true' }), t('正在加载…')));
 		}, 300);
 		try {
+			// Activity and 设置 do not need the subscriptions, so a list the router cannot read leaves them usable.
 			const [status, sourceList] = await Promise.all([
 				rpc('status'),
-				rpc('subscription_read', { action: 'list', args: {} }),
+				rpc('subscription_read', { action: 'list', args: {} }).catch((e) => {
+					if (!activity.has(page) && page !== 'settings') throw e;
+					return { failed: e };
+				}),
 			]);
 			if (controller.signal.aborted) return;
 			status.intent = status.saved;
@@ -655,6 +659,7 @@ export function mount(root, invoke) {
 				detail,
 				status,
 				sources,
+				sourcesFailed: !!sourceList.failed,
 				signal: controller.signal,
 				refresh: async () => route().page === page && render(),
 				write,
@@ -735,6 +740,9 @@ export function mount(root, invoke) {
 			if (controller.signal.aborted) return;
 			const content = await views[page][1](ui);
 			if (controller.signal.aborted) return;
+			if (sourceList.failed)
+				content.querySelector('.ow-page-head')?.after(h('div', { class: 'ow-banner ow-sm', 'data-tone': 'error', role: 'alert' },
+					h('span', { class: 'ow-banner-text' }, t('订阅列表读取失败：{error}', { error: diagnosticMessage(sourceList.failed.message) })), button(t('重试'), render)));
 			const focused = document.activeElement,
 				focusKey = drawn === page && main.contains(focused) ? focused.dataset.focusKey : '';
 			const again = drawn === page && drawnDetail === detail,
