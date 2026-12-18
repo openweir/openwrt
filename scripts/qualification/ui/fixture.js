@@ -10,6 +10,13 @@ export function fixture(empty = false, preparing = false, state = '') {
 		protocol: ['snell', 'vless', 'trojan', 'hysteria2'][i],
 		tcp_probe: i !== 3,
 	}));
+	// A node's settings as the router keeps them; a subscription's node keeps a change until 还原, and
+	// nodes added by hand make a source of their own.
+	const secrets = { snell: { psk: 'fixture' }, vless: { uuid: '00000000-0000-4000-8000-000000000000' }, trojan: { password: 'fixture' }, hysteria2: { password: 'fixture' } };
+	const documentOf = (n) => ({ name: n.name, type: n.protocol, server: 'node' + n.id.slice(-2) + '.example.com', port: 443, ...secrets[n.protocol] });
+	const edits = new Map();
+	const manual = [];
+	let manualSerial = 0;
 	const groups = [
 		{ id: 'group:watch', name: '流媒体', kind: 'selector', members: nodes.map((n) => n.id) },
 		{ id: 'group:domestic', name: 'Domestic', kind: 'selector', members: ['@direct', nodes[0].id] },
@@ -373,7 +380,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 				return job({ providers: controls.providers });
 			case 'rule_test': {
 				// The plan's rules in order, then where everything else goes (router config.go): a
-				// plan's rule by its ID, the subscription's by its place; a set as set_match answers.
+				// plan's rule by its ID, the subscription's by its place.
 				const q = String(r.query || '').trim().toLowerCase();
 				if (!q || /[\s/:@*+,]/.test(q)) throw Error('invalid_set_query');
 				const ip = /^[\d.]+$/.test(q);
@@ -436,9 +443,16 @@ export function fixture(empty = false, preparing = false, state = '') {
 				const action = r.action;
 				reads.push(action);
 				if (action === 'list') return { ok: true, data: sources };
-				// The mainland domain list holds .cn and baidu.com names; the subscription's sets stream ones.
-				if (action === 'set_match')
-					return { ok: true, data: { matched: (r.args.rule_set === '@openweir-geosite-cn' ? /(\.cn|baidu\.com)$/ : /stream/i).test(r.args.query) } };
+				if (action === 'node') {
+					const { source, node } = r.args;
+					if (source === 'local:manual') {
+						const n = manual.find((x) => x.id === node);
+						return n ? { ok: true, data: { document: n.document, edited: false, manual: true } } : { ok: false, error: 'node_unavailable' };
+					}
+					const n = nodes.find((x) => x.id === node);
+					const key = source + ' ' + node;
+					return n ? { ok: true, data: { document: edits.get(key) || documentOf(n), edited: edits.has(key), manual: false } } : { ok: false, error: 'node_unavailable' };
+				}
 				if (action === 'agents') return { ok: true, data: ['clash', 'sing-box', 'OpenWeir'] };
 				if (action === 'profile')
 					return {
@@ -466,7 +480,9 @@ export function fixture(empty = false, preparing = false, state = '') {
 				}
 				const rows =
 					action === 'nodes'
-						? nodes
+						? (r.args.source === 'local:manual'
+							? manual.map(({ id, document }) => ({ id, name: document.name, protocol: document.type, tcp_probe: true }))
+							: nodes.map((n) => (edits.has(r.args.source + ' ' + n.id) ? { ...n, edited: true } : n)))
 						: action === 'groups'
 							? groups
 							: [];
@@ -542,6 +558,34 @@ export function fixture(empty = false, preparing = false, state = '') {
 					const refused = job({});
 					tasks.set(refused.task, {stage:'failed', error:'invalid_request'});
 					return refused;
+				}
+				if (r.action === 'edit_node' || r.action === 'restore_node') {
+					const key = r.args.source + ' ' + r.args.node;
+					const own = manual.find((x) => r.args.source === 'local:manual' && x.id === r.args.node);
+					if (own && r.action === 'edit_node') own.document = r.args.document;
+					else if (r.action === 'edit_node') edits.set(key, r.args.document);
+					else edits.delete(key);
+					return job({ ok: true, data: null });
+				}
+				if (r.action === 'add_node') {
+					const node = 'manual-' + ++manualSerial;
+					manual.push({ id: node, document: r.args.document });
+					let own = sources.find((x) => x.source === 'local:manual');
+					if (!own) sources.push((own = { source: 'local:manual', name: r.args.name, kind: 'file', format: 'clash', ready: true, epoch: 1, generation: 1, group_count: 0, rule_count: 0 }));
+					own.node_count = manual.length;
+					return job({ ok: true, data: { source: 'local:manual', node } });
+				}
+				if (r.action === 'remove_node') {
+					const at = manual.findIndex((x) => x.id === r.args.node);
+					if (at >= 0) manual.splice(at, 1);
+					const own = sources.find((x) => x.source === 'local:manual');
+					if (own) own.node_count = manual.length;
+					return job({ ok: true, data: null });
+				}
+				if (r.action === 'revoke') {
+					const at = sources.findIndex((x) => x.source === r.args.source);
+					if (at >= 0) sources.splice(at, 1);
+					return job({ ok: true, data: null });
 				}
 				if (r.action === 'refresh') {
 					refreshes.push(r.args);
@@ -688,9 +732,9 @@ export function fixture(empty = false, preparing = false, state = '') {
 						{ kind: 'service', name: 'openclash', service: 'openclash' },
 					] }
 					: { resources: [], blocked: false };
-			case 'rule_hits':
-				// The core counts the mainland list's hits under the built-in set's name.
-				return { Streaming: { count: 3, last: Date.now() }, 'openweir-dns-cn': { count: 2, last: Date.now() } };
+			case 'rule_sets':
+				// How many rules each set holds as the core loaded it, the mainland list under its own name.
+				return { sets: { Streaming: 1204, 'openweir-dns-cn': 86233 } };
 			case 'traffic':
 				return {
 					available: true,
@@ -718,7 +762,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 				if (!sources.some(s => s.source === r.source)) throw Error('subscription unavailable');
 				const fallback = method === 'connect' && (r.source !== saved.source || phase() !== 'running');
 				const record = (id, delay_ms) => {
-					const node = nodes.find(n => n.id === id);
+					const node = nodes.find(n => n.id === id) || (manual.some(n => n.id === id) ? { id, tcp_probe: true } : null);
 					if (!node) throw Error('Invalid fixture probe target');
 					const measured_at = Math.floor(Date.now() / 1000);
 					const result = { node: id, measured_at, ...(fallback ? { fallback: 'tcp' } : {}) };
@@ -846,5 +890,5 @@ export function fixture(empty = false, preparing = false, state = '') {
 		updateRegions();
 		return { task: 'intent-' + ++saved.revision, revision: saved.revision };
 	}
-	return { rpc, saved, kernel, choices, sources, trace, controls, reads, refreshes, get maxRefreshTasks() { return maxRefreshTasks; }, installs };
+	return { rpc, saved, kernel, choices, sources, trace, controls, reads, refreshes, probes, get maxRefreshTasks() { return maxRefreshTasks; }, installs };
 }
