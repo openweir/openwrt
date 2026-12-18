@@ -102,3 +102,27 @@ func TestCappedOutputDrainsAfterOverflow(t *testing.T) {
 		t.Fatal(string(o.data))
 	}
 }
+
+func TestManagerUsesSameValidationForFramedAndStreamedRequests(t *testing.T) {
+	s := app{sys: router.NewSystem()}
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{"", 200}, {"   ", 400}, {`{"ARGS":{"anything":true}}`, 200},
+		{`{"args":{},"other":0}`, 400}, {`{"args":{},"other":0,"args":null}`, 400},
+		{`{"limit":1} []`, 400}, {`{"args":{"content":"` + strings.Repeat("x", 1<<20) + `"}}`, 200},
+	} {
+		for _, stream := range []bool{false, true} {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest("POST", "/logs", strings.NewReader(tc.body))
+			if stream {
+				req.ContentLength = -1
+			}
+			s.ServeHTTP(w, req)
+			if w.Code != tc.code {
+				t.Fatalf("stream %v, %.40q: got %d, want %d", stream, tc.body, w.Code, tc.code)
+			}
+		}
+	}
+}

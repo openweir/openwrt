@@ -223,19 +223,17 @@ func (s *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req request
-	body := &io.LimitedReader{R: r.Body, N: limit + 1}
-	d := json.NewDecoder(body)
-	d.DisallowUnknownFields()
-	err := d.Decode(&req)
-	empty := err == io.EOF && body.N == limit+1
-	valid := empty || err == nil && d.Decode(&struct{}{}) == io.EOF
-	if body.N == 0 {
-		http.Error(w, "request too large", 413)
-		return
-	}
-	if !valid {
-		http.Error(w, "invalid request", 400)
-		return
+	if r.Body != http.NoBody {
+		body := &io.LimitedReader{R: r.Body, N: limit + 1}
+		valid := decodeRequest(body, r.ContentLength, &req)
+		if body.N == 0 {
+			http.Error(w, "request too large", 413)
+			return
+		}
+		if !valid {
+			http.Error(w, "invalid request", 400)
+			return
+		}
 	}
 	v, e := s.handle(r.Context(), strings.TrimPrefix(r.URL.Path, "/"), req)
 	w.Header().Set("Content-Type", "application/json")
