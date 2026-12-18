@@ -23,6 +23,8 @@ const about = (plans) => {
 	};
 };
 export const accountLink = (plans) => '#subscriptions/account:' + encodeURIComponent(plans[0].source);
+// The name 订阅 lists an account under: its provider's.
+export const accountTitle = (plans) => about(plans).site;
 const accountNote = ({ first, origin, signedOut }) => signedOut
 	? h('span', { class: 'ow-warn-text' }, [first.account, t('需要重新登录')].filter(Boolean).join(' · '))
 	: h('small', {}, [hostOf(origin), first.account].filter(Boolean).join(' · '));
@@ -42,18 +44,52 @@ function accountMenu(u, a, plans) {
 export function accountSection(u, kit, plans) {
 	const a = about(plans);
 	const p = plans.find((s) => s.plan?.onlineDevices != null)?.plan;
-	const line = a.signedOut ? h('small', { class: 'ow-sub-line', 'data-tone': 'warn' }, t('登录已失效，请重新登录'))
-		: p ? h('small', { class: 'ow-sub-line' }, p.deviceLimit > 0 ? t('{online} / {limit} 台设备在线', { online: p.onlineDevices, limit: p.deviceLimit }) : t('{online} 台设备在线', { online: p.onlineDevices }))
-		: a.synced ? h('small', { class: 'ow-sub-line' }, ago(a.synced)) : null;
+	const note = a.signedOut ? t('登录已失效，请重新登录')
+		: p ? (p.deviceLimit > 0 ? t('{online} / {limit} 台设备在线', { online: p.onlineDevices, limit: p.deviceLimit }) : t('{online} 台设备在线', { online: p.onlineDevices }))
+		: a.synced ? ago(a.synced) : '';
+	const line = h('small', { class: 'ow-sub-line', 'data-tone': a.signedOut ? 'warn' : null, hidden: !note }, note);
 	const open = h('button', { type: 'button', class: 'ow-sub-main ow-account-open' }, providerMark({ name: a.site, logo: siteLogo(a.origin) }, 28),
-		h('span', { class: 'ow-sub-text' }, h('span', { class: 'ow-sub-title' }, h('strong', {}, a.first.account || a.site), a.first.account ? h('small', {}, a.site) : null), line));
+		h('span', { class: 'ow-sub-text' }, h('span', { class: 'ow-sub-title' }, h('strong', {}, a.first.account || a.site)), line));
 	open.addEventListener('click', () => (a.signedOut ? u.go('subscriptions', 'login:' + a.first.source) : u.go('subscriptions', 'account:' + a.first.source)));
 	const menu = accountMenu(u, a, plans);
 	menu.hidden = true;
-	const row = h('div', { class: 'ow-sub-row ow-account-row' }, open,
-		h('div', { class: 'ow-actions' }, !a.signedOut && refreshButton(u, t('刷新 {name}', { name: a.site }), () => refreshAccount(u, a)), menu));
+	const refresh = !a.signedOut && refreshButton(u, t('刷新 {name}', { name: a.site }), () => refreshAccount(u, a));
+	const row = h('div', { class: 'ow-sub-row ow-account-row' }, open, h('div', { class: 'ow-actions' }, refresh, menu));
 	contextMenu(row, menu);
-	return h('div', { class: 'ow-list ow-account-list', 'aria-label': a.site }, h('div', { class: 'ow-sub' }, row), ...plans.map(kit.sourceRow));
+	if (refresh) kit.accountRows.set(a.first.source, {
+		name: a.site,
+		busy() {
+			refresh.setAttribute('aria-busy', 'true');
+			line.textContent = t('刷新中…');
+			line.hidden = false;
+		},
+		done() {
+			refresh.removeAttribute('aria-busy');
+			line.textContent = note;
+			line.hidden = !note;
+		},
+	});
+	return h('div', { class: 'ow-sub-cards ow-account-list', 'aria-label': a.site }, h('div', { class: 'ow-sub' }, row), ...plans.map(kit.sourceRow));
+}
+// With no account, 服务商 is one row to sign in: a few providers' logos stacked, their names under it.
+export function signInRow(u, open) {
+	const marks = h('span', { class: 'ow-provider-stack', 'aria-hidden': 'true' }, providerMark({}, 24));
+	const names = h('small', { class: 'ow-sub-line' });
+	const b = h('button', { type: 'button', class: 'ow-sub-main ow-signin-open' }, marks,
+		h('span', { class: 'ow-sub-text' }, h('span', { class: 'ow-sub-title' }, h('strong', {}, t('登录服务商'))), names), icon('right', 14, 2));
+	b.dataset.focusKey = 'sign-in';
+	b.addEventListener('click', open);
+	const list = (u.memory.providers ||= u.run('providers', {}).then((r) => r?.providers || []).catch(() => {
+		u.memory.providers = null;
+		return [];
+	}));
+	list.then((providers) => {
+		const some = providers.slice(0, 3);
+		if (!some.length) return;
+		marks.replaceChildren(...some.map((p) => providerMark(p, 24)));
+		names.textContent = some.map((p) => p.name).join(t('、'));
+	});
+	return h('div', { class: 'ow-sub-cards' }, h('div', { class: 'ow-sub' }, h('div', { class: 'ow-sub-row ow-account-row' }, b)));
 }
 
 export function accountPage(u, kit, plans) {
@@ -80,7 +116,7 @@ export function accountPage(u, kit, plans) {
 					currentCard(u, shown, a.origin, a.signedOut && relogin, a.synced)),
 				h('div', { class: 'ow-stack ow-account-col' },
 					h('h3', { class: 'ow-account-label' }, t('此账户的订阅（{n}）', { n: plans.length })),
-					h('div', { class: 'ow-list' }, ...plans.map(kit.sourceRow)),
+					h('div', { class: 'ow-sub-cards' }, ...plans.map(kit.sourceRow)),
 					!a.signedOut && h('h3', { class: 'ow-account-label' }, t('账户与安全')),
 					!a.signedOut && securityCard(u, a.site, plans)))));
 }

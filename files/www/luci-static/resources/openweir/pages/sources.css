@@ -38,11 +38,43 @@
 	text-overflow: ellipsis;
 	min-width: 0;
 }
-.ow .ow-sources-page .ow-source-group > .ow-list + .ow-list {
+.ow .ow-sources-page .ow-source-group > :is(.ow-list, .ow-sub-cards) + :is(.ow-list, .ow-sub-cards) {
 	margin-top: 4px;
 }
-.ow .ow-sub + .ow-sub {
-	border-top: 1px solid var(--ow-hair);
+.ow .ow-sub-cards {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+}
+.ow .ow-sub-cards > .ow-sub {
+	padding: 0 12px;
+	border-radius: 999px;
+	background: var(--ow-base);
+	box-shadow: var(--ow-card-shadow);
+}
+.ow .ow-sub-cards > .ow-sub button.ow-sub-main {
+	border-radius: 999px;
+}
+.ow .ow-sub-cards > .ow-sub:has(> .ow-sub-nodes:not([hidden])) {
+	border-radius: 14px;
+}
+.ow .ow-sub-cards > .ow-sub:has(> .ow-sub-nodes:not([hidden])) :is(button.ow-sub-main, button.ow-node-row) {
+	border-radius: 10px;
+}
+.ow .ow-provider-stack {
+	display: flex;
+	flex: none;
+}
+.ow .ow-provider-stack > .ow-avatar {
+	box-shadow: 0 0 0 2px var(--ow-base);
+}
+.ow .ow-provider-stack > .ow-avatar + .ow-avatar {
+	margin-inline-start: -8px;
+}
+.ow button.ow-signin-open > .ow-icon:last-child {
+	flex: none;
+	color: var(--ow-subtle);
 }
 .ow .ow-sub-row {
 	display: flex;
@@ -91,7 +123,7 @@
 .ow button.ow-sub-main:hover {
 	background: var(--ow-tint);
 }
-.ow button.ow-sub-main:not(.ow-account-open) {
+.ow button.ow-sub-main:not(.ow-account-open, .ow-signin-open) {
 	flex-direction: column;
 	align-items: stretch;
 	justify-content: center;
@@ -135,6 +167,9 @@
 .ow .ow-sub-line[data-tone='warn'] {
 	color: var(--ow-warning-text, var(--ow-danger-text));
 	white-space: normal;
+}
+.ow .ow-sub-line[data-tone='high'] {
+	color: var(--ow-warning-text, var(--ow-danger-text));
 }
 .ow .ow-sub-check {
 	display: grid;
@@ -226,12 +261,6 @@
 	align-self: flex-start;
 	margin: 6px 8px;
 }
-.ow .ow-empty-line {
-	margin: 0;
-	padding: 24px 4px;
-	color: var(--ow-subtle);
-	font-size: 14px;
-}
 .ow .ow-source-page,
 .ow .ow-add-page,
 .ow .ow-node-page {
@@ -247,9 +276,6 @@
 }
 .ow .ow-source-info > .ow-kv-list .ow-kv > .ow-meter {
 	width: 120px;
-}
-.ow .ow-source-info .ow-banner > button {
-	flex: none;
 }
 .ow button.ow-kv.ow-kv-link {
 	width: 100%;
@@ -278,8 +304,9 @@
 	background: var(--ow-recessed);
 	color: var(--ow-strong);
 }
-.ow .ow-source-nodes > .ow-toolbar > .ow-search {
-	flex: 1;
+.ow .ow-source-nodes > .ow-search {
+	flex: none;
+	height: 32px;
 }
 .ow .ow-node-list {
 	padding: 4px 8px;
@@ -295,6 +322,12 @@
 }
 .ow .ow-node-section {
 	gap: 8px;
+}
+.ow .ow-node-foot {
+	max-width: 640px;
+}
+.ow .ow-node-foot > button.ow-kv-link .ow-label > span {
+	color: var(--ow-link);
 }
 @container (max-width: 860px) {
 	.ow .ow-source-body {

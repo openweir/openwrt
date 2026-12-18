@@ -234,12 +234,15 @@ export async function nodePage(u, detail) {
 	};
 	const more = !fresh && u.menu(t('「{name}」的更多操作', { name: nodeLabel(settings.name) }), () => [
 		[t('复制节点信息'), copy],
-		found.edited && !manual && [t('还原…'), restore],
 		manual && '-',
 		manual && [t('删除'), remove, { danger: true }],
 	]);
 	const head = h('div', { class: 'ow-page-head' },
 		h('div', { class: 'ow-page-title' }, backLink, title),
 		h('div', { class: 'ow-actions' }, more, save));
-	return h('div', { class: 'ow-stack ow-node-page' }, head, found?.edited && !manual ? h('p', { class: 'ow-muted' }, t('已修改，订阅更新后保留')) : null, form);
+	// An edited node of a subscription goes back to the subscription's settings from its foot.
+	const restoreRow = found?.edited && !manual ? h('button', { type: 'button', class: 'ow-kv ow-kv-link' }, h('span', { class: 'ow-label' }, h('span', {}, t('还原为订阅中的设置')))) : null;
+	restoreRow?.addEventListener('click', restore);
+	return h('div', { class: 'ow-stack ow-node-page' }, head, found?.edited && !manual ? h('p', { class: 'ow-muted' }, t('已修改，订阅更新后保留')) : null, form,
+		restoreRow && h('div', { class: 'ow-list ow-kv-list ow-node-foot' }, restoreRow));
 }

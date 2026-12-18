@@ -5,7 +5,7 @@ import { installLatest, kernelVersion } from './versions.js';
 import { environmentRows, environmentReady, firewallName } from './environment.js';
 import { t, tc } from '../i18n.js';
 import { login } from './signin.js';
-import { accountsOf, accountSection, accountPage, accountLink, signInCard, signInAgain } from './accounts.js';
+import { accountsOf, accountTitle, accountSection, accountPage, accountLink, signInCard, signInAgain, signInRow } from './accounts.js';
 import { nodesOf, nodeRows, testSource, nodePage } from './nodes.js';
 const untitled = tc('name', '订阅');
 const handAdded = (s) => s?.source === 'local:manual';
@@ -153,7 +153,7 @@ function failureMessage(code, provider, tls) {
 }
 const pendingUpdates = {
     confirmation_required: { text: t('有变更待确认，点更新查看') },
-    update_blocked: { text: t('新版本无法使用，已保留上次配置，点更新查看原因') },
+    update_blocked: { text: t('新版本无法使用，点更新查看原因') },
 };
 
 function noticeRows(items) {
@@ -250,11 +250,11 @@ export async function importSource(u, source, content, feedback, confirmation, c
                 },
             );
             const ok = await (present ? present(ask) : ask());
-            if (!ok && feedback) feedback.textContent = previous ? t('已保留现有配置') : t('已取消本次导入');
+            if (!ok && feedback && !previous) feedback.textContent = t('已取消本次导入');
             return ok;
         }
         if (r?.decision !== 'ready') {
-            const message = previous ? t('已保留上次配置') : t('此配置无法导入');
+            const message = previous ? t('新版本无法使用') : t('此配置无法导入');
             if (feedback && !present) {
                 feedback.replaceChildren(u.h('details', {}, u.h('summary', {}, message), review(u, r)));
                 feedback.dataset.tone = 'error';
@@ -280,7 +280,7 @@ export async function importSource(u, source, content, feedback, confirmation, c
     } catch (err) {
         const description = failureMessage(err.message, err.provider, err.tls);
         if (feedback) {
-            feedback.textContent = t('更新失败 · {reason}', { reason: description }) + (previous ? ' · ' + t('已保留上次配置') : '');
+            feedback.textContent = t('更新失败 · {reason}', { reason: description });
             feedback.dataset.tone = 'error';
         }
         const failure = description !== err.message ? new Error(description) : err;
@@ -677,7 +677,7 @@ const switchButton = (u, on, label, key, change) => {
 };
 function combineSwitch(u) {
     const on = combined(u);
-    return kv(t('同时使用多个订阅'), on ? t('点订阅启用或停用，至少保留一个') : t('同时启用多个订阅，节点按地区合并'), switchButton(u, on, t('同时使用多个订阅'), 'combine', async () => {
+    return kv(t('同时使用多个订阅'), t('节点按地区合并'), switchButton(u, on, t('同时使用多个订阅'), 'combine', async () => {
         if (!on) {
             u.memory.combine = true;
             return u.refresh();
@@ -710,7 +710,17 @@ export function contextMenu(row, trigger) {
     });
 }
 const planName = (s) => (s.kind === 'platform' && s.name?.includes(' · ') ? s.name.slice(s.name.indexOf(' · ') + 3) : s.name || (handAdded(s) ? t('手动添加的节点') : untitled));
-function sourceLine(u, s, canRefresh) {
+const localKind = (s) => (handAdded(s) ? t('手动添加') : s.pasted ? t('粘贴的节点') : t('本地文件'));
+function usedOf(used, total) {
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let i = 0;
+    while (total >= 1024 ** (i + 1) && i < units.length - 1) i++;
+    const short = (n) => (n / 1024 ** i).toLocaleString(undefined, { maximumFractionDigits: i ? 1 : 0 });
+    return short(used) + ' / ' + short(total) + ' ' + units[i];
+}
+const ends = (at) => t('{date} 到期', { date: Math.abs(Date.parse(at) - Date.now()) < 365 * 864e5 ? day(at).slice(5) : day(at) });
+const nearlyUsed = (plan, used) => plan.status === 'trafficLow' || (plan.total > 0 && used >= plan.total * 0.9);
+function sourceLine(u, s, canRefresh, using) {
     const expired = planExpired(s);
     const pending = !s.last_failure && canRefresh(s) ? s.pending_update : null;
     const plan = s.usage || s.plan;
@@ -719,13 +729,17 @@ function sourceLine(u, s, canRefresh) {
     if (u.memory.importing?.has(s.source)) return [s.kind === 'file' ? t('正在导入…') : t('正在获取…')];
     if (s.login_required) return [t('登录已失效，重新登录后恢复更新'), 'warn'];
     if (expired) return [t('套餐已到期，续费后再更新'), 'warn'];
-    if (s.last_failure) return [t('更新失败：{reason}', { reason: failureMessage(s.last_failure, s.last_provider, s.last_tls) }), 'warn'];
+    if (s.last_failure) return [t('上次更新失败'), 'warn'];
     if (pending) return [pendingUpdates[pending.code]?.text || t('自动更新取到了新版本，点更新查看'), 'warn'];
     if (s.suspended) return [t('套餐暂不可用，请到服务商处查看'), 'warn'];
     if (s.needs_refresh) return [s.kind === 'file' ? t('内核已切换，请重新导入原文件') : t('内核已切换，等待重新获取订阅'), 'warn'];
-    if (plan) return [[plan.total > 0 ? t('已用 {used} / {total}', { used: bytes(used), total: bytes(plan.total) }) : t('已用 {used}', { used: bytes(used) }),
-        plan.expireAt && t('{date} 到期', { date: day(plan.expireAt) })].filter(Boolean).join(' · ')];
-    return [updated ? (s.kind === 'file' ? t('{time} 导入', { time: updated }) : t('{time} 更新', { time: updated })) : ''];
+    if (plan) {
+        const high = nearlyUsed(plan, used);
+        return [[plan.total > 0 ? usedOf(used, plan.total) : t('已用 {used}', { used: bytes(used) }),
+            high ? t('用量快满了') : plan.expireAt && ends(plan.expireAt)].filter(Boolean).join(' · '), high ? 'high' : ''];
+    }
+    if (s.kind === 'file') return [[localKind(s), !using && t('不加入节点池')].filter(Boolean).join(' · ')];
+    return [updated ? t('{time} 更新', { time: updated }) : ''];
 }
 export async function rowKit(u, sources) {
     const [prefs] = await Promise.all([u.rpc('network_preferences').catch(() => ({})), u.catalog().catch(() => null)]);
@@ -733,6 +747,7 @@ export async function rowKit(u, sources) {
     const combine = combined(u);
     const canRefresh = (s) => s.kind !== 'file' && !s.login_required && !handAdded(s);
     const shown = new Map();
+    const accountRows = new Map();
     const opened = (u.memory.opened ||= new Set());
     const redraw = async (s) => {
         const next = await read(u, 'status', { source: s.source }).catch(() => null);
@@ -762,6 +777,18 @@ export async function rowKit(u, sources) {
         const total = list.length;
         let done = 0;
         for (const s of list) shown.get(s.source)?.wait();
+        const files = sources.filter((s) => s.kind === 'file' && !list.includes(s));
+        for (const s of files) shown.get(s.source)?.skip();
+        const accounts = [...accountRows].map(async ([source, row]) => {
+            row.busy();
+            try {
+                await write(u, 'account', { source });
+            } catch (e) {
+                if (e.name !== 'AbortError') u.toast(t('「{name}」没有刷新', { name: row.name }), diagnosticMessage(e.message), { tone: 'error' });
+            } finally {
+                row.done();
+            }
+        });
         const label = () => { updateAll.lastChild.textContent = t('正在更新 {done} / {total}', { done, total }); };
         label();
         let reviewDone = Promise.resolve();
@@ -785,13 +812,15 @@ export async function rowKit(u, sources) {
             }
         };
         try {
-            await Promise.all([worker(), worker()]);
+            await Promise.all([worker(), worker(), ...accounts]);
         } finally {
             updateAll.lastChild.textContent = t('全部更新');
+            for (const s of files) shown.get(s.source)?.rest();
         }
         if (u.signal.aborted) return;
         if (errors.length) u.toast(t('{failed} 份订阅没有更新', { failed: errors.length }), errors.join(t('；')), { tone: 'error' });
         else u.toast(t('已全部更新'), t('{n} 份订阅', { n: total }));
+        if (accounts.length) await u.refresh();
     };
     const updateAll = u.button(t('全部更新'), () => updateMany(sources.filter(canRefresh)), 'ow-update-all');
     updateAll.replaceChildren(icon('refresh', 16), u.h('span', {}, t('全部更新')));
@@ -812,12 +841,12 @@ export async function rowKit(u, sources) {
         u.go('rules');
     };
     const runUpdate = (s) => s.kind === 'file' ? reimport(u, s.source) : s.login_required ? u.go('subscriptions', 'login:' + s.source) : update(s).catch(() => {});
-    const items = (s, details) => {
+    const items = (s, details, tested = () => redrawNodes(s)) => {
         const renewal = planExpired(s) && /^https:\/\//.test(s.origin || '') ? s.origin : '';
         const isCurrent = current === s.source;
         const importing = !!u.memory.importing?.has(s.source);
         return [
-            [t('测速'), () => testSource(u, s).then(() => redrawNodes(s)), { disabled: importing || !s.ready }],
+            [t('测速'), () => testSource(u, s).then(tested), { disabled: importing || !s.ready }],
             renewal ? [[t('续费'), icon('external', 12)], () => window.open(renewal + '/subscription?id=' + (s.plan?.id || ''), '_blank', 'noopener')]
                 : s.pasted ? [t('导入更多节点…'), () => nodesDialog(u, s)]
                 : s.kind === 'file' && !handAdded(s) ? [t('重新导入…'), () => reimport(u, s.source)]
@@ -831,7 +860,7 @@ export async function rowKit(u, sources) {
             !s.pasted && !handAdded(s) && [t('使用它的规则'), () => ownRules(s), { disabled: !s.ready || !!s.login_required }],
             !isCurrent && [t('加入节点池'), () => toggleUsed(u, s), { checked: usingOf(s), disabled: !usingOf(s) && (!s.ready || !!s.login_required || !!s.suspended || importing) }],
             s.kind !== 'platform' && '-',
-            s.kind !== 'platform' && [t('删除…'), () => removeSource(u, s), { danger: !isCurrent, disabled: isCurrent, note: isCurrent ? t('使用中') : '' }],
+            s.kind !== 'platform' && [t('删除…'), () => removeSource(u, s), { danger: !isCurrent, disabled: isCurrent, note: isCurrent ? t('正在使用') : '' }],
         ];
     };
     const redrawNodes = async (s) => {
@@ -840,9 +869,9 @@ export async function rowKit(u, sources) {
     };
     function sourceRow(s) {
         const title = planName(s);
-        const [text, tone] = sourceLine(u, s, canRefresh);
-        const line = u.h('small', { class: 'ow-sub-line', 'data-tone': tone || null }, text);
         const using = usingOf(s);
+        const [text, tone] = sourceLine(u, s, canRefresh, using);
+        const line = u.h('small', { class: 'ow-sub-line', 'data-tone': tone || null }, text);
         const nodes = u.h('div', { class: 'ow-sub-nodes', hidden: !opened.has(s.source) });
         const fill = async () => {
             nodes.replaceChildren(u.h('p', { class: 'ow-muted ow-node-empty' }, u.h('span', { class: 'ow-spinner ow-sm' }), t('正在读取节点…')));
@@ -882,8 +911,8 @@ export async function rowKit(u, sources) {
             return update(s).catch(() => {});
         });
         const more = u.menu(t('「{name}」的更多操作', { name: title }), () => items(s, false));
-        const check = u.h('span', { class: 'ow-sub-check', role: 'img', 'aria-label': using ? t('使用中') : null }, using ? icon('check', 16, 2.4) : null);
-        const row = u.h('div', { class: 'ow-sub-row' + (tone ? ' is-warn' : '') }, disclose, main, u.h('div', { class: 'ow-actions' }, refresh, more, check));
+        const check = u.h('span', { class: 'ow-sub-check', role: 'img', 'aria-label': using ? t('正在使用') : null }, using ? icon('check', 16, 2.4) : null);
+        const row = u.h('div', { class: 'ow-sub-row' + (tone === 'warn' ? ' is-warn' : '') }, disclose, main, u.h('div', { class: 'ow-actions' }, refresh, more, check));
         contextMenu(row, more);
         shown.set(s.source, {
             wait() {
@@ -895,44 +924,55 @@ export async function rowKit(u, sources) {
                 delete line.dataset.tone;
                 if (refresh) refresh.setAttribute('aria-busy', 'true');
             },
+            skip() {
+                line.textContent = localKind(s) + ' · ' + t('不需要更新');
+                delete line.dataset.tone;
+            },
+            rest() {
+                line.textContent = text;
+                if (tone) line.dataset.tone = tone;
+            },
         });
         return u.h('div', { class: 'ow-sub', 'data-source': s.source, 'data-kind': s.kind }, row, nodes);
     }
-    return { sourceRow, updateMany, updateAll, planName, canRefresh, prefs, items, update, use, ownRules };
+    return { sourceRow, accountRows, updateMany, updateAll, planName, canRefresh, prefs, items, update, use, ownRules, usingOf };
 }
 function sourcePage(u, kit, s) {
     const title = kit.planName(s);
     const current = u.status.intent?.source;
     const pooled = (u.status.intent?.pool || []).includes(s.source);
     const using = current === s.source || pooled;
-    const [text, tone] = sourceLine(u, s, kit.canRefresh);
+    const [text, tone] = sourceLine(u, s, kit.canRefresh, using);
     const plan = s.usage || s.plan;
     const used = plan ? (Number(plan.upload) || 0) + (Number(plan.download) || 0) : 0;
     const share = plan?.total > 0 ? Math.min(1, used / plan.total) : 0;
     const back = u.h('a', { class: 'ow-button ow-sm ow-back-link', href: '#subscriptions' }, icon('back', 14, 2), t('订阅'));
     const update = kit.canRefresh(s) && u.button(t('更新'), () => kit.update(s).catch(() => {}));
     if (update) update.prepend(icon('refresh', 16));
-    const more = u.menu(t('「{name}」的更多操作', { name: title }), () => kit.items(s, true));
+    const more = u.menu(t('「{name}」的更多操作', { name: title }), () => kit.items(s, true, async () => draw(await nodesOf(u, s.source))));
     const head = u.h('div', { class: 'ow-page-head' },
         u.h('div', { class: 'ow-page-title' }, back, u.h('h1', {}, title),
-            u.h('span', { class: 'ow-page-note ow-num' }, [t('{n} 个节点', { n: s.node_count || 0 }), using && t('使用中')].filter(Boolean).join(' · '))),
+            u.h('span', { class: 'ow-page-note ow-num' }, [t('{n} 个节点', { n: s.node_count || 0 }), using && t('正在使用')].filter(Boolean).join(' · '))),
         actions(u, update, more));
-    const fix = tone && (s.login_required ? u.button(t('重新登录…'), () => u.go('subscriptions', 'login:' + s.source))
-        : s.kind === 'file' && !handAdded(s) ? u.button(t('重新导入…'), () => reimport(u, s.source))
-        : kit.canRefresh(s) && !planExpired(s) && u.button(t('立即重试'), () => kit.update(s).catch(() => {})));
+    const warned = tone === 'warn';
+    const fix = warned && (s.login_required ? u.button(t('重新登录…'), () => u.go('subscriptions', 'login:' + s.source), 'ow-sm')
+        : s.kind === 'file' && !handAdded(s) ? u.button(t('重新导入…'), () => reimport(u, s.source), 'ow-sm')
+        : kit.canRefresh(s) && !planExpired(s) && u.button(t('重试'), () => kit.update(s).catch(() => {}), 'ow-sm'));
+    const problem = warned && u.h('div', { class: 'ow-list ow-kv-list ow-source-problem', role: 'status' },
+        kv(u.h('span', { class: 'ow-warn-text' }, text), s.last_failure ? failureMessage(s.last_failure, s.last_provider, s.last_tls) : null, fix || null));
     const facts = [];
     const fact = (label, value, ...controls) => facts.push(u.h('div', { class: 'ow-kv' }, u.h('span', { class: 'ow-label' }, u.h('span', {}, label), value ? u.h('small', {}, value) : null), ...controls));
     if (plan) {
         const meter = plan.total > 0 && u.h('span', { class: 'ow-meter' + (share >= 0.9 ? ' bad' : share >= 0.8 ? ' warn' : ''), role: 'img', 'aria-label': t('已用 {percent}%', { percent: Math.round(share * 100) }) },
             u.h('i', { style: { width: (share * 100).toFixed(1) + '%' } }));
-        fact(t('本期流量'), [plan.total > 0 ? bytes(used) + ' / ' + bytes(plan.total) : bytes(used), plan.expireAt && t('{date} 到期', { date: day(plan.expireAt) })].filter(Boolean).join(' · '), meter);
+        fact(t('本期流量'), [plan.total > 0 ? usedOf(used, plan.total) : bytes(used), plan.expireAt && ends(plan.expireAt)].filter(Boolean).join(' · '), meter);
     }
-    const origin = s.kind === 'platform' ? s.name?.split(' · ')[0] || hostOf(s.origin || '') : s.kind === 'external' ? t('订阅链接') : handAdded(s) ? t('手动添加') : s.pasted ? t('粘贴的节点') : t('本地文件');
+    const origin = s.kind === 'platform' ? s.name?.split(' · ')[0] || hostOf(s.origin || '') : s.kind === 'external' ? s.host || t('订阅链接') : localKind(s);
     const copy = s.kind === 'external' && u.button(t('复制'), () => copyLink(u, s), 'ow-sm');
     const edit = s.kind === 'external' && u.button(t('编辑'), () => editSource(u, s), 'ow-sm');
-    fact(t('来源'), s.kind === 'platform' ? [origin, s.account].filter(Boolean).join(' · ') : origin, ...(tone && edit ? [edit] : copy ? [copy] : []));
+    fact(t('来源'), s.kind === 'platform' ? [origin, s.account].filter(Boolean).join(' · ') : origin, ...(warned && edit ? [edit] : copy ? [copy] : []));
     if (s.kind === 'platform') facts.at(-1).append(u.h('a', { class: 'ow-button ow-sm', href: accountLink([s]) }, t('账户')));
-    fact(s.kind === 'file' ? t('导入于') : t('更新于'), s.updated_at ? date(s.updated_at) : '—');
+    fact(s.kind === 'file' ? t('导入于') : t('更新于'), when(s.updated_at) || '—');
     if (current !== s.source) {
         const pool = u.button('', () => toggleUsed(u, s), 'ow-switch');
         pool.setAttribute('role', 'switch');
@@ -947,8 +987,11 @@ function sourcePage(u, kit, s) {
         b.addEventListener('click', run);
         return b;
     };
+    const dropped = s.dropped_edits > 0 && u.h('div', { class: 'ow-banner ow-sm', role: 'status' },
+        u.h('span', { class: 'ow-banner-text' }, t('上次更新后，订阅里不再有 {n} 个改过的节点，这些修改已移除。', { n: s.dropped_edits })));
     const left = u.h('div', { class: 'ow-stack ow-source-info' },
-        tone && u.h('div', { class: 'ow-banner', 'data-tone': 'warning', role: 'status' }, u.h('span', { class: 'ow-banner-text' }, text), fix || null),
+        dropped || null,
+        problem || null,
         u.h('div', { class: 'ow-list ow-kv-list' }, ...facts),
         u.h('div', { class: 'ow-list ow-kv-list' },
             link(t('编辑覆写'), overridden ? t('已设置') : t('未设置'), () => overrideDialog(u, s)),
@@ -956,12 +999,6 @@ function sourcePage(u, kit, s) {
         noticeSummary(s.notices) && u.h('details', { class: 'ow-notices' }, u.h('summary', {}, noticeSummary(s.notices).split(' · ')[0], icon('right', 14, 2)), review(u, s)));
     const search = u.h('input', { type: 'search', placeholder: t('搜索这个订阅里的节点'), 'aria-label': t('搜索这个订阅里的节点') });
     const list = u.h('div', { class: 'ow-list ow-node-list' });
-    const test = u.button(t('测速'), async () => {
-        await testSource(u, s);
-        draw(await nodesOf(u, s.source));
-    }, 'ow-sm');
-    test.prepend(icon('gauge', 14));
-    test.disabled = !s.ready;
     let data = null;
     const draw = (next) => {
         data = next;
@@ -972,36 +1009,43 @@ function sourcePage(u, kit, s) {
     search.addEventListener('input', () => data && draw(data));
     list.replaceChildren(u.h('p', { class: 'ow-muted ow-node-empty' }, u.h('span', { class: 'ow-spinner ow-sm' }), t('正在读取节点…')));
     nodesOf(u, s.source, true).then(draw, (e) => e.name !== 'AbortError' && list.replaceChildren(u.h('p', { class: 'ow-muted ow-node-empty' }, t('读不到节点：{reason}', { reason: diagnosticMessage(e.message) }))));
-    const right = u.h('div', { class: 'ow-stack ow-source-nodes' }, u.h('div', { class: 'ow-toolbar' }, u.h('label', { class: 'ow-search' }, icon('search', 15), search), test), list);
+    const right = u.h('div', { class: 'ow-stack ow-source-nodes' }, u.h('label', { class: 'ow-search' }, icon('search', 15), search), list);
     return u.h('div', { class: 'ow-stack ow-source-page' }, head, u.h('div', { class: 'ow-source-body' }, left, right));
 }
+function way(u, mark, label, run, chevron = false) {
+    const b = u.h('button', { type: 'button', class: 'ow-kv ow-kv-link' }, u.h('span', { class: 'ow-way-mark' }, icon(mark, 16)), u.h('span', { class: 'ow-label' }, u.h('span', {}, label)), chevron ? icon('right', 14, 2) : null);
+    b.addEventListener('click', run);
+    return b;
+}
+const protocolList = (u) => u.h('div', { class: 'ow-list ow-kv-list ow-protocols' }, ...protocols.map((p) => way(u, 'server', p.label, () => u.go('subscriptions', 'new:' + p.id), true)));
 function addPage(u) {
     const link = input(u, { type: 'url', required: true, placeholder: 'https://', autocomplete: 'off', class: 'ow-mono' });
     const name = input(u, { type: 'text', maxlength: 128, placeholder: t('可选') });
     const id = 'src-' + ids();
-    const back = u.h('a', { class: 'ow-button ow-sm ow-back-link', href: '#subscriptions' }, icon('back', 14, 2), t('订阅'));
-    const head = u.h('div', { class: 'ow-page-head' }, u.h('div', { class: 'ow-page-title' }, back, u.h('h1', {}, t('添加订阅'))));
     const leave = () => history.replaceState(history.state, '', '#subscriptions');
-    const linkForm = form(u, [field(u, t('订阅链接'), link), field(u, t('名称'), name)], t('添加'), async () => {
+    const linkForm = u.h('form', { class: 'ow-stack' }, field(u, t('订阅链接'), link), field(u, t('名称'), name));
+    const submit = u.button(t('导入'), async () => {
+        if (!linkForm.reportValidity()) return;
         await saveNewSource(u, { id, name: name.value.trim(), kind: 'external', url: link.value.trim() }, '', leave);
+    }, 'ow-primary');
+    linkForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        submit.click();
     });
-    const way = (mark, label, run, chevron = false) => {
-        const b = u.h('button', { type: 'button', class: 'ow-kv ow-kv-link' }, u.h('span', { class: 'ow-way-mark' }, icon(mark, 16)), u.h('span', { class: 'ow-label' }, u.h('span', {}, label)), chevron ? icon('right', 14, 2) : null);
-        b.addEventListener('click', run);
-        return b;
-    };
+    const head = u.h('div', { class: 'ow-page-head' }, u.h('div', { class: 'ow-page-title' }, u.h('h1', {}, t('添加订阅'))),
+        actions(u, u.button(t('取消'), () => u.go('subscriptions')), submit));
     const body = u.h('div', { class: 'ow-source-body' },
         u.h('div', { class: 'ow-stack' }, u.h('div', { class: 'ow-card ow-form-card' }, linkForm)),
         u.h('div', { class: 'ow-stack' },
             u.h('div', { class: 'ow-list ow-kv-list' },
-                way('user', t('登录服务商'), () => {
+                way(u, 'user', t('登录服务商'), () => {
                     u.memory.signin = { ...u.memory.signin, open: true };
                     u.go('subscriptions');
                 }, true),
-                way('file', t('导入文件…'), () => importFile(u, leave)),
-                way('layers', t('导入节点…'), () => nodesDialog(u))),
+                way(u, 'file', t('导入文件…'), () => importFile(u, leave)),
+                way(u, 'layers', t('导入节点…'), () => nodesDialog(u))),
             u.h('h3', { class: 'ow-account-label' }, t('节点')),
-            u.h('div', { class: 'ow-list ow-kv-list ow-protocols' }, ...protocols.map((p) => way('server', p.label, () => u.go('subscriptions', 'new:' + p.id), true)))));
+            protocolList(u)));
     u.afterRender = () => link.focus({ preventScroll: true });
     return u.h('div', { class: 'ow-stack ow-add-page' }, head, body);
 }
@@ -1041,29 +1085,38 @@ export async function subscriptions(u) {
     }
     if (detail === 'add' || detail === 'link') return addPage(u);
     if (detail && !detail.startsWith('login:')) history.replaceState(history.state, '', '#subscriptions');
-    const section = (title, ...lists) => u.h('section', { class: 'ow-source-group', 'aria-label': title },
-        u.h('div', { class: 'ow-source-group-head' }, u.h('strong', {}, title)), ...lists);
-    const groups = [];
-    if (accounts.length) groups.push(section(t('服务商'), ...accounts.map((plans) => accountSection(u, kit, plans))));
-    if (sources.length) groups.push(section(t('订阅'), u.h('div', { class: 'ow-list' }, ...sources.map(kit.sourceRow))));
+    const section = (title, note, ...lists) => u.h('section', { class: 'ow-source-group', 'aria-label': title },
+        u.h('div', { class: 'ow-source-group-head' }, u.h('strong', {}, title), note ? u.h('small', {}, note) : null), ...lists);
+    const slot = u.h('div', { class: 'ow-signin-slot' });
+    const signIn = (start = null) => signInCard(u, slot, { first: !live.length, start, hide: [live.length ? providers : list].filter(Boolean) });
+    const providers = !accounts.length && section(t('服务商'), '', signInRow(u, () => signIn()));
+    const groups = [providers, ...accounts.map((plans) => section(accountTitle(plans), '', accountSection(u, kit, plans)))];
+    if (sources.length) groups.push(section(t('订阅'), '', u.h('div', { class: 'ow-sub-cards' }, ...sources.map(kit.sourceRow))));
+    if (!live.length) {
+        const leave = () => history.replaceState(history.state, '', '#subscriptions');
+        groups.push(section(t('订阅'), '', u.h('div', { class: 'ow-list ow-kv-list' },
+            way(u, 'link', t('添加订阅'), () => u.go('subscriptions', 'add'), true),
+            way(u, 'file', t('导入文件…'), () => importFile(u, leave)),
+            way(u, 'layers', t('导入节点…'), () => nodesDialog(u)))),
+        section(t('节点'), '', protocolList(u)));
+    }
     const global = u.status.intent?.policy?.override || '';
     const lines = global.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#')).length;
-    const globalRow = kv(t('全局覆写'), lines ? t('已设置 {n} 行', { n: lines }) : t('未设置'), u.button(t('编辑'), () => overrideDialog(u, null), 'ow-sm'));
-    if (live.length || global) groups.push(section(t('覆写'), u.h('div', { class: 'ow-list ow-kv-list' }, globalRow)));
-    const slot = u.h('div', { class: 'ow-signin-slot' });
+    const globalRow = kv(t('全局覆写'), [t('对所有订阅生效，在各订阅自己的覆写之前合并'), lines ? t('已设置 {n} 行', { n: lines }) : t('未设置')].join(' · '),
+        u.button(t('编辑…'), () => overrideDialog(u, null), 'ow-sm'));
+    if (live.length || global) groups.push(section(t('覆写'), t('订阅运行前合并的一段 YAML'), u.h('div', { class: 'ow-list ow-kv-list' }, globalRow)));
     const add = u.button(t('添加'), () => u.go('subscriptions', 'add'), 'ow-primary');
     add.prepend(icon('plus', 16));
     add.dataset.focusKey = 'add-source';
-    const empty = !live.length && u.h('p', { class: 'ow-empty-line' }, t('还没有订阅'), ' ', u.button(t('添加订阅'), () => u.go('subscriptions', 'add'), 'ow-link'));
-    const signIn = (start = null) => signInCard(u, slot, { first: !live.length, start, hide: [empty].filter(Boolean) });
     const toolbar = u.h('div', { class: 'ow-page-head' },
         u.h('div', { class: 'ow-page-title' }, u.h('h1', {}, t('订阅'))),
         actions(u, live.length ? kit.updateAll : null, add));
+    const list = u.h('div', { class: 'ow-source-groups' }, ...groups.filter(Boolean));
     const body = u.h('div', { class: 'ow-stack ow-sources-page' },
         toolbar,
         slot,
         live.length > 0 && u.h('div', { class: 'ow-list ow-combine' }, live.length > 1 && combineSwitch(u), sortSwitch(u, kit.prefs)),
-        empty || u.h('div', { class: 'ow-source-groups' }, ...groups));
+        list);
     const relogin = detail.startsWith('login:') && live.find((s) => s.source === detail.slice(6));
     if (relogin) u.afterRender = () => {
         history.replaceState(history.state, '', '#subscriptions');
@@ -1133,7 +1186,7 @@ export function overrideDialog(u, s) {
     const policy = u.status.intent?.policy || {};
     const before = s ? policy.overrides?.[s.source] || '' : policy.override || '';
     const sample = (s ? [t('# 合并进订阅后再运行'), '# prepend-rules:', '#   - DOMAIN-SUFFIX,intranet.example,DIRECT'] : [t('# 对所有订阅生效，在各订阅自己的覆写之前合并'), t('# 例如统一改 DNS：'), '# dns:', '#   nameserver:', '#     - https://dns.example/dns-query']).join('\n') + '\n';
-    const area = u.h('textarea', { class: 'ow-mono ow-yaml', rows: 12, spellcheck: false, wrap: 'off', 'aria-label': t('覆写') }, before);
+    const area = u.h('textarea', { class: 'ow-mono ow-yaml', rows: 12, spellcheck: false, wrap: 'off' }, before);
     if (!before) area.placeholder = sample;
     const problem = u.h('small', { class: 'ow-field-error', role: 'alert' });
     const hint = u.h('small', { class: 'ow-hint' }, s ? t('YAML：全局覆写先合并，再合并这一段。保存前由内核检查') : t('YAML：保存前由内核检查，用到每一份订阅上'));
@@ -1164,7 +1217,7 @@ export function overrideDialog(u, s) {
         await u.refresh();
     };
     const clear = s && before && u.button(t('清除覆写'), () => u.confirm(t('清除「{name}」的覆写？', { name: s.name || untitled }), t('这份订阅不再合并自己的覆写，全局覆写照常。'), t('清除'), () => save(''), { within: d }), 'ow-text ow-quiet-danger');
-    const body = form(u, [u.h('label', { class: 'ow-field' }, area, problem, hint)], t('保存'), () => save(area.value), { secondary: clear || null, cancel: u.button(t('取消'), () => d.close()) });
+    const body = form(u, [u.h('label', { class: 'ow-field' }, u.h('span', {}, t('覆写')), area, problem, hint)], t('保存'), () => save(area.value), { secondary: clear || null, cancel: u.button(t('取消'), () => d.close()) });
     const d = u.dialog(s ? t('编辑「{name}」的覆写', { name: s.name || untitled }) : t('编辑全局覆写'), body, { size: 'l', description: s ? t('运行前合并进这份订阅') : t('对所有订阅生效') });
     area.focus();
     return d;
