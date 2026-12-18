@@ -585,3 +585,27 @@ func Test32BitNativeRequirements(t *testing.T) {
 		}
 	}
 }
+
+func TestClosedKeepsSlotWhenCheckpointFails(t *testing.T) {
+	m := newFixture(t).mgr
+	p := pick{Tag: "v1.0.0", Mode: "single", Slot: strings.Repeat("a", 32), Volatile: true}
+	if err := m.locked(func(s *state) error { s.RuntimeCopy = &p; return m.commit(s) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(m.slot(p), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(m.Root, "state.prev.json"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Closed(); err == nil {
+		t.Fatal("expected checkpoint failure")
+	}
+	s, err := m.read()
+	if err != nil || s.RuntimeCopy == nil {
+		t.Fatal(s, err)
+	}
+	if _, err = os.Stat(m.slot(*s.RuntimeCopy)); err != nil {
+		t.Fatal("deleted a slot still in committed state", err)
+	}
+}

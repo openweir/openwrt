@@ -254,8 +254,11 @@ func (m *Manager) Closed() error {
 			return nil
 		}
 		s.RuntimeCopy = nil
+		if err := m.commit(s); err != nil {
+			return err
+		}
 		m.forget(old, s)
-		return m.commit(s)
+		return nil
 	})
 }
 func (m *Manager) Abort(token string, keepSelection ...bool) error {
