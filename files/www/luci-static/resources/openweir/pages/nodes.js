@@ -124,14 +124,19 @@ const row = (label, control, required) => {
 // name; its changes stay on the router through updates until 还原. A node added by hand can be deleted.
 export async function nodePage(u, detail) {
 	const fresh = detail.startsWith('new:');
-	const [source, id] = fresh ? ['', ''] : [detail.slice(5, detail.indexOf(':', 5)), detail.slice(detail.indexOf(':', 5) + 1)];
-	const s = (u.sources || []).find((x) => x.source === source);
+	// A subscription's ID may hold a colon, as local:manual does: the node is what follows a known one.
+	const s = fresh ? null : (u.sources || []).find((x) => detail.startsWith('node:' + x.source + ':'));
+	const [source, id] = s ? [s.source, detail.slice(6 + s.source.length)] : ['', ''];
 	let found = null;
 	if (!fresh) {
+		if (!s) {
+			history.replaceState(history.state, '', '#subscriptions');
+			return null;
+		}
 		const r = await u.rpc('subscription_read', { action: 'node', args: { source, node: id } }).catch(() => null);
 		found = r?.ok === false ? null : r?.data ?? r;
 		if (!found?.document) {
-			history.replaceState(history.state, '', '#subscriptions' + (s ? '/' + encodeURIComponent('source:' + source) : ''));
+			history.replaceState(history.state, '', '#subscriptions/' + encodeURIComponent('source:' + source));
 			return null;
 		}
 	}
@@ -185,11 +190,13 @@ export async function nodePage(u, detail) {
 	const documentNow = () => JSON.parse(documentOf({ ...settings, name: name.value, server: server.value, port: port.value }));
 	const save = u.button(fresh ? t('添加') : t('保存'), async () => {
 		if (!form.reportValidity()) return;
+		let into = source;
 		try {
 			if (fresh) {
 				const r = await write(u, 'add_node', { document: documentNow(), name: t('手动添加的节点') });
+				into = r?.source || '';
 				u.toast(t('已添加节点'), nodeLabel(name.value.trim()));
-				history.replaceState(history.state, '', '#subscriptions' + (r?.source ? '/' + encodeURIComponent('source:' + r.source) : ''));
+				history.replaceState(history.state, '', '#subscriptions' + (into ? '/' + encodeURIComponent('source:' + into) : ''));
 			} else {
 				await write(u, 'edit_node', { source, node: id, document: documentNow() });
 				u.toast(t('已保存节点'), nodeLabel(name.value.trim()));
@@ -199,7 +206,7 @@ export async function nodePage(u, detail) {
 			if (e.name === 'AbortError') throw e;
 			return u.toast(fresh ? t('没有添加节点') : t('没有保存'), e.message, { tone: 'error' });
 		}
-		u.memory.nodes?.delete(source);
+		u.memory.nodes?.delete(into);
 		await u.refresh();
 	}, 'ow-primary');
 	form.addEventListener('submit', (e) => {
@@ -227,6 +234,7 @@ export async function nodePage(u, detail) {
 		history.replaceState(history.state, '', '#subscriptions');
 		u.toast(t('已删除「{name}」', { name: nodeLabel(settings.name) }), '', { undo: async () => {
 			await write(u, 'add_node', { document: kept, name: s?.name || t('手动添加的节点') });
+			u.memory.nodes?.delete(source);
 			await u.refresh();
 		} });
 		await u.refresh();
