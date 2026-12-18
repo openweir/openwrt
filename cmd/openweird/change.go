@@ -144,22 +144,12 @@ func (s *app) change(ctx context.Context, method string, r request) (any, error)
 	}
 	// An edited override is checked by the kernel before it is kept, while the proxy is off too.
 	overridden := next.Policy.Override != status.Intent.Policy.Override || !maps.Equal(next.Policy.Overrides, status.Intent.Policy.Overrides)
-	if overridden && next.Source != "" && !(status.Phase == "running" && next.Mode != "direct") {
-		if st, e := kernelStatus(ctx); e == nil && st.Selected != "" {
-			return s.runJob("", "configure/"+method, func(ctx context.Context) (json.RawMessage, error) {
-				if e := s.sys.Preflight(ctx, next, nil, ""); e != nil {
-					return nil, e
-				}
-				revision, e := commit()
-				if e != nil {
-					return nil, e
-				}
-				out, _ := json.Marshal(revisionTask(revision))
-				return out, nil
-			})
-		}
+	preflight := status.Phase == "running" && next.Mode != "direct"
+	if !preflight && overridden && next.Source != "" {
+		st, err := kernelStatus(ctx)
+		preflight = err == nil && st.Selected != ""
 	}
-	if status.Phase == "running" && next.Mode != "direct" {
+	if preflight {
 		return s.runJob("", "configure/"+method, func(ctx context.Context) (json.RawMessage, error) {
 			if e := s.sys.Preflight(ctx, next, nil, ""); e != nil {
 				return nil, e
