@@ -9,7 +9,12 @@
 	min-height: 56px;
 }
 .ow .ow-settings .ow-list > .ow-kv {
+	flex-wrap: wrap;
+	gap: 8px 16px;
 	padding: 11px 0;
+}
+.ow .ow-settings .ow-list > .ow-kv > .ow-label {
+	flex-basis: 180px;
 }
 .ow .ow-list > .ow-kv:first-child {
 	border-top: 0;
@@ -358,7 +363,7 @@
 }
 .ow input.ow-latency-url {
 	width: 300px;
-	max-width: 44vw;
+	max-width: calc(100vw - 96px);
 	height: 28px;
 	padding: 0 8px;
 	border-radius: 8px;

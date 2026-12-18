@@ -630,13 +630,15 @@
 }
 @container (max-width: 700px) {
 	.ow .ow-rule-row {
-		grid-template-columns: minmax(0, 1fr) 14px 28px;
+		grid-template-columns: minmax(0, 1fr) minmax(0, max-content) 14px 28px;
+		gap: 8px;
 	}
 	.ow .ow-rule-row > .ow-rule-target {
-		grid-column: 1;
-		grid-row: 2;
-		justify-items: start;
-		text-align: left;
+		display: block;
+		max-width: 112px;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
 	}
 	.ow .ow-set-facts {
 		grid-template-columns: minmax(0, 1fr);
