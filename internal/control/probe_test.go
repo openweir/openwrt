@@ -161,3 +161,23 @@ func TestConnectionPollClearsMissingFieldsAndPreservesHistory(t *testing.T) {
 		t.Fatal(seen, err)
 	}
 }
+
+func TestConnectionPollRejectsPartialSnapshots(t *testing.T) {
+	for _, tail := range []string{"{}", strings.Repeat(" ", maxResponse)} {
+		c := serveController(t, func(*http.Request) (int, string) { return 200, `{"connections":[{"id":"flow"}]}` + tail })
+		err := c.Connections(t.Context(), func(context.Context) error { t.Fatal("wait after invalid poll"); return nil }, func(Connection) { t.Fatal("published invalid snapshot") })
+		if err == nil {
+			t.Fatal("accepted invalid snapshot")
+		}
+	}
+}
+
+func TestTrafficReadsOneLongSample(t *testing.T) {
+	c := serveController(t, func(*http.Request) (int, string) {
+		return 200, strings.Repeat(" ", 1024) + `{"up":4,"down":7,"upTotal":31,"downTotal":99}` + "\n{}\n"
+	})
+	got, err := c.Traffic(t.Context())
+	if err != nil || got != (Traffic{Available: true, Up: 4, Down: 7, UpTotal: 31, DownTotal: 99}) {
+		t.Fatal(got, err)
+	}
+}

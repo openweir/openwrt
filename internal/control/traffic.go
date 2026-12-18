@@ -2,6 +2,7 @@ package control
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,11 +38,20 @@ type Connection struct {
 	DownRate uint64 `json:"down_rate,omitempty"`
 }
 type tracked struct {
-	ID, Rule, RulePayload string
-	Upload, Download      uint64
-	Start                 time.Time
-	Chains                []string
-	Metadata              struct{ Network, Host, SourceIP, DestinationIP, DestinationPort string }
+	ID          string    `json:"id"`
+	Rule        string    `json:"rule"`
+	RulePayload string    `json:"rulePayload"`
+	Upload      uint64    `json:"upload"`
+	Download    uint64    `json:"download"`
+	Start       time.Time `json:"start"`
+	Chains      []string  `json:"chains"`
+	Metadata    struct {
+		Network         string `json:"network"`
+		Host            string `json:"host"`
+		SourceIP        string `json:"sourceIP"`
+		DestinationIP   string `json:"destinationIP"`
+		DestinationPort string `json:"destinationPort"`
+	} `json:"metadata"`
 }
 
 func join(host, port string) string {
@@ -116,11 +126,17 @@ func FailedDial(line string, now int64) (Connection, bool) {
 // and closed between two snapshots is never seen.
 func (c Client) Connections(ctx context.Context, wait func(context.Context) error, record func(Connection)) error {
 	var previous map[string]flow
-	var snapshot struct{ Connections []tracked }
+	var snapshot struct {
+		Connections []tracked `json:"connections"`
+	}
+	var buf bytes.Buffer
 	var last time.Time
 	for {
-		if err := c.call(ctx, "GET", "/connections", nil, &snapshot); err != nil {
+		if err := c.callBuffered(ctx, "GET", "/connections", nil, &snapshot, &buf); err != nil {
 			return err
+		}
+		if buf.Cap() > 1<<20 {
+			buf = bytes.Buffer{}
 		}
 		now := time.Now()
 		elapsed := now.Sub(last).Seconds()
@@ -184,13 +200,19 @@ func (c Client) Traffic(ctx context.Context) (Traffic, error) {
 	}
 	defer r.Close()
 	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 256), bufio.MaxScanTokenSize)
 	if !scanner.Scan() {
 		if e = scanner.Err(); e == nil {
 			e = errors.New("empty traffic sample")
 		}
 		return Traffic{}, e
 	}
-	var sample struct{ Up, Down, UpTotal, DownTotal uint64 }
+	var sample struct {
+		Up        uint64 `json:"up"`
+		Down      uint64 `json:"down"`
+		UpTotal   uint64 `json:"upTotal"`
+		DownTotal uint64 `json:"downTotal"`
+	}
 	if e = json.Unmarshal(scanner.Bytes(), &sample); e != nil {
 		return Traffic{}, e
 	}

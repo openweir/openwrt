@@ -77,6 +77,10 @@ func (c Client) request(ctx context.Context, method, path string, payload any) (
 	return r.Body, nil
 }
 func (c Client) call(ctx context.Context, method, path string, payload, result any) error {
+	return c.callBuffered(ctx, method, path, payload, result, new(bytes.Buffer))
+}
+
+func (c Client) callBuffered(ctx context.Context, method, path string, payload, result any, buf *bytes.Buffer) error {
 	r, e := c.request(ctx, method, path, payload)
 	if e != nil {
 		return e
@@ -85,14 +89,15 @@ func (c Client) call(ctx context.Context, method, path string, payload, result a
 	if result == nil {
 		return nil
 	}
-	b, e := io.ReadAll(io.LimitReader(r, maxResponse+1))
+	buf.Reset()
+	_, e = buf.ReadFrom(io.LimitReader(r, maxResponse+1))
 	if e != nil {
 		return e
 	}
-	if len(b) > maxResponse {
+	if buf.Len() > maxResponse {
 		return errors.New("oversized local control response")
 	}
-	return json.Unmarshal(b, result)
+	return json.Unmarshal(buf.Bytes(), result)
 }
 func segment(name string) (string, error) {
 	if name == "" || name == "." || name == ".." || len(name) > 1024 || strings.ContainsAny(name, "\x00\r\n") {
