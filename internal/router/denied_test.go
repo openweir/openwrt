@@ -22,8 +22,7 @@ func TestDeniedOperation(t *testing.T) {
 func TestARestartEndsTheConnectionsTheCoreLeftOpen(t *testing.T) {
 	r := NewRecords()
 	r.Observe(control.Connection{ID: "a", Destination: "example.com:443", Outbound: "node:old", Chain: []string{"node:old", "group:old"}, Created: 1})
-	r.ruleHits["Streaming"] = &RuleHit{Count: 1}
-	r.CoreStarted("a")
+	r.CoreStarted()
 	if c := r.Connections(0, 8); len(c) != 1 || c[0].Closed == 0 {
 		t.Fatalf("a connection the old core carried stayed open: %+v", c)
 	}
@@ -36,13 +35,8 @@ func TestARestartEndsTheConnectionsTheCoreLeftOpen(t *testing.T) {
 	if c := r.Connections(0, 8); c[0].Closed == 0 {
 		t.Fatal("a stop left a connection open")
 	}
-	r.ruleHits["Streaming"] = &RuleHit{Count: 1}
-	r.CoreStarted("a")
-	if len(r.ruleHits) != 1 {
-		t.Fatal("a restart of the same subscription keeps its rule set hits")
-	}
-	r.CoreStarted("b")
-	if len(r.ruleHits) != 0 || len(r.connections) != 1 {
-		t.Fatal("a switch drops rule set hits and keeps the connection history")
+	r.CoreStarted()
+	if len(r.connections) != 1 {
+		t.Fatal("a restart keeps the connection history")
 	}
 }

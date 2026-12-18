@@ -275,27 +275,3 @@ func (t *trie) walk(key []byte, i, node, bm int) bool {
 	}
 	return false
 }
-
-// InlineSetMatch reports whether query matches one of the expanded entries of the
-// inline rule set tag in rules.
-func InlineSetMatch(rules []Rule, tag, query string) (bool, error) {
-	q, err := parseSetQuery(query)
-	if err != nil {
-		return false, err
-	}
-	kinds := map[string]string{"domain": "DOMAIN", "domain_suffix": "DOMAIN-SUFFIX", "domain_keyword": "DOMAIN-KEYWORD", "ip_cidr": "IP-CIDR"}
-	for _, r := range rules {
-		if r.RuleSet != tag {
-			continue
-		}
-		for key, kind := range kinds {
-			values, _ := textlist(r.Match[key])
-			for _, v := range values {
-				if lineMatch("classical", kind+","+v, q) {
-					return true, nil
-				}
-			}
-		}
-	}
-	return false, nil
-}

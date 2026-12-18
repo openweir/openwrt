@@ -1085,7 +1085,7 @@ export default {
 	"清空日志？": "Clear logs?",
 	"清空连接记录？": "Clear connections?",
 	"服务、内核和后台任务的日志全部清空，无法找回；已经导出的诊断文件不受影响。": "All service, core and background task logs will be cleared. This can't be undone. Diagnostics you've already exported aren't affected.",
-	"清空活动里的 {n} 条连接记录，规则集的命中次数同时归零，无法找回。": ["{n} connection in Activity will be cleared and rule set hit counts reset to zero. This can't be undone.", "{n} connections in Activity will be cleared and rule set hit counts reset to zero. This can't be undone."],
+	"清空活动里的 {n} 条连接记录，无法找回。": ["{n} connection in Activity will be cleared. This can't be undone.", "{n} connections in Activity will be cleared. This can't be undone."],
 	"清空": "Clear",
 	"日志的操作": "Log actions",
 	"连接记录的操作": "Connection actions",

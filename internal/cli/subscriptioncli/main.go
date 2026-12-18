@@ -12,11 +12,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/openweir/openwrt/internal/cnlist"
 	sub "github.com/openweir/openwrt/internal/subscription"
 	"github.com/openweir/openwrt/internal/tlsdiag"
 )
@@ -33,7 +31,6 @@ type input struct {
 	// Rules is the routing choice an older page still sends with a refresh: ignored.
 	Rules       *string           `json:"rules,omitempty"`
 	RuleSet     string            `json:"rule_set,omitempty"`
-	Query       string            `json:"query,omitempty"`
 	Source      string            `json:"source"`
 	Config      *sub.Source       `json:"config,omitempty"`
 	Preferences *sub.Preferences  `json:"preferences,omitempty"`
@@ -141,8 +138,6 @@ func run(ctx context.Context, store *sub.Store, method string, in input, f sub.F
 	case "url":
 		v, e := store.SourceURL(in.Source)
 		return map[string]string{"url": v}, nil, e
-	case "set_match":
-		return setMatch(store, in)
 	case "profile", "nodes", "groups", "rules":
 		if in.Offset < 0 || in.Limit < 0 || in.Limit > 256 {
 			return nil, nil, errors.New("invalid_page")
@@ -466,45 +461,4 @@ func nonNil[T any](items []T) []T {
 		return []T{}
 	}
 	return items
-}
-
-func setMatch(store *sub.Store, in input) (any, []string, error) {
-	answer := func(ok bool, e error) (any, []string, error) {
-		if e != nil {
-			return nil, nil, e
-		}
-		return map[string]bool{"matched": ok}, nil, nil
-	}
-	var p sub.Profile
-	if in.Source != "" {
-		var e error
-		if p, e = store.Load(in.Source); e != nil {
-			return nil, nil, e
-		}
-	}
-	for _, set := range p.BinarySets {
-		if set.Tag == in.RuleSet {
-			return answer(sub.SetMatch(set, in.Query))
-		}
-	}
-	// The routing template's sets, in the rule set directory once its refresh wrote them.
-	if r, e := sub.ReadRouting(); e == nil {
-		if set, ok := r.Sets[in.RuleSet]; ok {
-			if set.Data, e = os.ReadFile(filepath.Join(sub.RuleSetDir, set.Filename())); e != nil {
-				return nil, nil, errors.New("routing_unavailable")
-			}
-			return answer(sub.SetMatch(set, in.Query))
-		}
-	}
-	// GEOSITE,CN and GEOIP,CN rules, and a local profile's mainland routes, match by the router's
-	// mainland lists; the rules page asks for them by these tags.
-	mainland := map[string]struct{ list, behavior string }{sub.DomesticDomainSet: {cnlist.Domains, "domain"}, sub.DomesticIPSet: {cnlist.Addresses, "ipcidr"}}
-	if m, ok := mainland[in.RuleSet]; ok {
-		data, e := os.ReadFile(cnlist.Path(m.list))
-		if e != nil {
-			return nil, nil, e
-		}
-		return answer(sub.SetMatch(sub.BinarySet{Tag: in.RuleSet, Format: "mrs", Behavior: m.behavior, Data: data}, in.Query))
-	}
-	return answer(sub.InlineSetMatch(p.Rules, in.RuleSet, in.Query))
 }

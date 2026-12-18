@@ -27,9 +27,6 @@ func TestCoreLogLeavesOrdinaryConnectionFailuresToTheRecords(t *testing.T) {
 	if len(conns) != 1 || conns[0].Result != "failed" || conns[0].Source != "192.168.1.23" || conns[0].Outbound != "@global" || conns[0].Rule != "RuleSet,geosite-cn" {
 		t.Fatal("a retried failure should leave one record", conns)
 	}
-	if hits := r.RuleHits(); hits["geosite-cn"].Count != 1 {
-		t.Fatal(hits)
-	}
 	// The core's own outbound being refused is a setup problem, not traffic.
 	_, _ = sink.Write([]byte(`level=warning msg="[TCP] dial DIRECT 192.168.1.23:5000 --> 198.51.100.1:443 error: dial tcp 198.51.100.1:443: connect: permission denied"` + "\n"))
 	if logs := r.Logs(0, 10); len(logs) != 1 || logs[0].Message != "core_outbound_blocked" {
@@ -45,8 +42,8 @@ func TestFailedDialsStayOutWhenRecordingIsOff(t *testing.T) {
 	}
 }
 
-// Traffic on or the close of a connection whose record has been dropped neither brings it back
-// nor counts its rule again; on a kept record traffic updates the counters in place.
+// Traffic on or the close of a connection whose record has been dropped does not bring it back;
+// on a kept record traffic updates the counters in place.
 func TestTrafficUpdatesOnlyKeptRecords(t *testing.T) {
 	r := NewRecords()
 	r.Observe(control.Connection{ID: "long", Destination: "video.example:443", Rule: "RuleSet,Streaming", Created: 1})
@@ -59,9 +56,6 @@ func TestTrafficUpdatesOnlyKeptRecords(t *testing.T) {
 		if c.ID == "long" {
 			t.Fatal("a dropped record came back with its traffic")
 		}
-	}
-	if hits := r.RuleHits(); hits["Streaming"].Count != 1 {
-		t.Fatalf("the rule was counted again: %+v", hits["Streaming"])
 	}
 	r.Observe(control.Connection{ID: "0", Result: "traffic_observed", Upload: 5, Download: 7})
 	for _, c := range r.Connections(0, 100) {
@@ -88,7 +82,7 @@ func TestAPollerAddsOnlyConnectionsNewToTheHistory(t *testing.T) {
 	}
 	end()
 	read := r.fetched
-	r.CoreStarted("") // a reload of the same subscription keeps the rule set hits
+	r.CoreStarted()
 	stale, _ := r.Poller(r.Generation() - 1)
 	stale(control.Connection{ID: "late", Destination: "late.example:443", Created: read + 5})
 	observe, _ = r.Poller(r.Generation())
@@ -99,7 +93,7 @@ func TestAPollerAddsOnlyConnectionsNewToTheHistory(t *testing.T) {
 	for _, c := range r.Connections(0, recordLimit) {
 		ids[c.ID] = c
 	}
-	if _, ok := ids["dropped"]; ok || r.RuleHits()["Streaming"].Count != 1 {
+	if _, ok := ids["dropped"]; ok {
 		t.Fatal("a reload brought back a dropped record")
 	}
 	if _, ok := ids["late"]; ok {

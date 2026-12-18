@@ -1085,7 +1085,7 @@ export default {
 	"清空日志？": "Effacer les journaux ?",
 	"清空连接记录？": "Effacer les connexions ?",
 	"服务、内核和后台任务的日志全部清空，无法找回；已经导出的诊断文件不受影响。": "Tous les journaux du service, du noyau et des tâches d’arrière-plan seront effacés. Cette action est irréversible. Les diagnostics déjà exportés ne sont pas affectés.",
-	"清空活动里的 {n} 条连接记录，规则集的命中次数同时归零，无法找回。": ["{n} connexion d’Activité sera effacée et les compteurs de correspondances des ensembles de règles remis à zéro. Cette action est irréversible.","{n} connexions d’Activité seront effacées et les compteurs de correspondances des ensembles de règles remis à zéro. Cette action est irréversible."],
+	"清空活动里的 {n} 条连接记录，无法找回。": ["{n} connexion d’Activité sera effacée. Cette action est irréversible.","{n} connexions d’Activité seront effacées. Cette action est irréversible."],
 	"清空": "Effacer",
 	"日志的操作": "Actions sur les journaux",
 	"连接记录的操作": "Actions sur les connexions",

@@ -1085,7 +1085,7 @@ export default {
 	"清空日志？": "¿Borrar los registros?",
 	"清空连接记录？": "¿Borrar las conexiones?",
 	"服务、内核和后台任务的日志全部清空，无法找回；已经导出的诊断文件不受影响。": "Se borrarán todos los registros del servicio, del núcleo y de las tareas en segundo plano. Esta acción no se puede deshacer. Los diagnósticos que ya exportaste no se ven afectados.",
-	"清空活动里的 {n} 条连接记录，规则集的命中次数同时归零，无法找回。": ["Se borrará {n} conexión de Actividad y los contadores de coincidencias de los conjuntos de reglas volverán a cero. Esta acción no se puede deshacer.", "Se borrarán {n} conexiones de Actividad y los contadores de coincidencias de los conjuntos de reglas volverán a cero. Esta acción no se puede deshacer."],
+	"清空活动里的 {n} 条连接记录，无法找回。": ["Se borrará {n} conexión de Actividad. Esta acción no se puede deshacer.", "Se borrarán {n} conexiones de Actividad. Esta acción no se puede deshacer."],
 	"清空": "Borrar",
 	"日志的操作": "Acciones de los registros",
 	"连接记录的操作": "Acciones de las conexiones",

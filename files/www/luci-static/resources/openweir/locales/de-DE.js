@@ -1085,7 +1085,7 @@ export default {
 	"清空日志？": "Protokolle leeren?",
 	"清空连接记录？": "Verbindungen leeren?",
 	"服务、内核和后台任务的日志全部清空，无法找回；已经导出的诊断文件不受影响。": "Alle Protokolle von Dienst, Kern und Hintergrundaufgaben werden geleert. Dies lässt sich nicht rückgängig machen. Bereits exportierte Diagnosedateien bleiben unberührt.",
-	"清空活动里的 {n} 条连接记录，规则集的命中次数同时归零，无法找回。": ["{n} Verbindung in „Aktivität“ wird geleert und die Trefferzähler der Regelsätze werden auf null zurückgesetzt. Dies lässt sich nicht rückgängig machen.","{n} Verbindungen in „Aktivität“ werden geleert und die Trefferzähler der Regelsätze werden auf null zurückgesetzt. Dies lässt sich nicht rückgängig machen."],
+	"清空活动里的 {n} 条连接记录，无法找回。": ["{n} Verbindung in „Aktivität“ wird geleert. Dies lässt sich nicht rückgängig machen.","{n} Verbindungen in „Aktivität“ werden geleert. Dies lässt sich nicht rückgängig machen."],
 	"清空": "Leeren",
 	"日志的操作": "Protokoll-Aktionen",
 	"连接记录的操作": "Verbindungs-Aktionen",

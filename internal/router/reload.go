@@ -184,7 +184,7 @@ func (s *System) Reload(ctx context.Context, i Intent) error {
 	if routing != last.routing && client.CloseConnections(ctx) != nil {
 		s.records.Log("core", "warn", "connections_not_reset")
 	}
-	s.records.CoreStarted(i.Source)
+	s.records.CoreStarted()
 	s.restartMonitor(i, n, client)
 	s.mu.Lock()
 	if s.applied != nil {

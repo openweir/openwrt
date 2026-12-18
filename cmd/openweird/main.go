@@ -317,9 +317,6 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			fetch = s.sys.Client().RuleSets
 		}
 		return map[string]any{"sets": s.sizes.read(ctx, fetch)}, nil
-	case "rule_hits":
-		events.Viewed()
-		return events.RuleHits(), nil
 	case "regions":
 		s.setLang(r.Lang)
 		return regionsView(s.exitSpots()), nil
@@ -623,7 +620,7 @@ func (s *app) dispatch(ctx context.Context, method string, r request) (any, erro
 	lane := method
 	switch method {
 	case "subscription_read":
-		if !slices.Contains([]string{"list", "status", "profile", "nodes", "groups", "rules", "agents", "set_match", "node"}, r.Action) {
+		if !slices.Contains([]string{"list", "status", "profile", "nodes", "groups", "rules", "agents", "node"}, r.Action) {
 			return nil, errors.New("unknown read operation")
 		}
 		return child(ctx, bin, arg, body)

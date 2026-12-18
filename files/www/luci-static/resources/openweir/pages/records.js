@@ -574,7 +574,7 @@ export async function records(ui) {
 	const clearAll = () => ui.confirm(
 		logs ? t('清空日志？') : t('清空连接记录？'),
 		logs ? t('服务、内核和后台任务的日志全部清空，无法找回；已经导出的诊断文件不受影响。')
-			: t('清空活动里的 {n} 条连接记录，规则集的命中次数同时归零，无法找回。', { n: entries.length.toLocaleString('en-US') }),
+			: t('清空活动里的 {n} 条连接记录，无法找回。', { n: entries.length.toLocaleString('en-US') }),
 		t('清空'),
 		async () => {
 			await ui.rpc('clear', { page: ui.page });

@@ -1085,7 +1085,7 @@ export default {
 	"清空日志？": "Limpar logs?",
 	"清空连接记录？": "Limpar conexões?",
 	"服务、内核和后台任务的日志全部清空，无法找回；已经导出的诊断文件不受影响。": "Todos os logs do serviço, do núcleo e das tarefas em segundo plano serão apagados. Isso não pode ser desfeito. Os diagnósticos que você já exportou não são afetados.",
-	"清空活动里的 {n} 条连接记录，规则集的命中次数同时归零，无法找回。": ["{n} conexão em Atividade será apagada e as contagens de uso dos conjuntos de regras voltarão a zero. Isso não pode ser desfeito.","{n} conexões em Atividade serão apagadas e as contagens de uso dos conjuntos de regras voltarão a zero. Isso não pode ser desfeito."],
+	"清空活动里的 {n} 条连接记录，无法找回。": ["{n} conexão em Atividade será apagada. Isso não pode ser desfeito.","{n} conexões em Atividade serão apagadas. Isso não pode ser desfeito."],
 	"清空": "Limpar",
 	"日志的操作": "Ações dos logs",
 	"连接记录的操作": "Ações das conexões",

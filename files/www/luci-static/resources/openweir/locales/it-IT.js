@@ -1085,7 +1085,7 @@ export default {
 	"清空日志？": "Cancellare i log?",
 	"清空连接记录？": "Cancellare le connessioni?",
 	"服务、内核和后台任务的日志全部清空，无法找回；已经导出的诊断文件不受影响。": "Tutti i log del servizio, del core e delle attività in background verranno cancellati. Questa azione non può essere annullata. La diagnostica già esportata non viene toccata.",
-	"清空活动里的 {n} 条连接记录，规则集的命中次数同时归零，无法找回。": ["{n} connessione in Attività verrà cancellata e i conteggi delle corrispondenze dei set di regole verranno azzerati. Questa azione non può essere annullata.", "{n} connessioni in Attività verranno cancellate e i conteggi delle corrispondenze dei set di regole verranno azzerati. Questa azione non può essere annullata."],
+	"清空活动里的 {n} 条连接记录，无法找回。": ["{n} connessione in Attività verrà cancellata. Questa azione non può essere annullata.", "{n} connessioni in Attività verranno cancellate. Questa azione non può essere annullata."],
 	"清空": "Cancella",
 	"日志的操作": "Azioni sui log",
 	"连接记录的操作": "Azioni sulle connessioni",

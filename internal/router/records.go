@@ -29,7 +29,6 @@ type Records struct {
 	minTime     int64
 	gen         uint64 // counts the core's starts and stops; a poller of an earlier core records nothing
 	fetched     int64  // when the current core's poller last read a snapshot
-	source      string // the subscription the running core uses
 	recording   bool   // connection records are on; see Policy.RecordConnections
 	failures    uint64 // numbers the records of failed dials, which the core gives no ID
 	mu          sync.Mutex
@@ -37,24 +36,14 @@ type Records struct {
 	connections []control.Connection
 	index       map[string]int
 	pos         int
-	ruleHits    map[string]*RuleHit
 
 	// The connection poll's pace; see pollWait.
 	viewed time.Time     // the last read of the connection records
 	view   chan struct{} // wakes an idle poll for a new reader
 }
 
-// RuleHit counts the connections a rule set matched since the records were last
-// cleared, beyond the recordLimit connections that are kept.
-type RuleHit struct {
-	Count int   `json:"count"`
-	Last  int64 `json:"last"`
-}
-
-const ruleHitLimit = 1024
-
 func NewRecords() *Records {
-	return &Records{index: map[string]int{}, ruleHits: map[string]*RuleHit{}, view: make(chan struct{}, 1)}
+	return &Records{index: map[string]int{}, view: make(chan struct{}, 1)}
 }
 
 // Each connection poll parses the core's full snapshot. It runs every second only while
@@ -101,16 +90,6 @@ func (r *Records) pollWait(ctx context.Context) error {
 	return nil
 }
 
-// RuleHits returns the per-rule-set connection counts.
-func (r *Records) RuleHits() map[string]RuleHit {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make(map[string]RuleHit, len(r.ruleHits))
-	for k, v := range r.ruleHits {
-		out[k] = *v
-	}
-	return out
-}
 func (r *Records) Log(source, level, message string) { r.LogDetail(source, level, message, "") }
 
 // detailVariants is how many entries of one core or DNS reason a minute keeps apart by their
@@ -688,17 +667,6 @@ func (r *Records) Failed(c control.Connection) {
 }
 
 func (r *Records) insertLocked(c control.Connection) {
-	if set, ok := strings.CutPrefix(c.Rule, "RuleSet,"); ok && set != "" {
-		hit := r.ruleHits[set]
-		if hit == nil && len(r.ruleHits) < ruleHitLimit {
-			hit = &RuleHit{}
-			r.ruleHits[set] = hit
-		}
-		if hit != nil {
-			hit.Count++
-			hit.Last = max(hit.Last, c.Created)
-		}
-	}
 	if len(r.connections) < recordLimit {
 		r.index[c.ID] = len(r.connections)
 		r.connections = append(r.connections, c)
@@ -724,16 +692,11 @@ func (r *Records) Connections(offset, limit int) []control.Connection {
 }
 
 // CoreStarted ends the connections the previous core left open; the new core's first snapshot
-// opens again those it still carries. A different subscription also drops the rule set hit
-// counts: its sets are other lists even when a name repeats. The connection history stays.
-func (r *Records) CoreStarted(source string) {
+// opens again those it still carries. The connection history stays.
+func (r *Records) CoreStarted() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.endOpenLocked()
-	if source != r.source {
-		r.ruleHits = map[string]*RuleHit{}
-		r.source = source
-	}
 }
 
 // CoreStopped ends the connections still open: no core reports them any more.
@@ -762,7 +725,6 @@ func (r *Records) Clear(kind string) {
 		r.minTime = time.Now().UnixMilli()
 		r.connections = nil
 		r.index = map[string]int{}
-		r.ruleHits = map[string]*RuleHit{}
 		r.pos = 0
 	}
 }
