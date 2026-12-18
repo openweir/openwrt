@@ -454,7 +454,7 @@ func confirmWindow(ctx context.Context, w confirmation) error {
 	defer t.Stop()
 	var since time.Time
 	var lastFailure error
-	failures := 0
+	failures, healthy := 0, 0
 	for {
 		select {
 		case <-w.exited:
@@ -488,6 +488,7 @@ func confirmWindow(ctx context.Context, w confirmation) error {
 		}
 		if err != nil || beat != nil {
 			since = time.Time{}
+			healthy = 0
 			if failures++; failures >= confirmFailures {
 				return fmt.Errorf("local health: %w", lastFailure)
 			}
@@ -498,7 +499,8 @@ func confirmWindow(ctx context.Context, w confirmation) error {
 				since = now
 				report(since.Add(w.window))
 			}
-			if now.Sub(since) >= w.window {
+			healthy++
+			if w.window == 0 || healthy >= 4 && now.Sub(since) >= w.window {
 				return nil
 			}
 		} else {

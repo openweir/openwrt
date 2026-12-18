@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -255,4 +256,24 @@ func TestInterfacePrefixesUseRouterAddressIncludingDelegatedIPv6(t *testing.T) {
 	if _, e = interfacePrefixes(n); e == nil {
 		t.Fatal("accepted offline LAN")
 	}
+}
+
+func TestSlowProbeCannotReplaceConsecutiveHealthChecks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		checks := 0
+		err := confirmWindow(t.Context(), confirmation{
+			window: confirmPeriod, interval: time.Second, heartbeat: time.Second,
+			beat: func(context.Context) error { return nil },
+			check: func(context.Context) error {
+				checks++
+				if checks == 2 {
+					time.Sleep(confirmPeriod)
+				}
+				return nil
+			},
+		})
+		if err != nil || checks < 4 {
+			t.Fatalf("confirmed after %d checks: %v", checks, err)
+		}
+	})
 }
