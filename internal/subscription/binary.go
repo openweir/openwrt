@@ -158,6 +158,28 @@ func (s *Store) CollectSets(dir string) error {
 		return e
 	}
 	defer unlock(lock)
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		return e
+	}
+	var candidates []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".rule-set-") || strings.HasPrefix(name, ".srs-") {
+			candidates = append(candidates, name)
+			continue
+		}
+		ext := filepath.Ext(name)
+		switch ext {
+		case ".yaml", ".list", ".mrs", ".srs", ".json":
+			if sum, err := hex.DecodeString(strings.TrimSuffix(name, ext)); err == nil && len(sum) == sha256.Size {
+				candidates = append(candidates, name)
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
 	keep := routingSets()
 	if err := s.walk(func(r *record) {
 		if r.Revoked {
@@ -173,33 +195,11 @@ func (s *Store) CollectSets(dir string) error {
 	}); err != nil {
 		return err
 	}
-	entries, e := os.ReadDir(dir)
-	if e != nil {
-		return e
-	}
-	for _, v := range entries {
-		name := v.Name()
-		if keep[name] {
-			continue
-		}
-		if strings.HasPrefix(name, ".rule-set-") || strings.HasPrefix(name, ".srs-") {
+	for _, name := range candidates {
+		if !keep[name] {
 			if e = os.Remove(filepath.Join(dir, name)); e != nil {
 				return e
 			}
-			continue
-		}
-		ext := filepath.Ext(name)
-		switch ext {
-		case ".yaml", ".list", ".mrs", ".srs", ".json": // Includes caches from the previous core.
-		default:
-			continue
-		}
-		sum, err := hex.DecodeString(strings.TrimSuffix(name, ext))
-		if err != nil || len(sum) != sha256.Size {
-			continue
-		}
-		if e = os.Remove(filepath.Join(dir, name)); e != nil {
-			return e
 		}
 	}
 	return atomicfile.SyncDir(dir)
