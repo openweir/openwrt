@@ -92,6 +92,9 @@ func TestScheduledRefreshFollowsTheAutoUpdateSwitch(t *testing.T) {
 		{router.Preferences{UpdateHours: 24, AutoUpdate: &on}, 24 * time.Hour},
 		{router.Preferences{UpdateHours: 6, AutoUpdate: &off}, 0},
 		{router.Preferences{UpdateHours: 6}, 0},
+		{router.Preferences{UpdateHours: -1, AutoUpdate: &on}, 0},
+		{router.Preferences{UpdateHours: 721, AutoUpdate: &on}, 0},
+		{router.Preferences{UpdateHours: 720, AutoUpdate: &on}, 720 * time.Hour},
 	} {
 		if got := refreshInterval(c.prefs); got != c.want {
 			t.Fatalf("%+v: %v, want %v", c.prefs, got, c.want)

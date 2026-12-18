@@ -203,14 +203,18 @@ func transientFailure(code string) bool {
 
 // refreshInterval is how often every subscription updates on its own: never while 订阅自动更新 is off.
 func refreshInterval(p router.Preferences) time.Duration {
-	if p.AutoUpdate == nil || !*p.AutoUpdate {
+	if p.AutoUpdate == nil || !*p.AutoUpdate || p.UpdateHours < 1 || p.UpdateHours > router.MaxUpdateHours {
 		return 0
 	}
 	return time.Duration(p.UpdateHours) * time.Hour
 }
 
+func refreshable(src subscription.Status) bool {
+	return src.Kind != "file" && !src.LoginRequired && !src.Revoked && !src.Suspended
+}
+
 func dueForRefresh(src subscription.Status, now, attempt time.Time, interval time.Duration) bool {
-	if src.Kind == "file" || src.LoginRequired || src.Revoked || src.Suspended || now.Sub(attempt) < 15*time.Minute {
+	if !refreshable(src) || now.Sub(attempt) < 15*time.Minute {
 		return false
 	}
 	// The record's start date also covers manual attempts and daemon restarts. A date after
@@ -286,17 +290,15 @@ func (s *app) schedule(ctx context.Context) {
 				savedLang = now
 			}
 		}
-		var interval time.Duration
-		if periodic {
-			if p, err := router.ReadPreferences(ctx); err == nil {
-				interval = refreshInterval(p)
-			}
-		}
 		list, err := readSchedule()
 		if err != nil && !failedRead {
 			s.sys.Records().Log("subscription", "warn", "subscription unavailable")
 		}
 		failedRead = err != nil
+		var interval time.Duration
+		if periodic && slices.ContainsFunc(list, refreshable) {
+			interval = refreshInterval(router.ReadUpdatePreferences(ctx))
+		}
 		clockJobs := 0
 		for _, src := range list {
 			clock := !now.After(drainUntil) && recoveredClock(src, now)

@@ -39,11 +39,13 @@ type Preferences struct {
 
 var networkName = regexp.MustCompile("^[A-Za-z0-9_]{1,32}$")
 
+const MaxUpdateHours = 720
+
 func (p Preferences) Validate() error {
 	if err := p.Latency.Validate(); err != nil {
 		return err
 	}
-	if p.UpdateHours < 0 || p.UpdateHours > 720 {
+	if p.UpdateHours < 0 || p.UpdateHours > MaxUpdateHours {
 		return errors.New("invalid subscription refresh period")
 	}
 	if p.Method != "tproxy" && p.Method != "tun" {
@@ -152,11 +154,20 @@ func sameList(a, b []string) bool { return a == nil || b == nil || slices.Equal(
 
 // An omitted switch keeps its saved value.
 func sameBit(a, b *bool) bool { return a == nil || b == nil || *a == *b }
-func ReadPreferences(ctx context.Context) (Preferences, error) {
-	p := Preferences{Latency: ReadLatency(ctx), Enabled: uci(ctx, "enabled") == "1", Method: uci(ctx, "method"), DNS: uci(ctx, "dns") == "1", Networks: strings.Fields(uci(ctx, "network"))}
-	p.UpdateHours, _ = strconv.Atoi(uci(ctx, "update_hours"))
+
+func ReadUpdatePreferences(ctx context.Context) Preferences {
+	hours, _ := strconv.Atoi(uci(ctx, "update_hours"))
 	auto := uci(ctx, "auto_update") == "1"
-	p.AutoUpdate = &auto
+	return Preferences{UpdateHours: hours, AutoUpdate: &auto}
+}
+
+func ReadPreferences(ctx context.Context) (Preferences, error) {
+	p := ReadUpdatePreferences(ctx)
+	p.Latency = ReadLatency(ctx)
+	p.Enabled = uci(ctx, "enabled") == "1"
+	p.Method = uci(ctx, "method")
+	p.DNS = uci(ctx, "dns") == "1"
+	p.Networks = strings.Fields(uci(ctx, "network"))
 	failOpen := uci(ctx, "fail_open") != "0"
 	p.FailOpen = &failOpen
 	sorted := uci(ctx, "sort_by_latency") != "0"
