@@ -309,13 +309,6 @@
 .ow .ow-pick > :nth-child(2):not(.ow-region) {
 	visibility: hidden;
 }
-.ow .ow-rule-moves > div {
-	align-items: center;
-}
-.ow .ow-rule-moves dt {
-	display: grid;
-	gap: 1px;
-}
 
 @container (max-width: 859px) {
 	.ow .ow-panel {

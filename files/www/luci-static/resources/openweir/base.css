@@ -149,12 +149,6 @@
 .ow .ow-phone-only {
 	display: none;
 }
-/* Why a control cannot be pressed, shown on a phone where its tooltip is out of reach. */
-.ow .ow-disabled-reason {
-	color: var(--ow-subtle);
-	font-size: 12px;
-	line-height: 18px;
-}
 .ow [hidden] {
 	display: none !important;
 }
@@ -1050,8 +1044,7 @@
 }
 /* The rail and the home page's panels are Liquid Glass, 8 px in from the plugin's edges; on 首页 the
    map runs under them. */
-.ow .ow-rail,
-.ow .ow-glass {
+.ow .ow-rail {
 	border-radius: 18px;
 	background: var(--ow-glass);
 	-webkit-backdrop-filter: blur(20px) saturate(1.6);

@@ -667,9 +667,6 @@
 }
 
 @container (max-width: 650px) {
-	.ow .ow-source-main > .ow-meter {
-		width: 100%;
-	}
 	/* On a phone 全部更新 is its icon, and 添加 drops its arrow; their names stay for screen readers. */
 	.ow .ow-sources-page .ow-page-head button > span {
 		position: absolute;
