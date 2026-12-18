@@ -103,6 +103,13 @@ rpc_call() {
  post "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"call\",\"params\":[\"$writer\",\"openweir\",\"$1\",$2]}" > /tmp/web-result
  [ "$(jsonfilter -i /tmp/web-result -e '@.result[0]')" = 0 ]
 }
+stage=node-credentials
+node_args="{\"action\":\"node\",\"args\":{\"source\":\"package-probes\",\"node\":\"$node\"}}"
+post "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"call\",\"params\":[\"$session\",\"openweir\",\"subscription_read\",$node_args]}" > /tmp/web-result
+[ "$(jsonfilter -i /tmp/web-result -e '@.result[1].error')" = 'Permission denied' ]
+[ -z "$(jsonfilter -i /tmp/web-result -e '@.result[1].data.document')" ]
+rpc_call subscription_read "$node_args"
+[ "$(jsonfilter -i /tmp/web-result -e '@.result[1].data.document.name')" = loopback ]
 rpc_call status '{}'
 [ "$(jsonfilter -i /tmp/web-result -e '@.result[1].saved.source')" = package-probes ]
 [ "$(jsonfilter -i /tmp/web-result -e '@.result[1].saved.enabled')" = false ]

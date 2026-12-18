@@ -865,19 +865,15 @@ func runDaemon() {
 		defer cancel()
 		_, e = call(c, "notify_network", nil)
 	case len(args) == 2 && args[0] == "call":
-		var d []byte
-		d, e = rpcInput(os.Stdin)
-		if e == nil {
-			c, stop := context.WithTimeout(ctx, 30*time.Second)
-			var b []byte
-			b, e = call(c, args[1], d)
-			stop()
-			if errors.Is(e, errRejected) && json.Valid(b) {
-				e = nil
-			}
-			if len(b) > 0 {
-				_, _ = os.Stdout.Write(b)
-			}
+		c, stop := context.WithTimeout(ctx, 30*time.Second)
+		var b []byte
+		b, e = rpcCall(c, args[1], os.Stdin, canReadCredentials, call)
+		stop()
+		if errors.Is(e, errRejected) && json.Valid(b) {
+			e = nil
+		}
+		if len(b) > 0 {
+			_, _ = os.Stdout.Write(b)
 		}
 	default:
 		e = errors.New("expected serve, guard, uninstall, purge, notify-clock, notify-network, notify-source SOURCE or call METHOD")
