@@ -926,31 +926,44 @@ func (s *Store) WalkNodes(visit func(Node)) error {
 	})
 }
 
-func (s *Store) walk(visit func(*record)) error {
+func (s *Store) recordPaths() ([]string, error) {
 	entries, err := os.ReadDir(s.dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, file := range entries {
+		if strings.HasPrefix(file.Name(), "subscription-") && filepath.Ext(file.Name()) == ".json" && file.Type().IsRegular() {
+			paths = append(paths, filepath.Join(s.dir, file.Name()))
+		}
+	}
+	return paths, nil
+}
+
+func (s *Store) listedRecord(path string) (*record, error) {
+	r, err := s.readPath(path)
+	if err != nil || !r.legacy {
+		return r, err
+	}
+	// Re-read under the writer lock. A concurrent refresh may already have migrated it.
+	if err := s.update(r.Source, func(*record) error { return nil }); err != nil {
+		return nil, err
+	}
+	return s.read(r.Source)
+}
+
+func (s *Store) walk(visit func(*record)) error {
+	paths, err := s.recordPaths()
 	if err != nil {
 		return err
 	}
-	for _, file := range entries {
-		if !strings.HasPrefix(file.Name(), "subscription-") || filepath.Ext(file.Name()) != ".json" || !file.Type().IsRegular() {
-			continue
-		}
-		r, err := s.readPath(filepath.Join(s.dir, file.Name()))
+	for _, path := range paths {
+		r, err := s.listedRecord(path)
 		if err != nil {
 			return err
-		}
-		if r.legacy {
-			// Re-read under the writer lock. A concurrent refresh may already have migrated it.
-			if err := s.update(r.Source, func(*record) error { return nil }); err != nil {
-				return err
-			}
-			r, err = s.read(r.Source)
-			if err != nil {
-				return err
-			}
 		}
 		visit(r)
 	}

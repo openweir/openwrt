@@ -245,6 +245,7 @@ func recoveredClock(src subscription.Status, now time.Time) bool {
 func (s *app) schedule(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
+	readSchedule := router.Sources().RefreshSchedule()
 	attempt := map[string]time.Time{}
 	previous := time.Now()
 	// A helper that observed the old clock can still be finishing its RPC
@@ -285,7 +286,7 @@ func (s *app) schedule(ctx context.Context) {
 				interval = refreshInterval(p)
 			}
 		}
-		list, err := router.Sources().List()
+		list, err := readSchedule()
 		if err != nil {
 			continue
 		}

@@ -108,3 +108,66 @@ func TestWalkNodesSkipsInactiveAndUnsupportedNodes(t *testing.T) {
 		t.Fatal("ignored a broken record")
 	}
 }
+
+func TestRefreshScheduleRechecksFilesAndWithdrawal(t *testing.T) {
+	s := OpenStore(t.TempDir())
+	read := s.RefreshSchedule()
+	check := func(n int) Status {
+		t.Helper()
+		v, err := read()
+		if err != nil || len(v) != n {
+			t.Fatal(v, err)
+		}
+		if n == 0 {
+			return Status{}
+		}
+		return v[0]
+	}
+	check(0)
+	src := Source{ID: "plan", Name: "Plan", Kind: "platform", Origin: "https://example.test", UserID: "user", PlanID: 7, Token: "synthetic"}
+	if err := s.configure(src, true); err != nil {
+		t.Fatal(err)
+	}
+	initial := check(1)
+	if check(1).Generation != initial.Generation {
+		t.Fatal("unstable generation")
+	}
+	ticket, err := s.Begin(src.ID)
+	if err != nil || check(1).Generation != ticket.Generation || ticket.Generation == initial.Generation {
+		t.Fatal("stale refresh status", err)
+	}
+	if err := s.markAccount(&src); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+	if err := os.Remove(s.accountPath(&src)); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	if err := os.Remove(s.statusPath(src.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if check(1).Generation == ticket.Generation {
+		t.Fatal("stale missing status")
+	}
+	if _, err := s.Begin(src.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	path := s.path(src.ID)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data[0] = '!'
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read(); err == nil {
+		t.Fatal("cached a damaged record")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+}
