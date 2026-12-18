@@ -99,3 +99,12 @@ func BenchmarkReadRPC(b *testing.B) {
 		})
 	}
 }
+
+func TestStaleSelectionIsRejectedBeforeLoadingTheProfile(t *testing.T) {
+	s := &app{m: router.New(router.Disk{Path: filepath.Join(t.TempDir(), "intent.json")}, nil, router.DefaultTiming), sys: router.NewSystem()}
+	for _, method := range []string{"select_node", "select_region"} {
+		if _, err := s.handle(t.Context(), method, request{Source: "previous"}); err == nil || err.Error() != "source has changed" {
+			t.Fatal(method, err)
+		}
+	}
+}

@@ -114,12 +114,16 @@ type GroupResult struct {
 
 // Choose uses one lane per scope/group (Intent.Scope). The worker always reads the most recent
 // durable choice before dispatching and checks it again before acknowledging.
-func (m *Manager) Choose(source, group, node string) (uint64, error) {
+func (m *Manager) Choose(i Intent, group, node string) (uint64, error) {
+	source := i.Scope()
 	if len(source) == 0 || len(source) > 256 || len(group) == 0 || len(group) > 200 || len(node) == 0 || len(node) > 200 {
 		return 0, errors.New("invalid selection")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.state.Intent.Revision != i.Revision {
+		return 0, ErrRevisionChanged
+	}
 	return m.chooseLocked(source, group, node, "")
 }
 

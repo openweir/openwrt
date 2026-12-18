@@ -483,14 +483,14 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		return map[string]bool{"cancelled": true}, nil
 	case "select_node", "select_region":
 		status := s.m.Status()
+		if (r.Source != "" && r.Source != status.Intent.Source) || (method == "select_region" && r.Source == "") {
+			return nil, errors.New("source has changed")
+		}
 		p, e := router.LoadProfile(status.Intent, router.Sources())
 		if e != nil {
 			return nil, errors.New("source unavailable")
 		}
 		if method == "select_region" {
-			if r.Source == "" || r.Source != status.Intent.Source {
-				return nil, errors.New("source has changed")
-			}
 			id, e := s.m.ChooseRegion(status.Intent, r.Group, r.Region, selectableProfile(ctx, p), s.delays(ctx, p))
 			return revisionTask(id), e
 		}
@@ -512,7 +512,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 				}
 			}
 		}
-		id, e := s.m.Choose(status.Intent.Scope(), r.Group, r.Node)
+		id, e := s.m.Choose(status.Intent, r.Group, r.Node)
 		return revisionTask(id), e
 	case "health_check":
 		if phase, _, _ := s.m.RuntimeState(); phase != "running" {

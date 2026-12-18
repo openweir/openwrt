@@ -296,7 +296,7 @@ func TestStatusReportsTheExitOfTheWayOut(t *testing.T) {
 	mu.Lock()
 	proxyExit = "ip=203.0.113.9\nloc=JP\n"
 	mu.Unlock()
-	if _, err := m.Choose("sub", "group:a", "node:b"); err != nil {
+	if _, err := m.Choose(m.Status().Intent, "group:a", "node:b"); err != nil {
 		t.Fatal(err)
 	}
 	if st := status(); st.Exit != nil {

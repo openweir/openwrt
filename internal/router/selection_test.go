@@ -21,7 +21,7 @@ func TestChoiceRetry(t *testing.T) {
 		}}, time.Second)
 		defer end()
 		synctest.Wait()
-		rev, err := m.Choose("primary", "A", "1")
+		rev, err := m.Choose(m.Status().Intent, "A", "1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,11 +57,11 @@ func TestChoiceRetrySuperseded(t *testing.T) {
 		}}, time.Second)
 		defer end()
 		synctest.Wait()
-		if _, err := m.Choose("primary", "A", "1"); err != nil {
+		if _, err := m.Choose(m.Status().Intent, "A", "1"); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		if _, err := m.Choose("primary", "A", "2"); err != nil {
+		if _, err := m.Choose(m.Status().Intent, "A", "2"); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -84,7 +84,7 @@ func TestChoiceRetryStopsWithCore(t *testing.T) {
 			return errors.New("busy")
 		}}, time.Second)
 		synctest.Wait()
-		if _, err := m.Choose("primary", "A", "1"); err != nil {
+		if _, err := m.Choose(m.Status().Intent, "A", "1"); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -133,4 +133,19 @@ func TestFollowRetriesAndSwitches(t *testing.T) {
 			t.Fatal(g)
 		}
 	})
+}
+
+func TestChoiceRejectsStalePlanEvenWithSameScope(t *testing.T) {
+	i := initial()
+	i.Source = "old"
+	m := New(&fakeStore{i: i}, fakeService{}, DefaultTiming)
+	if _, err := m.Change(nil, func(next *Intent) error { next.Source = "new"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Choose(i, "group", "old-node"); !errors.Is(err, ErrRevisionChanged) {
+		t.Fatal(err)
+	}
+	if got := m.Status().Intent; got.Revision != 1 || len(got.Choices) != 0 {
+		t.Fatal(got)
+	}
 }

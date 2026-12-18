@@ -126,7 +126,7 @@ func TestRegionFollow(t *testing.T) {
 	refresh(map[string]uint64{a: 10, b: 15})
 	check(a, "HK")
 	old := m.Status().Intent
-	if _, e := m.Choose(i.Source, group, b); e != nil {
+	if _, e := m.Choose(m.Status().Intent, group, b); e != nil {
 		t.Fatal(e)
 	}
 	if e := m.FollowRegions(old, p, nil); e != ErrRevisionChanged {

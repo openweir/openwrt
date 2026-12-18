@@ -87,7 +87,7 @@ func TestLateFailoverLosesToManualSelection(t *testing.T) {
 	m.mu.Unlock()
 
 	token, _, _, _ := m.ReviewToken("primary")
-	if _, e := m.Choose("primary", g.Tag, c); e != nil {
+	if _, e := m.Choose(m.Status().Intent, g.Tag, c); e != nil {
 		t.Fatal(e)
 	}
 	m.acceptFailover(context.Background(), f, "primary", g, b, token)
