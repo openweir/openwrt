@@ -317,11 +317,11 @@ func (u *Usage) attribute(c ctFlow) (device netip.Addr, inbound bool) {
 // since the last read to grew. The first read only sets where counting starts. counted is
 // false when the kernel keeps no byte counts (nf_conntrack_acct off).
 func (u *Usage) measure(now time.Time, entries func(visit func(ctFlow)) (bool, error)) (counted bool, err error) {
-	u.pass++
 	u.now = now
 	if counted, err = entries(u.observe); err != nil {
 		return false, err
 	}
+	u.pass++
 	for key, f := range u.flows {
 		if u.pass-f.seen >= usageGrace && now.Sub(f.seenAt) >= usageForget {
 			delete(u.flows, key)
@@ -340,7 +340,8 @@ func (u *Usage) observe(c ctFlow) {
 		}
 		u.flows[c.key] = f
 	}
-	f.seen, f.seenAt = u.pass, u.now
+	// Only complete walks count toward the grace period for missing flows.
+	f.seen, f.seenAt = u.pass+1, u.now
 	if !f.device.IsValid() && f.checked != u.gen {
 		f.checked = u.gen
 		f.device, f.inbound = u.attribute(c)
@@ -621,6 +622,7 @@ const (
 	nlmDumpIntr        = 0x10
 	nlmsgError         = 2
 	nlmsgDone          = 3
+	nlmsgOverrun       = 4
 	nfnlSubsysCT       = 1
 	ipctnlMsgCtNew     = 0
 	ipctnlMsgCtGet     = 1
@@ -656,6 +658,8 @@ func ctBatch(b []byte, h *maphash.Hash, visit func(c ctFlow, counted bool)) (don
 		typ, data := binary.NativeEndian.Uint16(b[4:]), b[16:n]
 		b = b[min((n+3)&^3, len(b)):]
 		switch typ {
+		case nlmsgOverrun:
+			return false, syscall.ENOBUFS
 		case nlmsgDone, nlmsgError:
 			if typ == nlmsgDone && len(data) == 0 {
 				return true, nil
@@ -666,12 +670,15 @@ func ctBatch(b []byte, h *maphash.Hash, visit func(c ctFlow, counted bool)) (don
 			if code := int32(binary.NativeEndian.Uint32(data)); code != 0 {
 				return false, syscall.Errno(-code)
 			}
-			return true, nil
+			if typ == nlmsgDone {
+				return true, nil
+			}
 		case nfnlSubsysCT<<8 | ipctnlMsgCtNew:
 			// A nfgenmsg comes before the attributes.
-			if len(data) >= 4 {
-				visit(parseCTEntry(data[4:], h))
+			if len(data) < 4 {
+				return false, errors.New("truncated netlink message")
 			}
+			visit(parseCTEntry(data[4:], h))
 		}
 	}
 	return false, nil

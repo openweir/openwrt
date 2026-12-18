@@ -398,9 +398,49 @@ func TestConntrackRejectsIncompleteDump(t *testing.T) {
 	code := -int32(syscall.ENOBUFS)
 	interrupted := netlinkMessage(nlmsgDone, nil)
 	binary.NativeEndian.PutUint16(interrupted[6:], 0x12)
-	for _, b := range [][]byte{interrupted, netlinkMessage(nlmsgDone, binary.NativeEndian.AppendUint32(nil, uint32(code))), netlinkMessage(nlmsgError, nil), {1, 2, 3}} {
+	for _, b := range [][]byte{
+		interrupted, netlinkMessage(nlmsgDone, binary.NativeEndian.AppendUint32(nil, uint32(code))),
+		netlinkMessage(nlmsgError, nil), {1, 2, 3},
+		netlinkMessage(nlmsgOverrun, nil), netlinkMessage(nfnlSubsysCT<<8|ipctnlMsgCtNew, nil),
+	} {
 		if done, err := ctBatch(b, &u.hash, nil); err == nil || done {
 			t.Errorf("accepted incomplete dump %x", b)
 		}
+	}
+}
+
+func TestInterruptedWalkDoesNotAgeMissingFlows(t *testing.T) {
+	now := time.Now()
+	u := testUsage(now)
+	sample := func(up uint64) string {
+		return flowLine("tcp", "192.168.1.20", "93.184.216.34", 50000, 443, up, "93.184.216.34", "192.168.1.20", 0)
+	}
+	read(t, u, now, sample(1000))
+	for range usageGrace {
+		_, err := u.measure(now.Add(time.Minute), func(func(ctFlow)) (bool, error) {
+			return false, syscall.EINTR
+		})
+		if !errors.Is(err, syscall.EINTR) {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(usageForget)
+	read(t, u, now)
+	read(t, u, now, sample(1010))
+	if got := today(u, now, time.Hour)[phone].Up; got != 10 {
+		t.Fatalf("counted %d bytes after interruptions, want 10", got)
+	}
+}
+
+func TestConntrackAcknowledgementDoesNotEndDump(t *testing.T) {
+	u := NewUsage()
+	ack := netlinkMessage(nlmsgError, make([]byte, 4))
+	if done, err := ctBatch(ack, &u.hash, nil); done || err != nil {
+		t.Fatal("acknowledgement ended dump", done, err)
+	}
+	interrupted := netlinkMessage(nlmsgDone, nil)
+	binary.NativeEndian.PutUint16(interrupted[6:], nlmDumpIntr)
+	if done, err := ctBatch(append(ack, interrupted...), &u.hash, nil); done || !errors.Is(err, syscall.EINTR) {
+		t.Fatal("ignored interruption after acknowledgement", done, err)
 	}
 }

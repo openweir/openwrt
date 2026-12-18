@@ -42,9 +42,12 @@ func dumpConntrack(h *maphash.Hash, started func(), visit func(ctFlow)) (counted
 	}
 	buf := make([]byte, 64<<10)
 	for {
-		n, _, err := unix.Recvfrom(fd, buf, 0)
+		n, _, flags, _, err := unix.Recvmsg(fd, buf, nil, 0)
 		if err == unix.EINTR {
 			continue
+		}
+		if err == nil && flags&unix.MSG_TRUNC != 0 {
+			return false, unix.ENOBUFS
 		}
 		if err == nil {
 			var done bool
