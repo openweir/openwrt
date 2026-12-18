@@ -80,7 +80,7 @@ func TestStartupSnapshotDetectsSameSizePreservedTimeEdit(t *testing.T) {
 	}
 }
 
-func (s *Store) raw(id string) (*record, error) { return s.decode(s.path(id)) }
+func (s *Store) raw(id string) (*record, error) { return s.decode(s.path(id), fullRecord) }
 
 func TestWalkNodesSkipsInactiveAndUnsupportedNodes(t *testing.T) {
 	store := OpenStore(t.TempDir())
@@ -170,4 +170,37 @@ func TestRefreshScheduleRechecksFilesAndWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0)
+}
+
+func TestCurrentReadValidatesRollbackIdentityAndHashesItsContent(t *testing.T) {
+	s := OpenStore(t.TempDir())
+	if err := s.update("feed", func(r *record) error {
+		r.Current = &Profile{SchemaVersion: SchemaVersion, Source: "feed", Title: "current"}
+		r.Previous = &Profile{SchemaVersion: SchemaVersion, Source: "feed", Title: "rollback"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reader := s.SnapshotReader()
+	if p, err := reader.Load("feed"); err != nil || p.Title != "current" || !reader.Unchanged() {
+		t.Fatal(p, err)
+	}
+	if err := s.update("feed", func(r *record) error {
+		if r.Previous.Title != "rollback" {
+			t.Fatal("lost rollback")
+		}
+		r.Previous.Title = "modified"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reader.Unchanged() {
+		t.Fatal("missed a rollback-only change")
+	}
+	if err := s.update("feed", func(r *record) error { r.Previous.Source = "other"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Load("feed"); err == nil {
+		t.Fatal("accepted another source's rollback")
+	}
 }

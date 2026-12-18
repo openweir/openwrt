@@ -272,7 +272,14 @@ func openRecordFile(path string) (*os.File, error) {
 	return f, nil
 }
 
-func (s *Store) decode(path string) (*record, error) {
+type recordRead int
+
+const (
+	fullRecord recordRead = iota
+	currentOnly
+)
+
+func (s *Store) decode(path string, mode recordRead) (*record, error) {
 	f, e := openRecordFile(path)
 	if e != nil {
 		return nil, e
@@ -282,7 +289,24 @@ func (s *Store) decode(path string) (*record, error) {
 	d := json.NewDecoder(io.TeeReader(io.LimitReader(f, maxRecord+1), sum))
 	d.UseNumber()
 	var r record
-	if d.Decode(&r) != nil || d.Decode(new(any)) != io.EOF || (r.SchemaVersion != SchemaVersion && r.SchemaVersion != 1) || !sourceIDValid(r.Source) || s.path(r.Source) != path || r.Epoch == 0 {
+	if mode == currentOnly {
+		// Hash and validate the whole document, but only materialize the live profile.
+		var view struct {
+			*record
+			Previous *struct {
+				SchemaVersion int    `json:"schema_version"`
+				Source        string `json:"source"`
+			} `json:"previous"`
+		}
+		view.record = &r
+		e = d.Decode(&view)
+		if p := view.Previous; p != nil {
+			r.Previous = &Profile{SchemaVersion: p.SchemaVersion, Source: p.Source}
+		}
+	} else {
+		e = d.Decode(&r)
+	}
+	if e != nil || d.Decode(new(any)) != io.EOF || (r.SchemaVersion != SchemaVersion && r.SchemaVersion != 1) || !sourceIDValid(r.Source) || s.path(r.Source) != path || r.Epoch == 0 {
 		return nil, errors.New("invalid subscription state")
 	}
 	r.disk.generation, r.disk.digest = r.Generation, sum.Sum(nil)
@@ -303,7 +327,7 @@ func (s *Store) decode(path string) (*record, error) {
 			return nil, errors.New("invalid subscription snapshot")
 		}
 	}
-	if !r.legacy {
+	if !r.legacy && mode == fullRecord {
 		s.readStatus(&r)
 	}
 	return &r, nil
@@ -465,7 +489,7 @@ func (s *Store) commit(ctx context.Context, t Ticket, c Candidate, recheck func(
 	})
 }
 func (s *Store) Load(id string) (Profile, error) {
-	return currentProfile(s.read(id))
+	return currentProfile(s.readPath(s.path(id), currentOnly))
 }
 
 func currentProfile(r *record, e error) (Profile, error) {
@@ -944,7 +968,7 @@ func (s *Store) recordPaths() ([]string, error) {
 }
 
 func (s *Store) listedRecord(path string) (*record, error) {
-	r, err := s.readPath(path)
+	r, err := s.readPath(path, fullRecord)
 	if err != nil || !r.legacy {
 		return r, err
 	}
@@ -1104,11 +1128,11 @@ func (s *Store) revokeMissing(c *Source, keep map[string]bool, changed *[]string
 }
 
 func (s *Store) read(id string) (*record, error) {
-	return s.readPath(s.path(id))
+	return s.readPath(s.path(id), fullRecord)
 }
 
-func (s *Store) readPath(path string) (*record, error) {
-	r, e := s.decode(path)
+func (s *Store) readPath(path string, mode recordRead) (*record, error) {
+	r, e := s.decode(path, mode)
 	if e != nil {
 		return nil, e
 	}

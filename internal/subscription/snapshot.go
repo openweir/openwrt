@@ -23,7 +23,7 @@ type SnapshotReader struct {
 func (s *Store) SnapshotReader() *SnapshotReader { return &SnapshotReader{store: s} }
 
 func (s *SnapshotReader) Load(id string) (Profile, error) {
-	r, err := s.store.read(id)
+	r, err := s.store.readPath(s.store.path(id), currentOnly)
 	profile, err := currentProfile(r, err)
 	if err == nil {
 		s.files = append(s.files, sourceSnapshot{s.store.path(id), s.store.withdrawalPath(r), r.disk.digest})
