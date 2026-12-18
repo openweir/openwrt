@@ -135,11 +135,12 @@ EOF
 }
 # Sets reload_dns=1 when dnsmasq has to load its settings again.
 dhcp_restore() {
- before=$(state_uci -X show dhcp) || return 0
+ before=$(state_uci -X show dhcp) || { [ ! -e "$state/dns" ] && return 0; return 1; }
  for sec in $(printf '%s\n' "$before" | sed -n 's/^dhcp\.\([A-Za-z0-9_]*\)=dnsmasq$/\1/p'); do
   state_uci revert "dhcp.$sec.cachesize" && state_uci revert "dhcp.$sec.server" || return 1
  done
- [ "$before" = "$(state_uci -X show dhcp)" ] || reload_dns=1
+ after=$(state_uci -X show dhcp) || return 1
+ [ "$before" = "$after" ] || reload_dns=1
  legacy_restore
 }
 # Older versions kept the originals in /etc/config next to the changed values, committed from
@@ -174,7 +175,7 @@ dns_restore() {
   # puts them back.
   reload_dns=0
   for f in /tmp/dnsmasq.d/$dnsfile /tmp/dnsmasq.*.d/$dnsfile; do
-   if [ -f "$f" ] && grep -Fqx '# OpenWeir managed upstream' "$f"; then rm -f "$f"; reload_dns=1; fi
+   if [ -f "$f" ] && grep -Fqx '# OpenWeir managed upstream' "$f"; then rm -f "$f" || return 1; reload_dns=1; fi
   done
   dhcp_restore || return 1
   [ "$reload_dns" = 0 ] || /etc/init.d/dnsmasq restart || return 1
@@ -187,7 +188,7 @@ dns_restore() {
   file="$dir/$dnsfile"
   if [ -f "$file" ]; then
    grep -Fqx '# OpenWeir managed upstream' "$file" || return 1
-   rm -f "$file"
+   rm -f "$file" || return 1
   fi
  done <"$state/dns"
  /etc/init.d/dnsmasq restart || return 1
@@ -328,16 +329,22 @@ clean_routes() {
  family=$1
  [ -e "$state/route$family" ] || return 0
  # Only delete a route with our table number, protocol and nexthop.
- if ip -N "-$family" rule show | grep -Eq '^21998:.*fwmark 0x4f57/0xffff.*lookup 21998 proto 199([[:space:]]|$)' ; then
+ rules=$(ip -N "-$family" rule show) || return 1
+ if printf '%s\n' "$rules" | grep -Eq '^21998:.*fwmark 0x4f57/0xffff.*lookup 21998 proto 199([[:space:]]|$)' ; then
   ip "-$family" rule del pref "$table" fwmark "$mark/0xffff" table "$table" protocol "$proto" || return 1
  fi
- routes=$(ip "-$family" route show table "$table" proto "$proto" 2>/dev/null || :)
+ if ! routes=$(ip "-$family" route show table "$table" proto "$proto" 2>/dev/null); then
+  # The last route may already have gone with the TUN device.
+  routes=$(ip -N "-$family" route show table all proto "$proto") || return 1
+  if printf '%s\n' "$routes" | grep -Eq " table $table( |$)"; then return 1; fi
+  routes=
+ fi
  if printf '%s\n' "$routes" | grep -Eq '^prohibit default '; then
   ip "-$family" route del prohibit default metric 32760 table "$table" proto "$proto" || return 1
  fi
  if printf '%s\n' "$routes" | grep -Eq '^(local )?default dev '; then
-  case "$(cat "$state/route$family")" in tun) ip "-$family" route del default dev owtun0 table "$table" proto "$proto" ;;
-   tproxy) ip "-$family" route del local default dev lo table "$table" proto "$proto" ;; *) return 1 ;; esac
+  case "$(cat "$state/route$family")" in tun) ip "-$family" route del default dev owtun0 table "$table" proto "$proto" || return 1 ;;
+   tproxy) ip "-$family" route del local default dev lo table "$table" proto "$proto" || return 1 ;; *) return 1 ;; esac
  fi
  rm -f "$state/route$family"
 }
