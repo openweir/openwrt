@@ -1,5 +1,3 @@
-// The plugin's French (fr-FR), keyed by its Chinese (i18n.js); a context and | before the Chinese
-// keys a tc().
 export default {
 	"服": "F",
 	"页面已切换": "La page a changé",

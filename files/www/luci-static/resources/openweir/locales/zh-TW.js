@@ -1,5 +1,3 @@
-// The plugin's Traditional Chinese as written in Taiwan (zh-TW), keyed by its Chinese (i18n.js); a context and | before the Chinese
-// keys a tc().
 export default {
 	"服": "服",
 	"页面已切换": "頁面已切換",

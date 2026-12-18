@@ -4,18 +4,13 @@ import { write, sourceURL, importSource, importLater, ids } from './sources.js';
 
 const FORMAT = 'openweir-backup';
 const VERSION = 1;
-// What of the network settings a backup carries; the LAN networks and the capture method stay the router's.
 const settingKeys = ['dns', 'dns_domestic', 'dns_foreign', 'region_bypass', 'fail_open', 'sort_by_latency', 'auto_update', 'update_hours', 'enabled'];
 const policyKeys = ['default_direct', 'auto_failover', 'record_connections', 'devices', 'plan_id', 'plans', 'layout', 'override', 'overrides'];
-// What an older release's backup held of its plans, beside them.
 const legacyKeys = ['routing', 'plan_name', 'rules', 'groups', 'hidden_regions', 'exits', 'mesh'];
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
 const legacy = (p) => !(p?.layout >= 2);
-// The plans a policy holds, the default one among them.
 const plansOf = (p) => (legacy(p) ? 1 + (p?.plans?.length || 0) : 1 + (p.plans || []).filter((x) => x.id !== 'default').length);
 
-// The backup itself: the plugin's settings, the subscriptions without an account (links and pasted
-// nodes), the plans and the overrides. Sign-ins, network keys and the WARP device stay on the router.
 async function gather(ui) {
 	const [prefs, status] = await Promise.all([ui.rpc('network_preferences'), ui.rpc('status')]);
 	const subscriptions = [];
@@ -56,7 +51,6 @@ export function backupDialog(ui) {
 		ui.foot(ui.button(t('取消'), () => d.close()), go)));
 }
 
-// What a file holds, or why it is not a backup the router can use.
 function readBackup(text, size) {
 	if (size > 8 << 20) return { error: t('文件太大，备份不超过 8 MB') };
 	let data;
@@ -67,8 +61,6 @@ function readBackup(text, size) {
 	}
 	if (data?.format !== FORMAT || typeof data.version !== 'number') return { error: t('这不是 OpenWeir 的备份文件') };
 	if (data.version > VERSION) return { error: t('这份备份来自更新版本的插件，先更新插件再恢复') };
-	// A backup from before 订阅自动更新 was one switch: it starts on when one of the backup's
-	// subscriptions updated on its own.
 	if (data.settings && data.settings.auto_update === undefined)
 		data.settings.auto_update = data.settings.update_hours > 0 && (data.subscriptions || []).some((x) => x.kind === 'external' && !x.manual);
 	return { data };
@@ -141,13 +133,11 @@ export function restoreDialog(ui) {
 	input.click();
 }
 
-// Merging keeps both sides, the newer one where both changed a record; replacing takes the backup's.
 async function apply(ui, backup, mode) {
 	const status = await ui.rpc('status');
 	const newer = Date.parse(backup.created_at) > (status.saved?.saved_at || 0);
 	const before = status.saved?.policy || {};
 	let theirs = backup.policy || {};
-	// An older release's backup: the router moves its plans into whole ones first, beside its own.
 	if (legacy(theirs)) {
 		await ui.savePolicy(() => pick(theirs, [...policyKeys, ...legacyKeys]));
 		theirs = (await ui.rpc('status')).saved?.policy || {};
@@ -182,8 +172,6 @@ async function apply(ui, backup, mode) {
 		const key = x.kind === 'external' ? x.url : x.links;
 		if (urls.has(key)) added.push({ id: urls.get(key).source, old: x.id, kept: true });
 	}
-	// The backup names its subscriptions by the ids they had where it was made: its overrides and
-	// groups follow them to the ids they have here.
 	const ids2 = new Map(added.filter((a) => a.old && a.old !== a.id).map((a) => [a.old, a.id]));
 	if (ids2.size)
 		await ui.savePolicy((now) => {
@@ -194,7 +182,6 @@ async function apply(ui, backup, mode) {
 			return out;
 		});
 	const fresh = added.filter((a) => !a.kept);
-	// The one in use must be there before the rest download in the background.
 	const current = status.saved?.source;
 	const kept = mode !== 'replace' || added.some((a) => a.kept && a.id === current);
 	if (fresh.length && (!kept || !current)) {
@@ -209,12 +196,10 @@ async function apply(ui, backup, mode) {
 function mergePolicy(now, theirs, newer) {
 	const out = { ...now };
 	if (newer) for (const k of ['default_direct', 'auto_failover', 'record_connections']) if (k in theirs) out[k] = theirs[k];
-	// Plans by id: the router's own, unless the backup is newer.
 	const mine = new Map((now.plans || []).map((x) => [x.id, x]));
 	for (const x of theirs.plans || []) if (x.id && (!mine.has(x.id) || newer)) mine.set(x.id, x);
 	out.plans = [...mine.values()];
 	if (!out.plans.length) delete out.plans;
-	// Devices by address, overrides by subscription.
 	const devices = new Map((now.devices || []).map((d) => [d.address, d]));
 	for (const d of theirs.devices || []) if (!devices.has(d.address) || newer) devices.set(d.address, d);
 	if (devices.size) out.devices = [...devices.values()];
@@ -225,7 +210,6 @@ function mergePolicy(now, theirs, newer) {
 	return out;
 }
 
-// 诊断信息 › 导出…: codes, counts and settings, never names, links, servers or notice details.
 export async function exportDiagnostics(ui) {
 	const [status, kernel, env, logs] = await Promise.all([
 		ui.rpc('status'),

@@ -1,5 +1,3 @@
-/* The plugin's look, the same as the OpenWeir clients: tokens, base elements and shared components.
-   It draws no page of its own: LuCI's theme shows through, and its light or dark sets the tokens. */
 .ow {
 	--ow-base: #fff;
 	--ow-recessed: rgb(0 0 0 / 0.04);
@@ -59,7 +57,6 @@
 	--ow-tile-pink: #ff2d55;
 	--ow-tile-purple: #af52de;
 	--ow-top: 48px;
-	/* What LuCI's header and footer leave of the screen, which app.js measures. */
 	--ow-height: calc(100vh - var(--ow-top));
 	--ow-icon-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z M12 11v5 M12 8h.01'/%3E%3C/svg%3E");
 	--ow-icon-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4l9 16H3z M12 10v4 M12 17h.01'/%3E%3C/svg%3E");
@@ -136,8 +133,6 @@
 	--ow-glow-opacity: 1;
 	color-scheme: dark;
 }
-
-/* LuCI themes style bare elements; inside the plugin they read as the plugin's own. */
 .ow *,
 .ow *::before,
 .ow *::after {
@@ -207,10 +202,6 @@
 	flex: none;
 	display: block;
 }
-
-/* ---- Buttons ---------------------------------------------------------------------------------
-   Secondary by default; primary (brand) for the one main action; destructive (red) only inside a
-   confirmation; red text for a quiet removal; a link for light actions in a card's corner. */
 .ow button {
 	box-sizing: border-box;
 	appearance: none;
@@ -259,7 +250,6 @@
 .ow button.ow-quiet-danger {
 	color: var(--ow-danger-text);
 }
-/* A link that leaves for the provider's site, drawn as a button with ↗. */
 .ow a.ow-button {
 	display: inline-flex;
 	align-items: center;
@@ -341,7 +331,6 @@
 .ow button[aria-busy='true'] {
 	cursor: default;
 }
-/* A button that cannot be pressed now, its action running or another one's holding it, fades. */
 .ow button:disabled,
 .ow button:is([aria-busy='true'], [aria-disabled='true']):not(.ow-map-action, .ow-menu > button, .ow-segment > button, .ow-switch),
 .ow dialog:has(.ow-modal-foot [aria-busy='true']) :is(.ow-modal-foot, .ow-modal-head) button {
@@ -359,12 +348,10 @@
 .ow button.ow-link:disabled {
 	text-decoration: none;
 }
-/* Fields show focus with their own inset ring; everything else takes an outline. */
 .ow :is(button, a, summary, [tabindex]:not(input, select, textarea), input[type='checkbox'], input[type='radio']):focus-visible {
 	outline: 2px solid var(--ow-focus);
 	outline-offset: 2px;
 }
-/* A button busy with its own action spins in place of its icon. */
 .ow button:is([aria-busy='true'], [data-working]):not(.ow-more, .ow-switch, .ow-link, .ow-text, .ow-map-action, .ow-segment > button, .ow-menu > button)::before,
 .ow .ow-spinner {
 	content: '';
@@ -388,7 +375,6 @@
 	height: 12px;
 	border-width: 1.5px;
 }
-/* Spinning, a busy button's icon steps aside. */
 .ow button[aria-busy='true']:not(.ow-more, .ow-switch, .ow-link, .ow-text, .ow-map-action, .ow-segment > button, .ow-menu > button) > .ow-icon {
 	display: none;
 }
@@ -397,8 +383,6 @@
 		transform: rotate(360deg);
 	}
 }
-
-/* ---- Segmented control: the chosen option rises out of a recessed track -------------------- */
 .ow .ow-segment {
 	display: inline-flex;
 	align-items: center;
@@ -457,9 +441,6 @@
 	flex: 1 1 0;
 	min-width: 0;
 }
-
-/* ---- Badges and tags -------------------------------------------------------------------------
-   Status reads as an outlined badge with a dot; information and a plain label are filled. */
 .ow .ow-badge {
 	display: inline-flex;
 	align-items: center;
@@ -543,8 +524,6 @@
 .ow .ow-dot.bad {
 	background: var(--ow-danger);
 }
-
-/* A latency in its colour: green under 100 ms, orange up to 300 ms, red slower or without an answer. */
 .ow .ow-latency {
 	display: inline-flex;
 	align-items: center;
@@ -566,7 +545,6 @@
 .ow .ow-latency.ow-muted {
 	color: var(--ow-subtle);
 }
-/* A node's region: its code in a small block. */
 .ow .ow-region {
 	display: inline-grid;
 	place-items: center;
@@ -582,7 +560,6 @@
 	line-height: 20px;
 	letter-spacing: 0.02em;
 }
-/* A round 18 px flag over its two letters, which show until it loads. */
 .ow .ow-flag {
 	position: relative;
 	display: inline-grid;
@@ -615,8 +592,6 @@
 .ow .ow-flag.is-loaded > span {
 	visibility: hidden;
 }
-
-/* ---- Switch: a round knob on a pill, blue when on --------------------------------------------- */
 .ow button.ow-switch {
 	position: relative;
 	flex: none;
@@ -649,7 +624,6 @@
 .ow button.ow-switch[aria-checked='true']::before {
 	left: 19px;
 }
-/* The smaller switch a menu item carries, as 自动更新 in a subscription's ⋯. */
 .ow .ow-menu-switch {
 	position: relative;
 	flex: none;
@@ -676,8 +650,6 @@
 .ow .ow-menu-switch[aria-checked='true']::before {
 	left: 14px;
 }
-
-/* ---- Fields: recessed boxes, a blue ring when focused, a red one when wrong ------------------ */
 .ow input:where(:not([type='checkbox'], [type='radio'], [type='file'], .ow-search > input)),
 .ow select,
 .ow textarea {
@@ -722,7 +694,6 @@
 	background-repeat: no-repeat;
 	cursor: pointer;
 }
-/* A search field: the icon, then the text, in one recessed box. */
 .ow .ow-search {
 	flex: 1 1 auto;
 	display: flex;
@@ -817,7 +788,6 @@
 	-webkit-appearance: none;
 	margin: 0;
 }
-/* A field: its label on the left, level with the control, and a form's controls in one column. */
 .ow .ow-field {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
@@ -840,7 +810,6 @@
 	line-height: 20px;
 	overflow-wrap: anywhere;
 }
-/* A field holding a list to pick from keeps its label over it. */
 .ow .ow-field.ow-stacked {
 	grid-template-columns: minmax(0, 1fr);
 }
@@ -871,7 +840,6 @@
 	font-size: 12px;
 	line-height: 18px;
 }
-/* A checkbox field reads as one line: the box, then its label. */
 .ow .ow-check {
 	display: inline-flex;
 	align-items: center;
@@ -880,8 +848,6 @@
 	line-height: 21px;
 	cursor: pointer;
 }
-
-/* ---- Layout helpers -------------------------------------------------------------------------- */
 .ow .ow-row,
 .ow .ow-actions,
 .ow .ow-toolbar {
@@ -910,8 +876,6 @@
 .ow .ow-spacer {
 	flex: 1;
 }
-
-/* ---- Cards ----------------------------------------------------------------------------------- */
 .ow .ow-card {
 	display: flex;
 	flex-direction: column;
@@ -923,7 +887,6 @@
 	background: var(--ow-base);
 	box-shadow: var(--ow-card-shadow);
 }
-/* A setting: its title and note on the left, the control on the right. */
 .ow .ow-kv {
 	display: flex;
 	align-items: center;
@@ -978,7 +941,6 @@
 	font-weight: 600;
 	line-height: 1;
 }
-/* A provider's logo, drawn bare; its initial on a square while there is none. */
 .ow .ow-avatar.ow-provider-logo {
 	border-radius: 10px;
 	font-weight: 700;
@@ -1032,18 +994,12 @@
 .ow .ow-skeleton > i:nth-child(4) {
 	width: 60%;
 }
-
-/* ---- Frame: the rail of pages on the left, the page beside it ------------------------------------
-   Like the macOS client: a narrow rail, each page an icon over a short label, settings at its foot.
-   The frame fills the screen between LuCI's header and footer, and the page scrolls inside it. */
 .ow .ow-frame {
 	position: relative;
 	display: grid;
 	grid-template-columns: 88px minmax(0, 1fr);
 	height: var(--ow-height);
 }
-/* The rail and the home page's panels are Liquid Glass, 8 px in from the plugin's edges; on 首页 the
-   map runs under them. */
 .ow .ow-rail {
 	border-radius: 18px;
 	background: var(--ow-glass);
@@ -1061,7 +1017,6 @@
 	z-index: 1;
 	grid-area: 1 / 1 / 2 / 2;
 }
-/* Bootstrap keeps the window's scrollbar with nothing to scroll; the frame fits the window. */
 body:has(.ow-frame) {
 	overflow-y: auto;
 }
@@ -1114,9 +1069,6 @@ body:has(.ow-frame) {
 	overflow-wrap: anywhere;
 	text-decoration: none;
 }
-/* Chinese and Korean names are two or three characters; the rest run longer and take a smaller size.
-   One still too wide breaks onto a second line instead of leaving the rail. A phone's pills size to
-   their names. */
 @container (min-width: 651px) {
 	.ow:not(:lang(zh), :lang(ko)) .ow-rail-items > a {
 		width: 72px;
@@ -1169,7 +1121,6 @@ body:has(.ow-frame) {
 	overflow-y: auto;
 	padding: 24px 32px 32px;
 }
-/* The home page lays its panel against the rail, without the page's margins. */
 .ow .ow-page.ow-flush {
 	padding: 0;
 	gap: 0;
@@ -1177,7 +1128,6 @@ body:has(.ow-frame) {
 .ow .ow-page.ow-flush > .ow-alert {
 	margin: 16px 24px 0;
 }
-/* A page's head: its title and a short note on the left, its actions on the right. */
 .ow .ow-page-head {
 	display: flex;
 	align-items: center;
@@ -1223,9 +1173,6 @@ body:has(.ow-frame) {
 		justify-self: start;
 	}
 }
-
-/* ---- Banners: the page's alert under the head, a dialog's warning at its top, the home page's
-   problem under the state -------------------------------------------------------------------------- */
 .ow .ow-banner,
 .ow .ow-alert,
 .ow .ow-modal-status,
@@ -1289,7 +1236,6 @@ body:has(.ow-frame) {
 .ow .ow-map-problem[data-tone]::before {
 	margin-right: 0;
 }
-/* A banner's button is an ordinary secondary one, not in the banner's colour. */
 .ow :is(.ow-banner, .ow-alert, .ow-modal-status, .ow-map-problem) button:not(.ow-link) {
 	height: 28px;
 	margin-left: auto;
@@ -1301,8 +1247,6 @@ body:has(.ow-frame) {
 	font-size: 12px;
 	font-weight: 500;
 }
-
-/* ---- Empty state: an icon in a recessed square, a title, a line, then the way on ------------- */
 .ow .ow-empty-state {
 	display: flex;
 	flex-direction: column;
@@ -1365,8 +1309,6 @@ body:has(.ow-frame) {
 	font-size: 13px;
 	grid-column: 1 / -1;
 }
-
-/* ---- Loading: another page shows a moving bar over the last one, or a spinner the first time -- */
 .ow .ow-loading-bar {
 	display: none;
 }
@@ -1401,8 +1343,6 @@ body:has(.ow-frame) {
 		background-position: 167% 0;
 	}
 }
-
-/* ---- Toast: a short outcome, bottom right --------------------------------------------------- */
 .ow .ow-toasts {
 	position: fixed;
 	right: 16px;
@@ -1477,10 +1417,6 @@ body:has(.ow-frame) {
 		transform: translateY(8px);
 	}
 }
-
-/* ---- Dialogs: three widths, a fixed head and foot, the body scrolls between ---------------------
-   400 for a question, 480 for a form, 600 for a list or a flow of steps. The foot is 取消 and one
-   main button on the right, a secondary action as text on the left. On a phone it is a sheet. */
 .ow dialog.ow-modal {
 	position: fixed;
 	inset: 0;
@@ -1551,7 +1487,6 @@ body:has(.ow-frame) {
 	font-size: 14px;
 	line-height: 21px;
 }
-/* A question asked in place of a dialog reads as its body, below the title. */
 .ow .ow-modal[data-asking] .ow-modal-head > div {
 	gap: 16px;
 }
@@ -1560,7 +1495,6 @@ body:has(.ow-frame) {
 	font-size: 14px;
 	line-height: 21px;
 }
-/* A flow's place: a bar a step, then 第 n 步，共 m 步 · its name. */
 .ow .ow-steps {
 	display: flex;
 	align-items: center;
@@ -1616,7 +1550,6 @@ body:has(.ow-frame) {
 	background: var(--ow-tint);
 	color: var(--ow-text);
 }
-/* The foot stays in view while a long body scrolls under it. */
 .ow .ow-modal-foot {
 	position: sticky;
 	bottom: -20px;
@@ -1683,7 +1616,6 @@ body:has(.ow-frame) {
 .ow .ow-picker > label > small {
 	margin-left: auto;
 }
-/* What a question changes: a short list of rows, each its subject on the left and the change on the right. */
 .ow .ow-facts {
 	display: flex;
 	flex-direction: column;
@@ -1764,12 +1696,6 @@ body:has(.ow-frame) {
 	text-align: end;
 	overflow-wrap: anywhere;
 }
-
-/* ---- Inline feedback -------------------------------------------------------------------------
-   A line under the row, card or control whose action it reports (dom.js feedback()), in place of
-   the alert at the top of the page. Empty, it is hidden only visually, so screen readers keep the
-   live region and announce what is written into it, and it takes no room: not even a flex or grid
-   gap. The tone is named by an icon as well as a colour, and the words say what happened. */
 .ow .ow-feedback {
 	margin: 0;
 	font-size: 13px;
@@ -1790,7 +1716,6 @@ body:has(.ow-frame) {
 .ow .ow-feedback:not(:empty) {
 	width: 100%;
 }
-/* Words only screen readers read, such as a column head over buttons that say what they do. */
 .ow .ow-sr {
 	position: absolute;
 	width: 1px;
@@ -1832,9 +1757,6 @@ body:has(.ow-frame) {
 .ow .ow-warn-text {
 	color: var(--ow-warning-text);
 }
-
-/* ---- Menus: the ⋯ of a row, the ▾ of a button --------------------------------------------------
-   What is rare or removes something waits in a menu; removing sits last, in red, after a line. */
 .ow button.ow-more {
 	width: 28px;
 	height: 28px;
@@ -1886,7 +1808,6 @@ body:has(.ow-frame) {
 .ow .ow-menu > button > .ow-icon {
 	color: var(--ow-subtle);
 }
-/* A menu whose items lead with an icon is wider. */
 .ow .ow-menu:has(> button > .ow-icon:first-child) {
 	min-width: 220px;
 }
@@ -1905,8 +1826,6 @@ body:has(.ow-frame) {
 	margin-left: auto;
 	padding-left: 12px;
 }
-
-/* ---- Capsules, as on macOS: buttons, search fields and segments are as round as they are high --- */
 .ow button:is([class=''], :not([class]), .ow-primary, .ow-sm, .ow-danger, .ow-quiet-danger, .ow-icon-button, .ow-more),
 .ow a.ow-button,
 .ow .ow-search,
@@ -1915,9 +1834,6 @@ body:has(.ow-frame) {
 .ow input[type='file']::file-selector-button {
 	border-radius: 999px;
 }
-
-/* ---- Phone width: the plugin panel at 650px or less ------------------------------------------
-   The rail becomes the brand over a row of pills; a dialog rises from the bottom as a sheet. */
 @container (max-width: 480px) {
 	.ow .ow-field {
 		--ow-label-width: 84px;
@@ -1930,7 +1846,6 @@ body:has(.ow-frame) {
 	.ow .ow-phone-only {
 		display: inline;
 	}
-	/* A phone scrolls the whole page, the tabs with it. */
 	.ow .ow-frame {
 		grid-template-columns: minmax(0, 1fr);
 		height: auto;
@@ -2088,7 +2003,6 @@ body:has(.ow-frame) {
 		animation: none !important;
 	}
 }
-/* The narrowest phones keep all six pills in view. */
 @container (max-width: 360px) {
 	.ow .ow-rail-items {
 		gap: 4px;

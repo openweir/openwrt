@@ -1,8 +1,6 @@
 import { h, icon, badge, bytes, diagnosticMessage, pluginName, conflictItem } from '../dom.js';
 import { t, locale } from '../i18n.js';
 
-// What the router's environment check found, in words: the firewall, the ways to take over traffic,
-// DNS, and what is missing.
 const networkRequirements = new Map([
 	['unsupported capture method', t('当前接管方式不受支持')],
 	['both fw3 and fw4 are active', t('fw3 和 fw4 同时运行，请只启用其中一个')],
@@ -33,9 +31,7 @@ const ready = (ok) => badge(ok ? t('可用') : t('缺少运行条件'), ok ? 'su
 const capture = (env) => (env?.firewall_backend === 'fw3' || env?.firewall_backend === 'fw4'
 	? [['firewall_tproxy', 'TProxy'], ['firewall_tun', 'TUN']].filter(([key]) => typeof env[key] === 'boolean')
 	: []);
-// Whether the environment lets the proxy take over the house's traffic.
 export const environmentReady = (env) => !!env && !env.network_requirements?.length && !env.dns_issue && capture(env).some(([key]) => env[key]);
-// The rows of the firewall check: [title, value, {note}]. compact puts TProxy and TUN on one row.
 export function firewallDetails(env, compact = false) {
 	const rows = [[t('防火墙'), h('code', {}, [firewallName(env), env?.firewall_version].filter(Boolean).join(' · '))]];
 	const ways = capture(env);
@@ -44,13 +40,10 @@ export function firewallDetails(env, compact = false) {
 	if (env) rows.push([t('DNS 接管'), env.dns_issue ? h('span', { class: 'ow-warn-text' }, diagnosticMessage(env.dns_issue)) : ready(true)]);
 	return rows;
 }
-// What is missing, what that means for the house, and the command that installs what brings it:
-// apk on OpenWrt 25, opkg before.
 export function environmentNeeds(env) {
 	if (!env?.network_requirements?.length) return null;
 	const missing = t('{items}。', { items: env.network_requirements.map((item) => networkRequirements.get(item) || item).join(t('；')) });
 	const fallback = env.firewall_tproxy === false && env.firewall_tun ? t('接管已改用 TUN。') : '';
-	// A requirement some packages meet alike reads 「ip-tiny / ip-full」: the command takes the first.
 	const choices = (env.firewall_packages || []).map((p) => p.split(/\s*\/\s*/));
 	const packages = choices.map((c) => c[0]).join(' ');
 	const others = choices.filter((c) => c.length > 1).map((c) => t('{package} 也可换成 {alternatives}', { package: c[0], alternatives: c.slice(1).join(t(' 或 ')) }));
@@ -74,8 +67,6 @@ function copyButton(text) {
 	});
 	return b;
 }
-// Starting the proxy stops and disables other proxy plugins; only the rest needs a hand. The row's
-// options name both lists, for the setup's warnings.
 export function conflictRow(found) {
 	if (!found) return [t('其他代理插件'), t('暂时无法检查')];
 	if (!found.blocked) return [t('其他代理插件'), badge(t('未检测到'), 'success')];

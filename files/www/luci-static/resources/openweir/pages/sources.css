@@ -1,4 +1,3 @@
-/* 订阅: the providers' accounts with their subscriptions, the other subscriptions, then the overrides. */
 .ow .ow-sources-page > :not(.ow-page-head, .ow-feedback:empty),
 .ow .ow-settings {
 	width: 100%;
@@ -42,8 +41,6 @@
 .ow .ow-sources-page .ow-source-group > .ow-list + .ow-list {
 	margin-top: 4px;
 }
-/* A subscription: the arrow to its nodes, its name and node count over one line, its refresh and ⋯,
-   and a check while it is in use. Its nodes open under it. */
 .ow .ow-sub + .ow-sub {
 	border-top: 1px solid var(--ow-hair);
 }
@@ -154,7 +151,6 @@
 .ow button.ow-refresh:hover {
 	background: var(--ow-tint);
 }
-/* The refresh turns while its subscription updates, in place of the spinner other buttons show. */
 .ow button.ow-refresh[aria-busy='true'] {
 	opacity: 1;
 }
@@ -171,7 +167,6 @@
 .ow .ow-sub-nodes {
 	margin: 0 -8px 8px 22px;
 }
-/* A node: its flag, the name over the protocol, the latency at the end; it opens its settings. */
 .ow .ow-node-rows {
 	display: flex;
 	flex-direction: column;
@@ -237,7 +232,6 @@
 	color: var(--ow-subtle);
 	font-size: 14px;
 }
-/* A subscription's details and 添加: two columns, what it is beside its nodes; one under 860 px. */
 .ow .ow-source-page,
 .ow .ow-add-page,
 .ow .ow-node-page {
@@ -338,8 +332,6 @@
 	color: var(--ow-subtle);
 	font-size: 12px;
 }
-
-/* An update's review: the changes in a list that opens to the names, then the notices. */
 .ow .ow-review {
 	display: flex;
 	flex-direction: column;
@@ -402,8 +394,6 @@
 .ow .ow-review-notes > button {
 	align-self: flex-start;
 }
-
-/* ---- Dialogs of subscriptions: providers as cards, rows to tick, a file to drop --------------- */
 .ow .ow-providers {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -665,7 +655,6 @@
 }
 
 @container (max-width: 650px) {
-	/* On a phone 全部更新 is its icon, and 添加 drops its arrow; their names stay for screen readers. */
 	.ow .ow-sources-page .ow-page-head button > span {
 		position: absolute;
 		width: 1px;

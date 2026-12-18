@@ -5,8 +5,6 @@ const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
 let outline;
 function land() {
 	if (outline) return outline;
-	// A ring cut at the antimeridian jumps a whole world between two points; it continues past the
-	// edge instead, into the copy of the world drawn beside this one.
 	let d = '', x = 0, y = 0, first = true, value = 0, shift = 0, pending = null, wrap = 0;
 	for (const ch of world) {
 		if (ch === '.') {
@@ -36,8 +34,6 @@ function land() {
 }
 const mercator = (lat) => (Math.log(Math.tan(Math.PI / 4 + (Math.max(-80, Math.min(84, lat)) * Math.PI) / 360)) * 180) / Math.PI;
 const latitude = (y) => (Math.atan(Math.sinh((y * Math.PI) / 180)) * 180) / Math.PI;
-// The centre a drag of dx × dy pixels leaves, at `scale` pixels a degree: the map follows the pointer,
-// round the world sideways and no further than the land up and down.
 export function dragged(center, dx, dy, scale) {
 	const lon = center.lon - dx / scale;
 	return { lon: ((((lon + 180) % 360) + 360) % 360) - 180, lat: Math.max(-55, Math.min(70, latitude(mercator(center.lat) + dy / scale))) };
@@ -54,13 +50,9 @@ const covers = (box, dot) => {
 };
 const meets = (a, b, spacing = 2) =>
 	a.left < b.right + spacing && b.left < a.right + spacing && a.top < b.bottom + spacing && b.top < a.bottom + spacing;
-// Whether a label's box stays in `room`, clear of the boxes in `avoid` and of the dots.
 export const clear = (box, room, avoid = [], dots = []) =>
 	box.left >= room.left && box.right <= room.right && box.top >= room.top && box.bottom <= room.bottom &&
 	!avoid.some((other) => meets(box, other)) && !dots.some((dot) => covers(box, dot));
-// Where each label goes, in order, as the apps place theirs: beside its dot (tags[i].dot), the first spot
-// to the right, left, above, below, then the corners, that is clear of the room's edges, of `avoid`, of
-// the other dots and of the labels placed before it; null where none is.
 export function placeTags(tags, dots, room, avoid = [], gap = 11) {
 	const taken = [...avoid];
 	return tags.map((tag) => {
@@ -83,10 +75,6 @@ const spanOf = (spots) => {
 	const xs = spots.map((s) => s[0]), ys = spots.map((s) => s[1]);
 	return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
 };
-// How to show several places in a width × height view at `scale` pixels a degree, as the apps frame
-// their exits: the middle of the box around them, taken the short way round the world, at the largest
-// zoom (at most 1) that leaves `pad` free, never under `floor`. Where some still fall outside at
-// `floor`, the most that fit around the first one.
 export function framing(places, { width, height }, { scale, floor = 0.5, pad = { x: 64, y: 36 } }) {
 	const xs = places.map((p) => ((p.lon % 360) + 360) % 360);
 	const sorted = [...xs].sort((a, b) => a - b);
@@ -120,8 +108,6 @@ export function framing(places, { width, height }, { scale, floor = 0.5, pad = {
 		zoom: Math.max(floor, Math.min(1, zoomOf(box))),
 	};
 }
-// Where places land in a width × height view with `center` at the fraction `at` and `scale` pixels a
-// degree: on the copy of the world nearest the centre, so the Pacific joins up.
 export function projector({ width, height, center, at, scale }) {
 	const cx = width * at[0] - center.lon * scale,
 		cy = height * at[1] + mercator(center.lat) * scale;
@@ -129,10 +115,6 @@ export function projector({ width, height, center, at, scale }) {
 	return Object.assign(point, { origin: [cx, cy] });
 }
 export const inView = ([x, y], width, height) => x >= -8 && y >= -8 && x <= width + 8 && y <= height + 8;
-// The world, drawn once. draw() puts `center` at the fraction `at` of a width × height box with
-// `scale` pixels for each degree of longitude, and marks the places: the marked ones glow in their
-// tone, the others are grey dots, and the spots are fainter ones, each with a wider ring around it
-// that names it on hover. It answers where each marked place landed, null where it is out of view.
 export function worldMap() {
 	const svg = shape('svg', { class: 'ow-map-svg', 'aria-hidden': 'true' });
 	const g = shape('g', {});

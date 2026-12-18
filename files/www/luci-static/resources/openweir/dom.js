@@ -1,6 +1,5 @@
 import { t, tc } from './i18n.js';
 import { flagSources, OTHER } from './regions.js';
-// What h and fill draw: lists flattened, with null, undefined, false and '' left out.
 const drawn = (children) => children.flat(Infinity).filter((c) => c != null && c !== false && c !== '');
 export function h(tag, attributes = {}, ...children) {
 	const el = document.createElement(tag);
@@ -15,13 +14,11 @@ export function h(tag, attributes = {}, ...children) {
 	el.append(...drawn(children));
 	return el;
 }
-// replaceChildren with what h would draw.
 export function fill(el, ...children) {
 	el.replaceChildren(...drawn(children));
 	return el;
 }
 const svgNS = 'http://www.w3.org/2000/svg';
-// Stroke icons on a 24 grid.
 const icons = {
 	power: 'M12 3v8 M6.3 6.3a8 8 0 1 0 11.4 0',
 	plus: 'M12 5v14 M5 12h14',
@@ -91,7 +88,6 @@ export function icon(name, size = 16, stroke = 1.8) {
 	svg.append(path);
 	return svg;
 }
-// The OpenWeir mark (assets/openweir.svg), in the text colour.
 export function logo(size = 26) {
 	const svg = document.createElementNS(svgNS, 'svg');
 	for (const [k, v] of Object.entries({ viewBox: '0 0 100 100', width: size, height: size, fill: 'currentColor', 'aria-hidden': 'true', class: 'ow-icon' }))
@@ -101,8 +97,6 @@ export function logo(size = 26) {
 	svg.append(path);
 	return svg;
 }
-// A provider's mark: its logo, without a frame or background, or the first character of its name on
-// a square while there is none or it cannot load.
 export function providerMark(p, size) {
 	const fallback = Array.from(p?.name || t('服'))[0];
 	const mark = h('span', { class: 'ow-avatar ow-provider-logo', 'aria-hidden': 'true', style: { width: size + 'px', height: size + 'px', fontSize: Math.max(11, Math.round(size * 0.44)) + 'px' } }, fallback);
@@ -113,7 +107,6 @@ export function providerMark(p, size) {
 	}
 	return mark;
 }
-// The logo an OpenWeir provider's site publishes, where its account was signed in.
 export function siteLogo(origin) {
 	try {
 		const url = new URL(origin);
@@ -122,7 +115,6 @@ export function siteLogo(origin) {
 		return '';
 	}
 }
-// A provider's plan that has run out: the router says so, or its end has passed.
 export function planExpired(s) {
 	const p = s?.usage || s?.plan;
 	if (!p) return false;
@@ -130,14 +122,9 @@ export function planExpired(s) {
 	const end = p.expireAt ? new Date(p.expireAt).getTime() : 0;
 	return end > 0 && end < Date.now();
 }
-// A status badge: success, warning, error and neutral carry a status dot; info and the default are filled.
 export const badge = (text, kind) => h('span', { class: 'ow-badge', 'data-kind': kind || null }, text);
 export const tag = (text, blue = false) => h('span', { class: 'ow-tag' + (blue ? ' ow-tag-blue' : '') }, text);
-// The code of the region a node is in, as a small block before its name.
 export const regionBadge = (place) => place && h('span', { class: 'ow-region', title: place.name }, place.code);
-// A region's round flag, from circle-flags on the hosts the router names (regions.js), the next
-// host when one fails and from then on the one that served; its two letters show until it loads,
-// or if no host can.
 let flagLead = 0;
 export function regionFlag(place) {
 	if (!place) return null;
@@ -158,7 +145,6 @@ export function regionFlag(place) {
 	mark.append(img);
 	return mark;
 }
-// A latency under 100 ms reads green, up to 300 ms orange, slower or no answer red.
 export const latencyTone = (sample) => {
 	const ms = sample?.latency?.delay_ms;
 	return ms != null ? (ms < 100 ? 'good' : ms <= 300 ? 'slow' : 'bad') : sample?.error ? 'bad' : '';
@@ -181,10 +167,8 @@ export const protocolNames = {
 	mieru: 'Mieru',
 	nowhere: 'Nowhere',
 };
-// A setting: its title with a note under it on the left, the control on the right.
 export const kv = (title, note, ...controls) =>
 	h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, title), note == null ? null : typeof note === 'string' ? h('small', {}, note) : note), ...controls);
-// An empty state: an icon, what is going on, and at most one main action.
 export const emptyState = ({ icon: name = 'box', title, text, action, flat = false }) =>
 	h('div', { class: 'ow-empty-state' + (flat ? ' ow-flat' : '') }, icon(name, 32, 1.5),
 		h('div', {}, h('strong', {}, title), text && h('p', {}, text)), action);
@@ -207,9 +191,6 @@ export function select(label, options, value, change) {
 	if (change) el.addEventListener('change', () => change(el.value));
 	return el;
 }
-// Two or three peer options: a segmented control. size 'sm' is the compact one; full spreads
-// the options over the width. The option already chosen asks nothing; another shows as chosen at
-// once, and goes back if its change fails or returns false.
 export function segment(ui, label, options, value, change, { size = '', full = false } = {}) {
 	const group = h('div', { class: 'ow-segment' + (size ? ' ow-' + size : '') + (full ? ' ow-full' : ''), role: 'group', 'aria-label': label });
 	const mark = (chosen) => {
@@ -232,18 +213,12 @@ export function segment(ui, label, options, value, change, { size = '', full = f
 	}
 	return group;
 }
-// Inline feedback: a line under the row or card whose controls it reports on. A ui.button inside
-// that scope writes its error there rather than in the alert at the top of the page, and its next
-// press clears the line. The line stays in the accessibility tree while empty, so what is written
-// into it is announced: politely, or at once (role alert) for a line about blocking errors, which
-// the page clears itself when it retries.
 const scopes = new WeakMap();
 let lines = 0;
 export function feedback(scope, assertive = false) {
 	const line = h('p', { class: 'ow-feedback', id: 'ow-feedback-' + ++lines, role: assertive ? 'alert' : 'status' });
 	return scope ? attach(scope, line) : line;
 }
-// A redrawn row keeps its line: the new row reports to the same one.
 export function attach(scope, line) {
 	scopes.set(scope, line);
 	return line;
@@ -252,8 +227,6 @@ export function feedbackFor(el) {
 	for (let node = el; node; node = node.parentElement) if (scopes.has(node)) return scopes.get(node);
 	return null;
 }
-// Text, or text and nodes such as a link; the tone is 'error' or 'done'. The control that
-// acted is described by the line.
 export function say(line, content, { tone = 'error', control } = {}) {
 	line.replaceChildren(...[content].flat());
 	line.dataset.tone = tone;
@@ -298,28 +271,19 @@ export const knownNames = {
 	'@reject': t('拦截'),
 	'@default': t('默认代理'),
 };
-// The plugin's mainland lists, by the names the core loads them under and its connections
-// report. A subscription's GEOSITE,CN and GEOIP,CN rules name them by tag, and so do lookups
-// in them; a local profile routes both direct.
 export const mainlandSets = {
 	'openweir-dns-cn': { label: t('大陆域名'), tag: '@openweir-geosite-cn' },
 	'openweir-ip-cn': { label: t('大陆 IP'), tag: '@openweir-geoip-cn' },
 };
 const mainlandTags = new Map(Object.entries(mainlandSets).map(([name, set]) => [set.tag, name]));
 export const isMainland = (name) => Object.hasOwn(mainlandSets, name);
-// A rule set's name in the core: a mainland tag reads as its list's.
 export const mainlandName = (tag) => mainlandTags.get(tag) || tag;
-// The router's other sets its rules match connections by (router config.go): the mainland names
-// the proxy must carry, such as Google Play's. They are no mainland list and have no card.
 const routerSets = { 'openweir-cn-proxied': t('需代理的大陆域名') };
-// A rule set as the pages show it.
 export function setLabel(name) {
 	const core = mainlandName(name);
 	if (isMainland(core)) return mainlandSets[core].label;
 	return Object.hasOwn(routerSets, core) ? routerSets[core] : name;
 }
-// The rule sets a rule's text names (RULE-SET,name), as the pages show them.
-// A node or group name as shown: flags and other emoji are left out, as the flag is drawn beside it.
 const pictograph = (code) => (code >= 0x1f000 && code <= 0x1faff) || (code >= 0x2600 && code <= 0x27bf) || (code >= 0x2300 && code <= 0x23ff)
 	|| (code >= 0x2b00 && code <= 0x2bff) || (code >= 0xe0020 && code <= 0xe007f) || code === 0xfe0e || code === 0xfe0f || code === 0x200d || code === 0x20e3;
 export function nodeLabel(name = '') {
@@ -334,8 +298,6 @@ export async function pages(ui, source, action) {
 		if (ui.signal?.aborted) throw new DOMException(t('页面已切换'), 'AbortError');
 		return ui.rpc('subscription_read', { action, args: { source, offset, limit: 256 } }).then((r) => r.data);
 	};
-	// The first page says how many there are; the rest come two at a time, as each read starts a
-	// process on the router that parses the subscription.
 	const first = await read(0);
 	if (first.items.length < 256 || first.items.length >= first.total) return first.items;
 	const offsets = [];
@@ -353,7 +315,6 @@ export async function pages(ui, source, action) {
 }
 
 const diagnosticText = {
-    // Failed subscription updates, read alike on the subscriptions and log pages.
     subscription_empty: t('订阅内容为空'),
     subscription_web_page: t('服务商返回的是网页（错误、登录或验证页面），不是订阅。请检查订阅链接，或稍后重试'),
     subscription_message: t('服务商返回了一条提示而不是订阅，例如链接过期或流量用尽。请到服务商处查看'),
@@ -385,7 +346,6 @@ const diagnosticText = {
     kernel_bootstrap_queue_failed: t('首次内核准备未能加入任务队列'),
     rule_provider_cleanup_failed: t('清理未使用的规则集失败'),
     auto_update_settle_failed: t('未能沿用原来的订阅自动更新设置，请到设置里确认'),
-    // Why an update a refresh downloaded was not applied (task stage held).
     confirmation_required: t('订阅有变更待确认，请到订阅页查看并确认'),
     update_blocked: t('订阅的新版本无法使用，已保留上次配置，可到订阅页查看原因'),
     initial_subscription_select_failed: t('无法选择初始订阅'),
@@ -447,8 +407,6 @@ const diagnosticText = {
     kernel_not_installed: t('请先在设置的内核一栏安装一个版本'),
     kernel_restore_unavailable: t('无法从下载源恢复临时内核'),
     kernel_preparation_failed: t('内核准备失败，未取得更具体的错误分类'),
-    // Why a subscription operation failed (openweir-subscription's error codes), on the
-    // subscriptions page and in the log.
     subscription_request_failed: t('无法连接订阅服务器，请检查网络后重试'),
     invalid_response_size: t('服务器返回的内容超过大小上限'),
     subscription_incomplete: t('与订阅服务器的连接中断或超时，内容未完整下载，请稍后重试'),
@@ -529,7 +487,6 @@ const diagnosticText = {
     invalid_subscription_storage: t('订阅存储目录无效'),
     invalid_subscription_state: t('订阅状态文件无效'),
     invalid_subscription_snapshot: t('订阅快照文件无效'),
-    // Import notices the subscriptions page reads here (noticeRows).
     invalid_endpoint: t('节点的地址、端口或名称无效'),
     duplicate_node: t('已有同名节点'),
     ambiguous_group: t('策略组与其他节点或策略组同名，对它的引用无法使用'),
@@ -538,7 +495,6 @@ const diagnosticText = {
     cyclic_group: t('策略组之间形成循环引用'),
     unresolved_target: t('规则指向的节点或策略组不存在，已跳过这条规则'),
     unsupported_group_option: t('策略组有路由器无法使用的选项，已忽略'),
-    // A node the page chose that the current kernel cannot use (select_node).
     mihomo_protocol_unsupported: t('当前内核无法使用该协议，请切换到支持它的版本'),
 };
 
@@ -590,7 +546,6 @@ export function datetime(t) {
 }
 export const day = (t) => datetime(t).slice(0, 10);
 
-// What LuCI's own request layer says when a call does not reach the router or is refused.
 const luciErrors = {
     'XHR request timed out': t('路由器没有及时响应，请稍后重试'),
     'XHR request aborted by browser': t('请求被中断，请重试'),
@@ -684,8 +639,6 @@ const errorText = {
     'candidate core rejected the configuration': t('内核拒绝了此配置'),
     'no compatible members on this device': t('没有当前内核可用的成员'),
     'saved member unavailable on this device': t('保存的节点在当前内核中不可用'),
-    // What a start or a kernel check fails with besides: the configuration the router compiles,
-    // the core's control interface and the router's own commands.
     "cannot reclaim the core's runtime directory": t('无法清理内核的运行目录'),
     'unexpected path in core home': t('内核数据目录中有无法识别的文件'),
     'unknown routing mode': t('未知的代理模式'),
@@ -748,7 +701,6 @@ const errorText = {
     'too many repairs in a minute': t('一分钟内修复次数过多，请稍后再试'),
     'provider list unavailable': t('服务商列表暂时获取不到'),
     'invalid provider list': t('服务商列表的内容无效'),
-    // What an action fails with, shown where it was.
     'uninstall in progress': t('正在卸载'),
     'source unavailable': t('订阅不可用'),
     'subscription unavailable': t('订阅不可用'),
@@ -799,8 +751,6 @@ const errorText = {
     'unknown configuration operation': t('不支持的设置操作'),
     'unknown operation': t('不支持的操作'),
 };
-// Why a referenced node or rule file could not be downloaded (provider_diagnostic.go), after
-// the provider's kind and file on the subscriptions page.
 export const providerErrors = {
     provider_timeout: t('请求超时'), provider_dns_failed: t('无法解析提供方域名'),
     provider_tls_untrusted: t('HTTPS 证书校验失败'), provider_connection_refused: t('提供方拒绝连接'),
@@ -811,9 +761,6 @@ export const providerErrors = {
     invalid_proxy_provider: t('节点文件格式无效'), invalid_rule_provider: t('规则文件格式无效'),
     node_limit: t('节点数量超过上限'), rule_limit: t('规则数量超过上限'),
 };
-// The kernel's errors, read alike on the kernel page and in the log: what the kernel helper
-// reports through openweird (publicKernelError), what the kernel's jobs fail with, and a helper
-// command the router ran that failed without a reason.
 const kernelErrors = {
     'release checksum mismatch': t('下载的文件未通过校验，请稍后重试'),
     'upstream release checksum unavailable': t('暂时无法取得官方校验值，请稍后重试'),
@@ -845,14 +792,11 @@ const kernelErrors = {
     'openweir-kernel cancel failed': t('结束内核试运行失败'),
     'openweir-kernel check failed': t('内核校验配置失败，未取得具体原因'),
 };
-// The name of a node or group by its ID, when the page has read the subscription (app.js).
 let memberName = () => '';
 export function nameMembers(name) {
     memberName = name;
 }
-// The objects the kernel's rejections name besides a node or group (kernelcli rejection).
 const rejectedEntries = { proxy: t('某个节点'), 'proxy group': t('某个策略组'), rule: t('某条规则'), rules: t('某条规则') };
-// The proxy plugins OpenWeir stops when it starts, by their init script names.
 const pluginNames = {
     openclash: 'OpenClash', passwall: 'PassWall', passwall2: 'PassWall 2', homeproxy: 'HomeProxy',
     v2raya: 'v2rayA', shadowsocksr: 'ShadowSocksR Plus+', nikki: 'Nikki', momo: 'Momo',
@@ -862,12 +806,10 @@ const conflictKinds = {
     service: t('服务'), process: t('进程'), nft: 'nftables', xtables: 'iptables', route: t('策略路由'), listener: t('端口'),
     dnsmasq: t('dnsmasq 配置'), interface: t('网络接口'), autostart: t('无法关闭开机自启'), unverified: t('无法检查'),
 };
-// One thing the conflict scan found holding the network.
 export function conflictItem(kind, name) {
     if (kind === 'service' || kind === 'autostart') name = pluginName(name);
     return conflictKinds[kind] ? conflictKinds[kind] + ' ' + name : name;
 }
-// A download the server refused, by what its status means for the person: what happened and what to do.
 export function httpMessage(status, provider) {
     const n = Number(status);
     if (n === 401 || n === 403) return provider ? t('服务商拒绝下载订阅引用的文件，订阅可能已到期，续费或更新订阅后再试') : t('订阅链接可能已过期或被重置，请到服务商处取得新链接');
@@ -888,10 +830,7 @@ const errorPatterns = [
     [/^saved member unavailable for (.+)$/s, (m) => t('策略组 {group} 保存的节点不可用', { group: m[1] })],
     [/^unavailable (?:device|rule) target (.+)$/s, (m) => t('规则指向的策略组 {group} 不可用', { group: m[1] })],
     [/^unsupported group type (.+)$/s, (m) => t('不支持的策略组类型 {type}', { type: m[1] })],
-    // A change the core could not apply in place; it restarts instead.
     [/^reload fallback (.+)$/s, (m) => t('无法直接应用更改，已重启内核 · {reason}', { reason: errorMessage(m[1]) })],
-    // What the kernel rejected: a generated node or group, an entry of the configuration or the
-    // whole configuration.
     [/^(node|group):([0-9a-f]{32}): (.+)$/s, (m) => {
         const name = memberName(m[1] + ':' + m[2]), node = m[1] === 'node';
         return (name ? (node ? t('节点 {name}', { name }) : t('策略组 {name}', { name })) : node ? t('某个节点') : t('某个策略组')) + ' · ' + errorMessage(m[3]);
@@ -901,32 +840,25 @@ const errorPatterns = [
     [/^subscription_http_([1-5][0-9]{2})$/, (m) => httpMessage(m[1], false)],
     [/^provider_http_([1-5][0-9]{2})$/, (m) => httpMessage(m[1], true)],
     [/^(?:subscription|provider)_tls_([a-z_]+)$/, (m) => tlsMessage({ reason: m[1] }) || t('HTTPS 证书校验失败')],
-    // The certificate check a kernel download failed, with its validity dates (tlsdiag Wire).
     [/^release_tls (\{.*\})$/, (m) => {
         try { return tlsMessage(JSON.parse(m[1])) || t('HTTPS 证书校验失败'); } catch { return t('HTTPS 证书校验失败'); }
     }],
-    // A kernel change the service did not confirm (waitForKernel).
     [/^candidate failed startup or health checks; previous kernel (\S+) is running$/, (m) => t('新内核未通过启动或健康检查，已恢复上一版 {version}', { version: m[1] })],
     [/^kernel change unconfirmed: (.*)$/s, (m) => t('未能确认内核切换') + (m[1] ? ' · ' + diagnosticMessage(m[1]) : '')],
-    // Errors joined (errors.Join), one per line.
     [/^([^\n]+)\n(.+)$/s, (m) => errorMessage(m[1]) + ' · ' + errorMessage(m[2])],
-    // A start that timed out, with the check that failed last (startupTimeout).
     [/^(.+) \(last failed check: (.+)\)$/s, (m) => t('{error} · 最后一次检查：{check}', { error: errorMessage(m[1]), check: errorMessage(m[2]) })],
     [/^core rejected the new configuration: (.+)$/s, (m) => t('内核拒绝了新配置 · {reason}', { reason: errorMessage(m[1]) })],
     [/^network prerequisites unavailable: /, () => t('路由器缺少接管所需的功能，请到设置 › 检查运行环境查看需要处理的项目')],
-    // A command the router ran that failed without a reason: the network helper, or another.
     [/^([\w.-]+) ([\w-]+) failed$/, (m) => m[1] === 'network'
         ? t('网络{action}失败', { action: networkVerbs[m[2]] || tc('network', '处理') })
         : t('命令 {command} 执行失败', { command: m[1] + ' ' + m[2] })],
     [/^condition (\S+) cannot be expressed in Mihomo$/, (m) => t('分流规则的条件 {condition} 无法转换为内核规则', { condition: m[1] })],
-    // A file operation the system refused, without its path (os.PathError, os.LinkError).
     [/: (read-only file system|no space left on device|permission denied|operation not permitted|input\/output error|no such file or directory)$/, (m) => ({
         'read-only file system': t('存储为只读，无法写入'), 'no space left on device': t('存储空间已满'),
         'permission denied': t('没有访问所需文件的权限'), 'operation not permitted': t('系统不允许此文件操作'),
         'input/output error': t('存储读写出错'), 'no such file or directory': t('找不到所需的文件'),
     })[m[1]]],
 ];
-// What the network helper was doing (files/usr/libexec/openweir/network).
 const networkVerbs = {
     apply: tc('network', '接管'), verify: tc('network', '检查'), release: tc('network', '恢复'), repair: tc('network', '修复'),
     fault: tc('network', '故障处理'), refresh: tc('network', '更新'), 'refresh-cn': tc('network', '更新'),
@@ -951,7 +883,6 @@ function errorMessage(text) {
 export function diagnosticMessage(text) {
     if (!text) return '';
     if (diagnosticText[text]) return diagnosticText[text];
-    // A task's ID is 24 hex digits (runJob), so an error that reads "x failed y" is not one.
     const task = /^(\S+) (done|failed|held) ([0-9a-f]{24})(?: (.*))?$/s.exec(text);
     if (task) {
         const extra = task[4] && task[4][0] !== '{' ? diagnosticMessage(task[4]) : '';
@@ -963,18 +894,12 @@ export function diagnosticMessage(text) {
     return prefix ? diagnosticText[prefix[1]] + ' · ' + diagnosticMessage(prefix[2]) : errorMessage(text);
 }
 
-// Log entries whose detail completes the sentence.
 const detailSentences = {
     conflict_services_stopped: (d) => t('已停用冲突的代理插件：{plugins}', { plugins: d.split(', ').map(pluginName).join(t('、')) }),
-    // The core's own words, with addresses, host names, links, paths and names taken out
-    // (records.go coreDetail).
     core_diagnostic: (d) => t('内核报告：{detail}', { detail: d }),
-    // Which listener, or what in the configuration (redacted alike).
     core_listener_failed: (d) => t('内核无法在配置的地址上监听：{detail}', { detail: d }),
     invalid_configuration: (d) => t('内核拒绝了配置：{detail}', { detail: d }),
 };
-// An entry that counts lines of more different details than the log keeps apart within a minute
-// (records.go LogDetail): the reason's own text, unless it speaks of a single line.
 const foldedText = {
     core_diagnostic: t('内核报告了多条内容各不相同的其他消息，已合并为一条'),
     permission_denied: t('内核多次报告权限不足，被拒绝的操作各不相同，已合并为一条'),

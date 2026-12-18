@@ -4,8 +4,6 @@ import { t } from '../i18n.js';
 import { write } from './sources.js';
 import { protocols, protocolOf, fieldNames, visibleFields, isRequired, initialValues, settled, documentOf, settingsFromDocument } from '../protocols.js';
 
-// A subscription's nodes, as its row opens to them and its details list them: the flag, the name over
-// the protocol, and the latency at the end. A node opens its settings.
 export async function nodesOf(u, source, fresh = false) {
 	const cache = (u.memory.nodes ||= new Map());
 	if (fresh || !cache.has(source)) {
@@ -20,7 +18,6 @@ function latency(sample, untested) {
 	if (sample?.error && sample.error !== 'not_applicable') return h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('超时'));
 	return h('span', { class: 'ow-latency ow-muted' }, untested ? t('不支持') : '');
 }
-// The rows of nodes, fastest first when the page sorts them, fifty at a time.
 export function nodeRows(u, source, { list, speeds }, sorted) {
 	const ms = (n) => speeds[n.id]?.latency?.delay_ms ?? Infinity;
 	const shown = sorted ? [...list].sort((a, b) => ms(a) - ms(b)) : list;
@@ -53,8 +50,6 @@ export function nodeRows(u, source, { list, speeds }, sorted) {
 	return box;
 }
 
-// 测速: every node of the subscription, in use or not. The router measures the ones the running core
-// has through the proxy and the rest directly, and keeps each result with the time it was taken.
 export async function testSource(u, s) {
 	const name = s.name || t('订阅');
 	const { list } = await nodesOf(u, s.source);
@@ -76,7 +71,6 @@ export async function testSource(u, s) {
 const sections = [['auth', t('认证')], ['transport', t('传输')], ['tls', 'TLS'], ['advanced', t('高级')]];
 const fieldLabel = (f) => f.label || fieldNames[f.key] || f.key;
 const choiceLabel = (f, value) => f.labels?.[value] ?? (value === '' ? t('默认') : value);
-// A field's control: text, a secret behind an eye, a number, a choice, a switch, a list or lines.
 function control(u, f, value, change) {
 	if (f.kind === 'toggle') {
 		const b = h('button', { type: 'button', class: 'ow-switch', role: 'switch', 'aria-checked': String(value === true), 'aria-label': fieldLabel(f) });
@@ -119,12 +113,8 @@ const row = (label, control, required) => {
 	return h(input ? 'label' : 'div', { class: 'ow-field' }, h('span', {}, label), control);
 };
 
-// A node's settings, over the page: #subscriptions/node:<subscription>:<node> for a node of a
-// subscription, #subscriptions/new:<protocol> for one added by hand. A subscription's node keeps its
-// name; its changes stay on the router through updates until 还原. A node added by hand can be deleted.
 export async function nodePage(u, detail) {
 	const fresh = detail.startsWith('new:');
-	// A subscription's ID may hold a colon, as local:manual does: the node is what follows a known one.
 	const s = fresh ? null : (u.sources || []).find((x) => detail.startsWith('node:' + x.source + ':'));
 	const [source, id] = s ? [s.source, detail.slice(6 + s.source.length)] : ['', ''];
 	let found = null;
@@ -173,7 +163,6 @@ export async function nodePage(u, detail) {
 				}), isRequired(f, settings.values)))));
 		}));
 	}
-	// A change that shows or hides fields redraws them, keeping the focus on the field changed.
 	function redraw() {
 		const label = document.activeElement?.closest('.ow-field')?.firstChild?.textContent;
 		draw();

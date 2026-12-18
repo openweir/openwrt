@@ -1,5 +1,3 @@
-/* 设置 and 设备: lists of rows on a card. Settings stay one column of 720 until a wide screen lays
-   their groups side by side; devices become cards there. */
 .ow .ow-list {
 	min-width: 0;
 	padding: 0 16px;
@@ -34,7 +32,6 @@
 	line-height: 28px;
 	font-weight: 600;
 }
-/* A group with its own actions at the right of its head, as 检查's last time and 重新检查. */
 .ow .ow-set-head {
 	display: flex;
 	align-items: center;
@@ -108,8 +105,6 @@
 	color: var(--ow-subtle);
 	font-weight: 400;
 }
-
-/* Hours between automatic updates, typed in the row's note. */
 .ow .ow-interval {
 	display: inline-flex;
 	flex-wrap: wrap;
@@ -119,7 +114,6 @@
 .ow .ow-interval > .ow-feedback:not(:empty) {
 	flex-basis: 100%;
 }
-/* The DNS dialog: the servers in their order, the common ones to pick, an address to add. */
 .ow .ow-upstreams {
 	display: flex;
 	flex-direction: column;
@@ -162,7 +156,6 @@
 	font-size: 13px;
 	overflow-wrap: anywhere;
 }
-/* 添加服务器: the field, its arrow, and the common servers under it. */
 .ow .ow-combo {
 	position: relative;
 	display: flex;
@@ -224,8 +217,6 @@
 .ow .ow-combo-option > .ow-icon {
 	color: var(--ow-link);
 }
-
-/* ---- Devices ---------------------------------------------------------------------------------- */
 .ow .ow-default-label {
 	color: var(--ow-strong);
 	font-size: 13px;
@@ -325,8 +316,6 @@
 		background: var(--ow-base);
 		box-shadow: var(--ow-card-shadow);
 	}
-	/* A card: the device and the way to its connections, its address, then today's traffic and the
-	   way it goes. */
 	.ow .ow-device-row {
 		grid-template-columns: 8px minmax(0, 1fr) auto;
 		grid-template-areas: 'dot name go' 'address address address' 'seen seen way';

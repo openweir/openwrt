@@ -1,6 +1,3 @@
-/* 规则, as the desktop app lays it out: the plans in a 280 column, the plan shown beside them with
-   its header, the rules or groups tabs, and the tab. Narrower, a picker in the header stands in
-   for the list. */
 .ow .ow-plans {
 	display: grid;
 	grid-template-columns: 280px minmax(0, 1fr);
@@ -153,8 +150,6 @@
 .ow .ow-plan-main > .ow-segment {
 	justify-self: start;
 }
-
-/* 规则: one search that also tests; the rules under it, and 其他流量 on its own. */
 .ow .ow-rules-tab {
 	gap: 10px;
 }
@@ -386,8 +381,6 @@
 	padding: 10px 0;
 	border-top: 1px solid var(--ow-hair);
 }
-
-/* A rule's facts, two to a row. */
 .ow .ow-set-facts {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -575,7 +568,6 @@
 	max-height: 168px;
 	overflow: auto;
 }
-/* The dialogs of the exits and networks. */
 .ow .ow-switch-row {
 	justify-content: space-between;
 }

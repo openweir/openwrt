@@ -1,5 +1,3 @@
-// The node form: each protocol's fields as mihomo writes them, and the way between the form and a
-// node's proxy document.
 import { t } from './i18n.js';
 
 export const fieldNames = {

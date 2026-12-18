@@ -1,5 +1,3 @@
-/* On 订阅, an account is the first row of its list: its provider's mark and the account, opening it. The account's page goes back to 订阅 and has two columns: the subscription in use, and
-   the account's subscriptions over 账户与安全. The sign-in's steps sit in a card of their own. */
 .ow button.ow-account-open > .ow-avatar {
 	flex: none;
 }

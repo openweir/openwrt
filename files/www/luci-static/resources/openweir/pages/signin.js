@@ -2,11 +2,6 @@ import { icon, bytes, providerMark, diagnosticMessage, segment } from '../dom.js
 import { t } from '../i18n.js';
 import { write, input, field, form, importSource, date, ids, hostOf, importLater } from './sources.js';
 
-// Signing in to a provider in three steps: choose the provider, sign in (by password or by an email
-// code, then a two-factor code when the account asks for one), and choose the subscription to use.
-// The steps draw into mount and name themselves through head({ title, at, name, back, description });
-// d is the dialog or card they live in (close(), open). done({ chosen, sources }) ends them;
-// start = { origin, name, logo } begins at the sign-in, as 重新登录 does.
 export function login(u, d, mount, { head, done = null, extra = null, start = null, first = false } = {}) {
 	let providers = null, failed = false, query = '', picked = null;
 	const added = new Set((u.sources || []).filter((s) => s.kind === 'platform' && !s.revoked && s.origin).map((s) => s.origin));
@@ -26,8 +21,6 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 		}
 		if (d.open && loading?.isConnected) choose();
 	}
-	// Step 1: the built-in list with a search; those already added are dimmed. A failed list leaves
-	// the address to type, with 重试.
 	function choose() {
 		head({ title: listTitle, at: 1, name: t('选择服务商') });
 		if (failed || (providers && !providers.length)) return manual(failed);
@@ -66,7 +59,6 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 				card.addEventListener('dblclick', () => next.click());
 				return card;
 			}));
-		// One stop in the tab order, the chosen card or the first; the arrow keys pick another.
 		const enabled = () => [...grid.querySelectorAll('[role="radio"]:not(:disabled)')];
 		const roving = () => {
 			const cards = enabled(), on = cards.find((c) => c.getAttribute('aria-checked') === 'true') || cards[0];
@@ -96,7 +88,6 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 			u.foot(cancel(), next),
 		);
 	}
-	// An address the list does not have: checked to be an OpenWeir provider before signing in.
 	function manual(failure) {
 		head({ title: listTitle, at: 1, name: t('服务商地址') });
 		const origin = input(u, { type: 'url', required: true, placeholder: 'https://panel.example.com', autocomplete: 'url' });
@@ -117,8 +108,6 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 		const [site, methods] = await Promise.all([write(u, 'site', { origin }), write(u, 'methods', { origin }).catch(() => null)]);
 		signIn(origin, { name: site.name || provider?.name || hostOf(origin), url: origin, logo: provider?.logo }, methods);
 	}
-	// Step 2: 密码 or 邮箱验证码, as the provider allows. A wrong password reads under it; the code is
-	// sent once a minute at most.
 	function signIn(origin, provider, methods, mode) {
 		const back = start ? null : () => (providers?.length ? choose() : manual(failed));
 		const usable = { password: methods?.password !== false, code: !!methods?.code };
@@ -184,7 +173,6 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 				tick();
 				code.focus();
 			}, 'ow-send-code');
-			// 重新发送（42）: the minute after a code went out counts down on the button.
 			const tick = () => {
 				const left = Math.ceil(((d.resendAt || 0) - Date.now()) / 1000);
 				if (!send.isConnected && left < 60) return;
@@ -214,7 +202,6 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 		}
 		email.focus();
 	}
-	// Step 2 again when the account has two-factor sign-in: the authenticator's six digits.
 	function twoFactor(origin, provider, methods, mode) {
 		head({ title: t('两步验证'), at: 2, name: t('两步验证'), back: () => signIn(origin, provider, methods, mode) });
 		const code = input(u, { type: 'text', required: true, inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, pattern: '[0-9]{6}', class: 'ow-mono' });
@@ -239,8 +226,6 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 		);
 		code.focus();
 	}
-	// Step 3: which of the account's subscriptions the router uses. Every one is added; one that has
-	// ended has no choice and offers its renewal. 稍后 keeps the subscription in use as it is.
 	async function plans(origin, data, account, back) {
 		const list = data.plans || [];
 		const usable = list.map((p, i) => ({ p, i })).filter(({ p }) => p.usable);
@@ -270,7 +255,6 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 			if (id !== current) await u.write((saved) => u.run('source', { source: id, revision: saved.revision }));
 			await finish(id);
 		};
-		// One usable and none in use yet: it is the one, used at once; a failed import leaves 使用 to try again.
 		const auto = usable.length === 1 && !current;
 		let picked = usable.find(({ i }) => data.sources[i] === current)?.i ?? usable[0]?.i;
 		const name = 'ow-plan-' + ids();

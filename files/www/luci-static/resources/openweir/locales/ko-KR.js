@@ -1,5 +1,3 @@
-// The plugin's Korean (ko-KR), keyed by its Chinese (i18n.js); a context and | before the Chinese
-// keys a tc().
 export default {
 	"服": "제",
 	"页面已切换": "페이지가 전환되었습니다",

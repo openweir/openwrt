@@ -1,5 +1,3 @@
-// The plugin's Spanish (Spain) (es-ES), keyed by its Chinese (i18n.js); a context and | before the Chinese
-// keys a tc().
 export default {
 	"服": "P",
 	"页面已切换": "La página ha cambiado",

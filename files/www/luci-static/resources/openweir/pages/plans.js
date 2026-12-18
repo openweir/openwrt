@@ -4,9 +4,6 @@ import { t } from '../i18n.js';
 import { importSource } from './sources.js';
 import { latencyText } from './proxy.js';
 
-// 分流方案: each plan holds the whole routing, its groups, rules and where everything else goes. The
-// default one follows the routing template and the subscription's own routing follows the
-// subscription; a change to either is made on a copy of it.
 export const DEFAULT = 'default';
 export const SUBSCRIPTION = 'subscription';
 export const PROXY = 'local:Proxy';
@@ -14,14 +11,10 @@ const AUTO = 'local:Auto';
 const maxRules = 4096;
 const newID = (prefix) => prefix + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(16)).join('');
 
-// The routing page's view of a plan (the one in use unless id names another), with the names its
-// rules and groups refer to.
 export async function loadView(u, id) {
 	const v = await u.rpc('routing', id ? { id } : {});
 	v.groups = (v.groups || []).map((g) => (g.id.startsWith('region:') ? { ...g, name: region(g.id.slice(7))?.name || g.name } : g));
 	v.id = v.plan.id;
-	// The routing as the router keeps it, to tell a change made elsewhere; the groups as it routes
-	// by them, Proxy and Auto among them even where the plan leaves them out.
 	v.stored = JSON.stringify([v.plan.groups || [], v.plan.rules || [], v.plan.final || '']);
 	v.plan.groups = withBuiltins(v.plan.groups);
 	v.entry = v.plans.find((p) => p.id === v.id) || { id: v.id };
@@ -42,8 +35,6 @@ export function planTitle(u, id, entry) {
 	if (id === SUBSCRIPTION) return (u.sources || []).find((s) => s.source === u.status.intent?.source)?.name || t('订阅自带');
 	return entry?.name || id;
 }
-// A plan's icon, as the apps draw it: the default plan's shield, the subscription's link, the user's
-// own, or a list where a plan has none.
 export const planIcons = { pin: ['pin', 'red'], briefcase: ['briefcase', 'blue'], house: ['home', 'orange'], plane: ['plane', 'cyan'],
 	game: ['game', 'purple'], film: ['film', 'pink'], book: ['book', 'green'], globe: ['globe', 'indigo'] };
 const iconNames = { pin: t('定位针'), briefcase: t('公文包'), house: t('房子'), plane: t('飞机'), game: t('手柄'), film: t('影片'), book: t('书'), globe: t('地球') };
@@ -51,20 +42,13 @@ export function planIcon(id, entry, size = 24) {
 	const [name, tint] = id === DEFAULT ? ['shield', 'indigo'] : id === SUBSCRIPTION ? ['link', 'blue'] : planIcons[entry?.icon] || ['list', 'gray'];
 	return h('span', { class: 'ow-plan-icon', 'data-tint': tint, style: `--ow-plan-icon: ${size}px` }, icon(name, Math.round(size * 0.62), 2.2));
 }
-// The icon a new plan suggests: the first one no other plan has.
 const freeIcon = (plans) => Object.keys(planIcons).find((id) => !plans.some((p) => p.icon === id)) || 'pin';
-// The name a copy of a plan gets: its name and the first number no plan has, as in every language.
 export function copyName(name, taken) {
 	for (let n = 1; ; n++) if (!taken.includes(`${name} - ${n}`)) return `${name} - ${n}`;
 }
 
-// The plans in the order the list shows them: the default, the subscription's, then the user's.
 export const planOrder = (plans) => [...plans.filter((p) => p.id === DEFAULT), ...plans.filter((p) => p.id === SUBSCRIPTION), ...plans.filter((p) => p.id !== DEFAULT && p.id !== SUBSCRIPTION)];
 
-// A change to the shown plan, made by edit on it as the router keeps it now; it resolves to the
-// plan changed. The default and the subscription's plans are never changed: the change is made on a
-// copy named after it, which takes its place where it is used and shown. A plan changed elsewhere
-// since the page read it is not changed over.
 export async function savePlan(u, v, edit, { routing = true } = {}) {
 	if (v.id === DEFAULT || v.id === SUBSCRIPTION) {
 		const plan = { ...copyOf(v.plan), id: newID('plan-'), icon: freeIcon(v.plans),
@@ -94,12 +78,10 @@ export async function usePlan(u, id) {
 	u.memory.plan = undefined;
 	await u.refresh();
 }
-// The template 默认 follows, as the plan list's note says it.
 export function templateNote(v) {
 	const when = v.template?.generated ? v.template.generated.slice(0, 10) : '';
 	return when ? t('「默认」基于 {date} 的分流模板', { date: when }) : t('「默认」基于内置分流模板');
 }
-// 检查模板更新: what it found goes to a toast.
 export async function checkTemplate(u) {
 	u.memory.template = 'checking';
 	try {
@@ -117,8 +99,6 @@ export async function checkTemplate(u) {
 	}
 }
 
-// A plan's menu in the list, as its right-click or ⋯ opens it: copy; rename and its icon; check the
-// template, or update the subscription; delete. What acts on a plan reads it first.
 export function planMenu(u, v, entry) {
 	const id = entry.id, user = id !== DEFAULT && id !== SUBSCRIPTION;
 	const source = (u.sources || []).find((s) => s.source === u.status.intent?.source);
@@ -136,17 +116,14 @@ export function planMenu(u, v, entry) {
 		user && [t('删除方案…'), async () => removePlan(u, await read()), { danger: true }],
 	]);
 }
-// A blank plan: every node in Proxy, by hand, the fastest or by region, and the rest through it.
 const blank = () => ({ groups: [{ id: PROXY, name: 'Proxy', kind: 'selector', others: [AUTO, 'region:*', '@direct'], all: true, members: [] },
 	{ id: AUTO, name: 'Auto', kind: 'urltest', all: true, members: [] }], final: PROXY });
 const copyOf = (p) => structuredClone(Object.fromEntries(['groups', 'rules', 'final', 'hidden_regions', 'exits', 'mesh', 'template'].filter((k) => p?.[k] !== undefined).map((k) => [k, p[k]])));
-// 新建, 复制 and 重命名 share one form: the name, what a new plan starts from, and whether to use it.
 export function nameDialog(u, v, mode) {
 	const shown = planTitle(u, v.id, v.entry);
 	const taken = new Set(v.plans.filter((p) => !(mode === 'rename' && p.id === v.id)).map((p) => planTitle(u, p.id, p)));
 	const input = h('input', { required: mode === 'rename', maxlength: 64, value: mode === 'rename' ? shown : '' });
 	let base = 'default';
-	// Left empty, a new plan or a copy is named after what it starts from.
 	const unnamed = () => copyName(mode === 'duplicate' ? shown : base === 'blank' ? t('空白方案') : t('默认'), [...taken]);
 	if (mode !== 'rename') input.placeholder = unnamed();
 	let chosen = mode === 'rename' && planIcons[v.entry.icon] ? v.entry.icon : freeIcon(v.plans);
@@ -216,13 +193,11 @@ function removePlan(u, v) {
 		});
 }
 
-// ---- Groups --------------------------------------------------------------------------------------
 const kinds = [['selector', t('手动选择')], ['urltest', t('自动测速')], ['fallback', t('故障转移')], ['loadbalance', t('负载均衡')]];
 export const kindNames = Object.fromEntries(kinds);
 const kindHint = { selector: t('在首页的节点里手动选'), urltest: t('定时测速，用延迟最低的'), fallback: t('按顺序用第一个可用的'), loadbalance: t('把连接分到多个成员') };
 const intervals = [['60', t('每 1 分钟')], ['300', t('每 5 分钟')], ['600', t('每 10 分钟')], ['1800', t('每 30 分钟')]];
 const base = [PROXY, AUTO];
-// A group as its row says it: how it picks, then its first members.
 function groupLine(v, g) {
 	const names = (g.others || []).map(v.name);
 	if ((g.members || []).length) names.push(t('{n} 个节点', { n: g.members.length }));
@@ -230,14 +205,11 @@ function groupLine(v, g) {
 	const all = g.all ? t('所有节点') : g.filter ? t('名称匹配 {filter}', { filter: g.filter }) : '';
 	return [kindNames[g.kind || 'selector'] || g.kind, [members, all].filter(Boolean).join(t('、'))].filter(Boolean).join(' · ');
 }
-// Where a group is used: the rules that go to it, the groups it is a member of, the plan's last
-// rule, and the exits and networks that go through it.
 function usesOf(v, id) {
 	const p = v.plan;
 	return (p.rules || []).filter((r) => r.target === id).length + (p.groups || []).filter((g) => g.others?.includes(id)).length + (p.final === id ? 1 : 0)
 		+ [p.exits?.warp, p.exits?.vpngate, ...(p.mesh || [])].filter((x) => x?.via === id).length;
 }
-// A list whose rows move by their handles; move(from, to) saves the new order.
 export function sortable(u, list, move) {
 	let from = -1;
 	list.addEventListener('dragstart', (e) => {
@@ -285,14 +257,12 @@ const moved = (list, from, to) => {
 	return next;
 };
 
-// The rules that send traffic to a group, as the rules tab's search finds them by its name.
 function showRules(u, name) {
 	u.memory.ruleQuery = name;
 	u.memory.rulesTab = 'rules';
 	history.replaceState(history.state, '', '#rules/rules');
 	return u.refresh();
 }
-// Deleting a group no rule or group uses takes effect at once; 撤销 puts it back for five seconds.
 async function deleteGroup(u, v, g) {
 	const at = (v.plan.groups || []).indexOf(g);
 	const id = await savePlan(u, v, (p) => {
@@ -310,8 +280,6 @@ async function deleteGroup(u, v, g) {
 	} });
 }
 
-// A group's details, as the node panel shows it, with 编辑策略组; a group the router does not run
-// now opens its form.
 function groupDetail(u, v, g, live) {
 	if (!live?.has(g.id)) return groupDialog(u, v, g.id);
 	const edit = u.button(t('编辑策略组'), () => {
@@ -321,13 +289,10 @@ function groupDetail(u, v, g, live) {
 	const d = u.dialog(g.name, h('div', { class: 'ow-stack ow-group-detail' }, live.panel(g.id), u.foot(edit, h('span', { class: 'ow-spacer' }), u.button(t('完成'), () => d.close(), 'ow-primary'))),
 		{ size: 'l', description: groupLine(v, g) });
 }
-// A group's row: its name over how it picks and the node it uses now, then that node's latency.
 function groupNow(v, g, live) {
 	const now = live?.now(g.id);
 	return { line: now ? [kindNames[g.kind || 'selector'] || g.kind, now.name].join(' · ') : groupLine(v, g), latency: now && latencyText(now.sample) };
 }
-// 策略组: the plan's groups, Proxy and Auto first, then the regions made from the node names; the
-// plan's networks and chained exits beside them. live is what the router runs, for the plan in use.
 export function groupsTab(u, v, exits, live = null) {
 	const groups = v.plan.groups || [];
 	const saveGroups = (next) => savePlan(u, v, (p) => { p.groups = next; }).then(() => u.refresh());
@@ -392,22 +357,18 @@ export function groupsTab(u, v, exits, live = null) {
 const section = (title, rows) => h('section', { class: 'ow-group-section', 'aria-label': title },
 	h('div', { class: 'ow-group-section-head' }, h('strong', {}, title)), h('div', { class: 'ow-card ow-group-card' }, ...rows));
 
-// The members a group can have besides nodes, in the order the list offers them.
 function otherChoices(v, self) {
 	const groups = (v.plan.groups || []).filter((g) => g.id !== self).map((g) => [g.id, g.name]);
 	const regions = (v.groups || []).filter((g) => g.id.startsWith('region:')).map((g) => [g.id, v.name(g.id)]);
 	return [...groups, ['region:*', t('所有地区')], ...regions, ['exit:warp', t('WARP 出口')], ['exit:vpngate', t('VPN Gate 出口')],
 		...(v.plan.mesh || []).map((m) => ['mesh:' + m.id, m.name]), ['@direct', t('直连')], ['@reject', t('拦截')]];
 }
-// 新建 and 编辑策略组 share one form: the name and how it picks, its other members in the order
-// checked, all or some of the pool's nodes by name, and nodes picked by hand under their regions.
 export async function groupDialog(u, v, id = '') {
 	const groups = v.plan.groups || [];
 	const g = groups.find((x) => x.id === id) || null;
 	const ready = (u.sources || []).filter((x) => x.ready && !x.revoked);
 	const latencies = u.rpc('latencies', { method: 'url' }).catch(() => ({}));
 	const all = [];
-	// Subscriptions are read one after another: each read parses one on the router.
 	for (const s of ready) for (const n of await pages(u, s.source, 'nodes')) if (n.availability !== 'unsupported') all.push({ s, n });
 	const speeds = await latencies;
 	const title = h('input', { required: true, maxlength: 128, placeholder: t('例如 游戏加速') }),
@@ -424,7 +385,6 @@ export async function groupDialog(u, v, id = '') {
 		picker = h('div', { class: 'ow-picker ow-region-picker' }),
 		count = h('small', {}),
 		choices = [];
-	// The other members, checked in order: the first is what a manual group starts on.
 	const others = (g?.others || []).slice();
 	const offered = otherChoices(v, id);
 	for (const o of others) if (!offered.some(([x]) => x === o)) offered.push([o, v.name(o)]);
@@ -571,8 +531,6 @@ export async function groupDialog(u, v, id = '') {
 	});
 }
 
-// The ways out a plan can send its rules to, under their heads: its groups, the regions, its
-// networks, the chained exits, then 直连 and 拦截.
 export function targetHeads(v, current) {
 	const heads = [
 		[t('策略组'), (v.plan.groups || []).map((g) => [g.id, g.name])],
@@ -585,7 +543,6 @@ export function targetHeads(v, current) {
 	return heads;
 }
 
-// ---- Chained exits ------------------------------------------------------------------------------
 const protocols = [['masque', t('MASQUE（HTTP/2）')], ['wireguard', 'WireGuard']];
 const viaChoices = (v) => [...(v.plan.groups || []).map((g) => [g.id, g.name]), ...(v.groups || []).filter((g) => g.id.startsWith('region:')).map((g) => [g.id, v.name(g.id)])];
 function exitRows(u, v, exits) {
@@ -604,7 +561,6 @@ function exitRows(u, v, exits) {
 	gateRow.addEventListener('click', () => vpnGateDialog(u, v));
 	return [warpRow, gateRow];
 }
-// An exit's settings act as they change; 完成 only closes.
 const exitSave = (u, v, key, change) => savePlan(u, v, (p) => {
 	p.exits = { ...(p.exits || {}), [key]: { ...(p.exits?.[key] || {}), ...change } };
 }, { routing: false });
@@ -723,7 +679,6 @@ export async function vpnGateDialog(u, v) {
 		}, 'ow-primary'))), { size: 'l', description: t('属于方案「{plan}」', { plan: planTitle(u, v.id, v.entry) }) });
 }
 
-// ---- Networks ------------------------------------------------------------------------------------
 const meshKinds = [['tailscale', 'Tailscale'], ['zerotier', 'ZeroTier'], ['easytier', 'EasyTier']];
 function meshRows(u, v, exits) {
 	const rows = (v.plan.mesh || []).map((m) => {

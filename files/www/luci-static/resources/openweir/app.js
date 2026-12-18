@@ -8,7 +8,6 @@ import { devices } from './pages/devices.js';
 import { records } from './pages/records.js';
 import { settings } from './pages/settings.js';
 
-// The pages: [name in the rail, the page, its icon]. 连接 and 日志 are the two tabs of 活动.
 const views = {
 	overview: [t('首页'), overview, 'shield'],
 	subscriptions: [t('订阅'), subscriptions, 'link'],
@@ -26,7 +25,6 @@ const aliases = {
 	nodes: 'overview',
 	groups: 'overview',
 	subs: 'subscriptions',
-	// The provider accounts are under 订阅, as in the desktop app.
 	accounts: 'subscriptions',
 	account: 'subscriptions',
 	activity: 'connections',
@@ -42,9 +40,6 @@ function route() {
 	return { page: Object.hasOwn(views, page) ? page : 'overview', detail };
 }
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
-// The height LuCI's header and footer leave of the view that scrolls the plugin, the window or a
-// theme's own: the frame takes it and its pages scroll inside. What follows the plugin, such as
-// the theme's footer, is measured from the elements below it, which do not grow with the frame.
 function fillHeight(root) {
 	let scroller = null;
 	for (let el = root.parentElement; el && el !== document.body && !scroller; el = el.parentElement)
@@ -52,8 +47,6 @@ function fillHeight(root) {
 	const view = scroller ? scroller.clientHeight : innerHeight;
 	const top = root.getBoundingClientRect().top + (scroller ? scroller.scrollTop - scroller.getBoundingClientRect().top : scrollY);
 	const px = (v) => parseFloat(v) || 0;
-	// A footer an automatic margin pushes to the bottom (Bootstrap's) reports the free space above it
-	// as its margin: the plugin fills the space while it measures, so that space is gone.
 	const before = root.style.getPropertyValue('--ow-height');
 	root.style.setProperty('--ow-height', Math.max(480, Math.floor(view - top)) + 'px');
 	let below = 0;
@@ -71,9 +64,6 @@ function fillHeight(root) {
 	root.style.setProperty('--ow-height', before);
 	return Math.max(480, Math.floor(view - top - below));
 }
-// Light or dark follows LuCI's theme: the flag a theme such as Bootstrap sets on the page, else the
-// colour the theme paints behind the plugin, else the system's preference. That colour is kept as
-// --ow-host, for what must cover the page's own colour, such as a table's sticky head.
 function themeScheme(root) {
 	let host = '', scheme = '';
 	for (let el = root.parentElement; el && !host; el = el.parentElement) {
@@ -101,7 +91,6 @@ export function mount(root, invoke) {
 	const toasts = h('div', { class: 'ow-toasts', role: 'status' });
 	const loading = h('div', { class: 'ow-loading-bar', role: 'progressbar', 'aria-label': t('正在加载') });
 	const pane = h('div', { class: 'ow-page' }, loading, alert, main);
-	// 订阅 counts the subscriptions whose automatic update waits for a confirmation.
 	const pendingCount = h('em', { class: 'ow-count', 'aria-hidden': 'true', hidden: true }),
 		pendingNote = h('span', { id: 'ow-pending-subscriptions', hidden: true });
 	items.querySelector('a[href="#subscriptions"]').append(pendingCount);
@@ -127,9 +116,6 @@ export function mount(root, invoke) {
 		const height = fillHeight(root) + 'px';
 		if (root.style.getPropertyValue('--ow-height') !== height) root.style.setProperty('--ow-height', height);
 	};
-	// The page is measured again when the window's content or the plugin changes size, and when a
-	// stylesheet arrives: LuCI's view adds the plugin's own after the page is drawn, and until then the
-	// frame has no height to measure with.
 	const fitWatch = new ResizeObserver(fit);
 	fitWatch.observe(document.body);
 	fitWatch.observe(root);
@@ -144,25 +130,18 @@ export function mount(root, invoke) {
 		disconnected = false,
 		noticeTimer,
 		onceMounted = root.isConnected,
-		// The page main shows, so a redraw of it can keep the focus where it was.
 		drawn = '',
 		drawnDetail = '';
 	const memory = {};
-	// The mounted page's feedback lines by key, for outcomes reported after it re-rendered.
 	let keyed = new Map();
-	// How long the alert shows a notice, and a keyed line keeps one across re-renders.
 	const linger = 8000;
 	let names = new Map(),
 		catalogKey = '',
 		catalogRequest,
 		regionsRequest;
 	const name = (id) => names.get(id) || knownNames[id] || id || '—';
-	// The service's errors name a node or group by its ID; they read with its name once known.
 	nameMembers((id) => names.get(id) || '');
-	// Starting or stopping the proxy reloads the firewall, DNS and routes, which can drop the
-	// browser's open requests ("XHR request aborted by browser"). Reads are retried briefly.
 	const transient = (e) => /aborted|timed? ?out|network|xhr/i.test(e?.message || '');
-	// A read that timed out is tried once more; one the reload dropped, for a few seconds.
 	const tries = (e) => (/timed? ?out/i.test(e?.message || '') ? 2 : 6);
 	const rereadable = new Set(['task', 'status', 'traffic', 'groups', 'live_groups', 'latencies', 'logs',
 		'connections', 'environment', 'devices', 'custom_rules', 'network_preferences', 'plugin_check',
@@ -179,15 +158,11 @@ export function mount(root, invoke) {
 	};
 	const rpc = async (method, args = {}) => {
 		const v = await call(method, args);
-		// uhttpd encodes a successful empty ubus table as just status 0.
 		if ((v === 0 || v == null) && (method === 'groups' || method === 'latencies')) return {};
 		if (!v || v.ok === false || (v.error && !('saved' in v || 'stage' in v)))
 			throw new Error(v?.error || t('路由器未返回结果'));
 		return v;
 	};
-	// The banner under the page's head says what happened. An error of a dialog's own action goes to
-	// the warning bar at the top of that dialog instead, with 重试 when the press that failed can run
-	// again; what happens in the background stays on the page.
 	const notify = (message, tone = 'error', retry = null, within = null) => {
 		if (disconnected) return;
 		const target = (tone === 'error' && within?.open && within.querySelector('.ow-modal-status')) || alert;
@@ -201,9 +176,6 @@ export function mount(root, invoke) {
 			alert.hidden = true;
 		}, linger);
 	};
-	// A light toast for an outcome that needs no place on the page; with undo, a deletion's, its
-	// 撤销 for as long as it shows.
-	// A failure's toast (tone 'error') shows longer, with a warning mark.
 	function toast(title, text = '', { undo = null, seconds = 0, tone = '' } = {}) {
 		if (disconnected) return;
 		const close = h('button', { type: 'button', 'aria-label': t('关闭') }, icon('x', 14, 2));
@@ -225,9 +197,6 @@ export function mount(root, invoke) {
 		toasts.append(item);
 		setTimeout(remove, (seconds || (failed ? 6 : undo ? 5 : 2)) * 1000);
 	}
-	// What a keyed line shows outlives a re-render of its page, such as the overview's after the
-	// service changed phase, for as long as the alert would show it: the line registered under the
-	// same key takes it over, unless a retry or a newer outcome replaced it before.
 	const told = new Map();
 	function keep(line, text, tone) {
 		for (const [key, held] of keyed) if (held === line) told.set(key, { line, text, tone, until: Date.now() + linger });
@@ -242,11 +211,6 @@ export function mount(root, invoke) {
 			}
 		}
 	}
-	// An action's error goes to the line of the row or card its control sits in; the alert at the
-	// top keeps what has no such place. An error the page already wrote beside its control (shown
-	// names the element) is not repeated while that element is on screen: still on the page, and
-	// in the control's dialog when there is one, as the page behind a dialog is out of view.
-	// The router's error codes read in the plugin's language, as the service's problem does under the power button.
 	function report(control, error) {
 		const shown = error?.shown,
 			open = control?.closest('dialog[open]');
@@ -258,8 +222,6 @@ export function mount(root, invoke) {
 			keep(line, message, 'error');
 		} else notify(message, 'error', open && control.isConnected && !control.closest('.ow-modal-head') ? () => control.isConnected && control.click() : null, open);
 	}
-	// After an action re-rendered the page, its outcome goes to the line now registered under the
-	// first key the page has; a key registered as covered means the page already shows it.
 	function tell(keys, text, tone = 'error') {
 		for (const key of [keys].flat()) {
 			if (!keyed.has(key)) continue;
@@ -275,15 +237,10 @@ export function mount(root, invoke) {
 	function button(text, handler, cls = '') {
 		const el = h('button', { type: 'button', class: cls }, text);
 		el.addEventListener('click', async (ev) => {
-			// A control the view marks aria-disabled stays focusable and ignores presses, as it
-			// does while its own action runs.
 			if (el.disabled || el.hasAttribute('aria-busy') || el.getAttribute('aria-disabled') === 'true' || held(el)) {
 				ev.preventDefault();
 				return;
 			}
-			// A new attempt clears what the last one reported. A line about a blocking condition
-			// is cleared by the page once it actually retries; a dialog's status line is cleared by
-			// any of its buttons.
 			const line = feedbackFor(el);
 			if (line && !line.contains(el) && !line.classList.contains('ow-blocking')) hush(line);
 			const status = el.closest('dialog')?.querySelector('.ow-modal-status');
@@ -291,8 +248,6 @@ export function mount(root, invoke) {
 				status.hidden = true;
 				status.textContent = '';
 			}
-			// Keep the trigger focusable so native dialogs can restore focus after
-			// an asynchronous action. The view owns the actual disabled state.
 			el.setAttribute('aria-busy', 'true');
 			el.setAttribute('aria-disabled', 'true');
 			try {
@@ -306,23 +261,17 @@ export function mount(root, invoke) {
 		});
 		return el;
 	}
-	// A redraw drops the focused control with the content it replaces. The control drawn in its
-	// place under the same data-focus-key takes the focus back, unless focus moved on meanwhile.
 	function refocus(scope, key) {
 		const active = document.activeElement;
 		if (!key || (active && active !== document.body) || root.querySelector('dialog[open]')) return;
 		scope.querySelector('[data-focus-key="' + CSS.escape(key) + '"]')?.focus({ preventScroll: true });
 	}
-	// While a dialog's main button runs, the dialog stays: its other buttons, Esc and the backdrop wait.
 	const held = (el) => {
 		const d = el.closest('dialog.ow-modal');
 		return !!d && el.closest('.ow-modal-foot, .ow-modal-head') !== null && !!d.querySelector('.ow-modal-foot [aria-busy="true"]') && !el.hasAttribute('aria-busy');
 	};
 	let saying = 0;
-	// A dialog's head: the back arrow of a flow's later steps, the title, a line under it or the flow's
-	// steps, and × unless the dialog asks a question.
 	function dialogHead(d, { title, description = '', steps = null, back = null, question = false }) {
-		// What a question says it will do is read with its title.
 		const said = description && h('p', { id: 'ow-said-' + ++saying }, description);
 		if (said) d.setAttribute('aria-describedby', said.id);
 		else d.removeAttribute('aria-describedby');
@@ -348,12 +297,7 @@ export function mount(root, invoke) {
 		d.setAttribute('aria-label', title);
 		return head;
 	}
-	// A dialog: size is 's' (400px, a question), '' (480px, a form) or 'l' (600px, a list or a flow).
-	// Its errors show in the warning bar at the top of its body. d.head() redraws the head for the
-	// next step of a flow; on a phone the dialog is a sheet that a drag down closes.
 	function dialog(title, body, { description = '', size = '', steps = null, back = null, question = false } = {}) {
-		// Closed, a dialog returns focus to the control that opened it, or, when a redraw meanwhile
-		// replaced that control, to the one drawn in its place.
 		const opener = document.activeElement,
 			openerKey = opener?.dataset?.focusKey;
 		const d = h('dialog', { class: 'ow-modal' + (size ? ' ow-' + size : '') });
@@ -361,9 +305,6 @@ export function mount(root, invoke) {
 		let head = dialogHead(d, { title, description, steps, back, question });
 		d.append(grip, head, watchBody(h('div', { class: 'ow-modal-body' }, h('p', { class: 'ow-modal-status', role: 'alert', hidden: true }), body)));
 		d.grip = grip;
-		// A new head for the next step; the focus it held moves to the dialog, or to the new 返回.
-		// A new head for the next step; the focus it held moves to the new 返回, and focus the step's
-		// change dropped, with the button that was pressed, goes to the new step's title.
 		d.head = (options) => {
 			const held = head.contains(document.activeElement);
 			const next = dialogHead(d, { title, ...options });
@@ -375,7 +316,6 @@ export function mount(root, invoke) {
 				if (d.open && (!at || at === document.body || !d.contains(at))) next.querySelector('h2')?.focus();
 			});
 		};
-		// Opened, the dialog itself takes the focus: Tab goes on to its controls.
 		d.setAttribute('autofocus', '');
 		d.tabIndex = -1;
 		root.append(d);
@@ -389,8 +329,6 @@ export function mount(root, invoke) {
 		}, { once: true });
 		d.showModal();
 		d.focus();
-		// A press on the backdrop closes the dialog: one that starts and ends outside it, not a
-		// selection dragged out of it, and not the second click of a double click that opened it.
 		const opened = performance.now(),
 			outside = (e) => {
 				if (e.target !== d) return false;
@@ -424,7 +362,6 @@ export function mount(root, invoke) {
 		});
 		return d;
 	}
-	// A dialog's body says when more of it lies below, so its foot fades only then.
 	function watchBody(body) {
 		const look = () => {
 			const more = body.scrollTop + body.clientHeight < body.scrollHeight - 1;
@@ -436,10 +373,7 @@ export function mount(root, invoke) {
 		look();
 		return body;
 	}
-	// The buttons at a dialog's foot: 取消 and the main one on the right, a text button on the left.
 	const foot = (...buttons) => h('div', { class: 'ow-modal-foot' }, ...buttons);
-	// Another view takes a dialog's place, at its width: a question asked from inside it, or what an
-	// action found. back(value) brings the dialog back, as Esc does, and settles ended with value.
 	function swap(within, { title, description = '', question = false, content }) {
 		const kept = [...within.childNodes],
 			asker = document.activeElement,
@@ -471,11 +405,6 @@ export function mount(root, invoke) {
 		within.focus();
 		return { back, ended, settle };
 	}
-	// What deletes something or replaces the configuration asks first: by default the question in a
-	// 400px dialog without ×, 取消 and the action sharing the width; red only for what cannot be had
-	// back. Asked from inside a dialog, the question takes that dialog's place, still without ×, and
-	// 取消 or Esc go back to it; once the action ran the dialog closes, or with stay comes back. later
-	// names the way out, such as 稍后; detail is shown above the foot. Resolves whether the action ran.
 	function confirm(title, text, label, handler, { tone = 'danger', detail = null, later = t('取消'), size = 's', question = true, stay = false, within = null } = {}) {
 		let accepted = false;
 		const act = (done) => button(label, async () => {
@@ -492,12 +421,7 @@ export function mount(root, invoke) {
 		body.append(...[detail, foot(button(later, () => d.close()), act(() => d.close()))].filter(Boolean));
 		return new Promise((resolve) => d.addEventListener('close', () => resolve(accepted), { once: true }));
 	}
-	// Each open menu's close, with its button.
 	const openMenus = new Map();
-	// The rarer actions of a row or a card behind a button, ⋯ unless trigger says otherwise. items
-	// (or a function giving them when it opens) are [label, handler, { danger, disabled, checked,
-	// note }] or '-' for a line. An action's error is reported against the trigger.
-	// A menu's button, told from the page's others by its label, or its text where it has none.
 	const menuKey = (b) => b.getAttribute('aria-label') || b.textContent.trim();
 	const triggers = (within, key) => [...within.querySelectorAll('[aria-haspopup="menu"]')].filter((b) => menuKey(b) === key);
 	function menu(label, items, { trigger = null } = {}) {
@@ -520,7 +444,6 @@ export function mount(root, invoke) {
 		const away = (e) => {
 			if (list && !list.contains(e.target) && !t.contains(e.target)) close(false);
 		};
-		// The menu follows its button as the page scrolls, and goes once the button is out of view.
 		const place = () => {
 			if (!list) return;
 			const m = list.getBoundingClientRect();
@@ -545,7 +468,6 @@ export function mount(root, invoke) {
 			point = null;
 			open();
 		});
-		// A right-click opens the same menu where the pointer is.
 		t.openAt = (x, y) => {
 			close(false);
 			point = { x, y };
@@ -561,7 +483,6 @@ export function mount(root, invoke) {
 					continue;
 				}
 				const [text, run, opts = {}] = item;
-				// A switch item (opts.on) turns a setting on or off, as 自动更新 does.
 				const role = opts.on != null ? 'menuitemcheckbox' : opts.checked == null ? 'menuitem' : 'menuitemradio';
 				const b = h('button', { type: 'button', role, class: opts.danger ? 'ow-quiet-danger' : null, tabIndex: -1 }, text);
 				if (opts.checked != null) {
@@ -597,14 +518,12 @@ export function mount(root, invoke) {
 					e.stopPropagation();
 					close();
 				} else if (e.key === 'Tab') {
-					// Back on its button, the Tab goes on from there.
 					close();
 				}
 			});
 			(t.closest('dialog[open]') || root).append(list);
 			openMenus.set(close, t);
 			place();
-			// A redraw that replaced the button takes its menu with it.
 			const alive = () => {
 				if (!list) return;
 				if (!t.isConnected) return close(false);
@@ -648,8 +567,6 @@ export function mount(root, invoke) {
 		try {
 			accepted = await rpc(method, args);
 		} catch (e) {
-			// The router may already be applying the change when the connection drops; the
-			// next status read shows what actually happened.
 			if (!transient(e) || !['start', 'stop', 'mode'].includes(method)) throw e;
 			await delay(1500);
 			return {};
@@ -686,10 +603,7 @@ export function mount(root, invoke) {
 			if (here) a.setAttribute('aria-current', 'page');
 			else a.removeAttribute('aria-current');
 		}
-		// 活动 opens the tab last shown.
 		if (activity.has(page)) items.querySelector('a[data-page="connections"]').href = '#' + page;
-		// On a phone the pills scroll sideways: another page brings its pill into view, moving the row
-		// of pills only, never the page.
 		const pill = items.querySelector('a[aria-current]');
 		if (pill && drawn !== page && items.scrollWidth > items.clientWidth) {
 			const r = pill.getBoundingClientRect(), row = items.getBoundingClientRect();
@@ -697,7 +611,6 @@ export function mount(root, invoke) {
 			else if (r.right > row.right) items.scrollLeft += r.right - row.right + 16;
 		}
 		main.setAttribute('aria-busy', 'true');
-		// Another page shows a bar while it loads, over the old one, which takes no more presses.
 		const moving = drawn !== page;
 		if (moving && main.firstChild) main.inert = true;
 		const slow = setTimeout(() => {
@@ -729,9 +642,6 @@ export function mount(root, invoke) {
 				notify,
 				report,
 				tell,
-				// A feedback line for the controls inside scope, optionally under a key for tell().
-				// An assertive line reports a blocking condition: its control's next press leaves
-				// it to the page, which clears it once it actually retries.
 				feedback: (scope, key, { assertive = false, covered = false } = {}) => {
 					const line = feedback(scope, assertive);
 					if (assertive) line.classList.add('ow-blocking');
@@ -748,12 +658,10 @@ export function mount(root, invoke) {
 				signal: controller.signal,
 				refresh: render,
 				write,
-				// A change to the saved policy, made by edit(policy) on the policy the router has now.
 				savePolicy: (edit) => write((saved) => run('policy', { revision: saved.revision, policy: edit(saved.policy || {}) })),
 			};
 			let kernelState;
 			ui.kernelStatus = () => kernelState ||= rpc('kernel_read', { action: 'status' });
-			// The plan in use as it routes: its groups over the nodes of the subscriptions used together.
 			ui.catalog = async () => {
 				const source = status.intent.source;
 				const selectedKernel = (await ui.kernelStatus()).selected || '';
@@ -805,17 +713,11 @@ export function mount(root, invoke) {
 				timer = setTimeout(tick, interval);
 				controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 			};
-			// The router's state, read every few seconds: a new phase, saved settings or repairs redraw
-			// the page, unless a dialog is open over it. each(st) sees every read, steady(st) the reads
-			// that change none of these.
-			// A node or region picked, here, elsewhere or by failover, changes the revision, the choices and
-			// the regions followed but no setting: the page follows it in place.
 			const settings = (saved) => JSON.stringify({ ...saved, revision: 0, choices: null, follow: null });
 			ui.watch = ({ each, steady } = {}, interval = 2500) => ui.poll(async () => {
 				const st = await rpc('status');
 				if (controller.signal.aborted) return;
 				each?.(st);
-				// Where nodes' traffic leaves changed: the regions are read again, and place the nodes.
 				const placed = st.places !== status.places;
 				if (placed || st.phase !== status.phase || settings(st.saved) !== settings(status.saved) || String(st.repair || '') !== String(status.repair || '')) {
 					if (!root.querySelector('dialog[open]')) {
@@ -829,16 +731,12 @@ export function mount(root, invoke) {
 				status.saved.follow = st.saved.follow;
 				await steady?.(st);
 			}, interval);
-			// The pages place nodes by the router's region table and the exits it saw: read once, again
-			// after a failure or a change of the exits.
 			await (regionsRequest ||= loadRegions(rpc).catch(() => (regionsRequest = null)));
 			if (controller.signal.aborted) return;
 			const content = await views[page][1](ui);
 			if (controller.signal.aborted) return;
 			const focused = document.activeElement,
 				focusKey = drawn === page && main.contains(focused) ? focused.dataset.focusKey : '';
-			// A menu open on the page opens again on its button's counterpart when the same page is
-			// drawn again, as a change saved a moment before redraws it; the item in focus keeps it.
 			const again = drawn === page && drawnDetail === detail,
 				reopen = [...openMenus].filter(([, b]) => main.contains(b)).map(([close, b]) => {
 					const at = [again && menuKey(b), triggers(main, menuKey(b)).indexOf(b)];
@@ -846,8 +744,6 @@ export function mount(root, invoke) {
 					return at;
 				}),
 				item = reopen.length && focused?.closest?.('.ow-menu') ? focused.textContent : '';
-			// Kept outcomes are in their new lines before these are shown: they are not news, so a
-			// screen reader does not read them out again at every redraw.
 			keyed = lines;
 			retell();
 			pane.classList.toggle('ow-flush', page === 'overview');
@@ -863,7 +759,6 @@ export function mount(root, invoke) {
 			if (!controller.signal.aborted) {
 				keyed = new Map();
 				drawn = '';
-				// The page cannot load: what the router said stays, for the log.
 				pane.classList.remove('ow-flush');
 				main.replaceChildren(emptyState({ icon: 'alert', title: t('无法加载页面'), text: diagnosticMessage(e.message), action: button(t('重试'), render, 'ow-primary') }));
 				placeAlert(main);
@@ -877,22 +772,17 @@ export function mount(root, invoke) {
 			}
 		}
 	}
-	// The page's notice sits under its head, or above the page when it has none, as 首页.
 	function placeAlert(content) {
 		const head = content.querySelector('.ow-page-head');
 		if (head) head.after(alert);
 		else main.before(alert);
 	}
-	// Changes to the saved settings go one after another, each on the settings as the router has
-	// them then: a second change made before the page redrew keeps the first and names the latest
-	// revision. change(saved) makes the write.
 	let writing = Promise.resolve();
 	function write(change) {
 		const next = writing.then(async () => change((await rpc('status')).saved));
 		writing = next.catch(() => {});
 		return next;
 	}
-	// An undo belongs to the page it was offered on, as in the apps: leaving the page closes it.
 	function changePage() {
 		for (const d of root.querySelectorAll('dialog[open]')) d.close();
 		for (const close of [...openMenus.keys()]) close(false);

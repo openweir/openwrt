@@ -3,14 +3,11 @@ import { regionOf, OTHER } from '../regions.js';
 import { t } from '../i18n.js';
 
 const kindName = { selector: t('手选'), urltest: t('自动'), loadbalance: t('负载均衡'), fallback: t('故障转移') };
-// The minutes since the last measurement, while it is from today; the router gives seconds.
 function since(at) {
 	const minutes = Math.floor((Date.now() - at * 1000) / 60000);
 	if (!(at > 0) || minutes < 0 || minutes >= 1440) return '';
 	return minutes < 1 ? t('刚刚测速') : minutes < 60 ? t('{n} 分钟前测速', { n: minutes }) : t('{n} 小时前测速', { n: Math.floor(minutes / 60) });
 }
-// Where a choice leads: each group's running choice, else its saved one, else what a hand-picked group
-// starts with, followed to a node or to 直连 and 拦截. The panel and the map follow the same way.
 export function router(cat, net, running) {
 	const groups = new Map(cat.groups.map((g) => [g.id, g]));
 	const next = (id) => {
@@ -27,11 +24,6 @@ export function router(cat, net, running) {
 		return chain;
 	};
 }
-// The home page's panel of policy groups, as the apps draw it: each group a box that opens in
-// place to its member groups, its regions and 直连 / 拦截. A region row chooses the region, its
-// chevron only opens it; a region of one node is that node's row. net holds what the router said about choices,
-// latencies and the running groups; changed() tells the home page a choice moved, so the map follows.
-// With only, the panel is that one group's details: its members open, without the panel's head.
 export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	const { nodes, groups: allGroups, primary } = cat;
 	const { intent } = ui.status,
@@ -47,7 +39,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	const matches = (s) => String(s).toLocaleLowerCase().includes(query());
 	const running = ui.status.phase === 'running';
 	const preferred = (id) => (running ? net.live.get(id) || net.picks[id]?.applied : '');
-	// A node's region comes from its name, which does not change; routes are worked out once a draw.
 	const places = new Map();
 	const place = (id) => {
 		if (!id?.startsWith('node:')) return null;
@@ -62,7 +53,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		return routes.get(id);
 	};
 	const revisions = new Map();
-	// A choice the router has yet to answer shows at once; one it refused shows over the group.
 	const choosing = new Map();
 	const failed = new Map();
 	let probeJob = null;
@@ -74,11 +64,8 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	const followOf = (g) => (choosing.has(g.id) ? choosing.get(g.id).region || '' : net.picks[g.id]?.follow || '');
 	const endOf = (g) => route(g.id).slice(1).at(-1) || '';
 	const sample = (id) => net.speeds[id];
-	// A node of the batch is measured once it has a new result: the router drops its old one as the
-	// batch starts.
 	const pending = (id) => probeJob?.candidates.has(id) && (sample(id) == null || JSON.stringify(sample(id)) === probeJob.before.get(id));
 	const direct = method === 'tcp' || method === 'icmp';
-	// A latency in its colour; 未响应 without an answer.
 	function latency(id, { dash = true } = {}) {
 		if (direct && id?.startsWith('node:') && (data.get(id)?.tcp_probe === false || sample(id)?.error === 'not_applicable'))
 			return h('span', { class: 'ow-latency ow-muted' }, t('不支持'));
@@ -96,13 +83,11 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		}
 		return best;
 	};
-	// 节点按延迟排序: fastest first, what has no latency yet last.
 	const byLatency = (ids) => {
 		if (!net.sorted) return ids;
 		const ms = (id) => sample(route(id).at(-1))?.latency?.delay_ms || Infinity;
 		return [...ids].sort((a, b) => ms(a) - ms(b) || 0);
 	};
-	// TCP and ICMP reach a node's server directly, as CONNECT does while the proxy is stopped.
 	const straight = () => direct || ui.status.phase !== 'running';
 	const measurable = (id) => {
 		const end = route(id).at(-1);
@@ -114,7 +99,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		const job = { candidates, before: new Map([...candidates].map((id) => [id, JSON.stringify(sample(id) ?? null)])) };
 		probeJob = job;
 		draw();
-		// The results count up while the batch runs: a read a second, each after the last one ends.
 		let tick;
 		const progress = async () => {
 			if (probeJob !== job || ui.signal.aborted) return;
@@ -126,7 +110,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		try {
 			await ui.run('test_nodes', { source: intent.source, args: { nodes: [...candidates] } });
 		} catch (err) {
-			// Cancelling or superseding a batch finishes its task with this context error.
 			if (err.message !== 'context canceled' && !quiet) throw err;
 			cancelled = true;
 		} finally {
@@ -145,14 +128,12 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		tell(t('测速完成'), [best && t('最快 {node} {ms} ms', { node: label(best.id), ms: best.ms }), silent && t('{n} 个节点超时', { n: silent }),
 			tcp && t('代理未运行，改用 TCP 测速')].filter(Boolean).join(' · '));
 	}
-	// An opened region tests the nodes measured more than five minutes ago, once in that time.
 	const stale = (id) => Date.now() - Math.max((sample(id)?.latency?.measured_at || 0) * 1000, state.tried.get(id) || 0) > 300000;
 	function refresh(ids) {
 		if (probeJob || ui.signal.aborted) return;
 		const due = ids.filter((id) => measurable(id) && stale(id));
 		if (due.length) queueMicrotask(() => measure(due, { quiet: true }));
 	}
-	// How a batch went, under the panel's head for a few seconds; the × puts it away sooner.
 	const notice = h('div', { class: 'ow-panel-notice', role: 'status', hidden: true });
 	let noticeTimer;
 	function tell(title, text) {
@@ -166,7 +147,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	ui.signal.addEventListener('abort', () => clearTimeout(noticeTimer), { once: true });
 	const reachable = (id) => (id.startsWith('region:') ? data.get(id)?.members || [] : [id]);
 	const visibleIds = () => [...new Set((global ? nodes.map((n) => n.id) : groups.flatMap((g) => g.members.flatMap(reachable))).filter((id) => matches(label(id))))];
-	// The head: the subscription, its node count and when it was measured, and 测速 or its progress.
 	const head = h('div', { class: 'ow-panel-head' });
 	const progress = h('div', { class: 'ow-meter ow-probe-progress', role: 'progressbar', 'aria-label': t('测速进度'), hidden: true }, h('i'));
 	const testAll = ui.button('', () => measure(visibleIds()), 'ow-icon-button');
@@ -178,7 +158,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		title = h('span', { class: 'ow-panel-title' }, h('strong', {}, primary?.name || primary?.source || t('当前订阅')), stamp);
 	testAll.append(icon('refresh', 20));
 	testAll.setAttribute('aria-label', t('测速'));
-	// 刚刚测速 turns into minutes as they pass.
 	ui.poll(() => {
 		if (!probeJob) drawHead();
 	}, 30000);
@@ -190,7 +169,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		const together = (ui.status.intent.pool || []).length;
 		stamp.textContent = probeJob ? t('正在测速 {done} / {total}', { done, total })
 			: [!global && t('{n} 个策略组', { n: groups.length }), t('{n} 个节点', { n: nodes.length }), together && t('{n} 份订阅一起用', { n: together + 1 }), since(last)].filter(Boolean).join(' · ');
-		// 测速 and 取消 take each other's place, and the focus with it.
 		if (only) stamp.textContent = probeJob ? t('正在测速 {done} / {total}', { done, total }) : [uses(groups[0]), since(last)].filter(Boolean).join(' · ');
 		const action = probeJob ? cancel : testAll;
 		if (head.lastChild !== action) {
@@ -215,21 +193,17 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	ui.signal.addEventListener('abort', () => clearTimeout(typing), { once: true });
 	const tools = h('div', { class: 'ow-panel-tools' }, h('label', { class: 'ow-search' }, icon('search', 14), search));
 	const list = h('div', { class: 'ow-group-list' });
-	// Each group reports its choices and tests on its own line, which outlives the redraws.
 	const lines = new Map();
 	const lineOf = (id) => {
 		if (!lines.has(id)) lines.set(id, ui.feedback());
 		return lines.get(id);
 	};
-	// An automatic group of one region's nodes stands for that region.
 	const regionIn = (id) => {
 		const g = data.get(id);
 		if (!g?.members?.length || g.kind === 'selector' || !g.members.every((m) => m.startsWith('node:'))) return '';
 		const code = codeOf(g.members[0]);
 		return g.members.every((m) => codeOf(m) === code) ? code : '';
 	};
-	// A group's rows: its member groups, its regions in the order they first come with 其他 last and
-	// the lead region first, then 直连 and 拦截.
 	function layoutOf(g, lead) {
 		const members = [], exits = [], rows = new Map();
 		const row = (code, id) => {
@@ -259,11 +233,7 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	}
 	const regionChosen = (g, r) => (r.via ? !followOf(g) && nowOf(g) === r.via : followOf(g) === r.code);
 	const holdsNow = (g, r) => r.own && !followOf(g) && r.nodes.includes(nowOf(g));
-	// The node of a region of one stands for the region: through its region group when the group
-	// reaches it no other way, and chosen with either. The nodes of a region the group reaches only
-	// through its region group are not listed.
 	const lone = (r) => r.nodes.length === 1;
-	// One row of a box: its icon, name and detail, latency and the check of the one chosen.
 	function pickRow({ key, lead, name, detail, end, chosen, silent, disabled, press, cls = '' }) {
 		const parts = [
 			h('span', { class: 'ow-choice-icon' }, lead),
@@ -301,8 +271,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		draw();
 		return send(g, choice, seq);
 	}
-	// A choice the router refused shows over the group's rows, with 重试; one the core has yet to take
-	// the router retries by itself.
 	async function send(g, choice, seq) {
 		try {
 			if (choice.region) await ui.run('select_region', { source: intent.source, group: g.id, region: choice.region });
@@ -333,14 +301,11 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 			h('span', { class: 'ow-banner-text' }, miss.error ? t('切换到 {node} 失败：{error}', { node: name, error: miss.error }) : t('切换到 {node} 失败', { node: name })), again);
 	}
 	const regionName = (code) => (code === OTHER ? t('其他') : nodes.map((n) => place(n.id)).find((p) => p?.code === code)?.name || code);
-	// What a group is and what it uses, under its name: 手选 · 香港 02.
 	const uses = (g) => {
 		const now = nowOf(g);
 		return [kindName[g.kind] || g.kind, now ? label(now) : followOf(g) && regionName(followOf(g))].filter(Boolean).join(' · ');
 	};
 	function groupBlock(g) {
-		// A search finds nodes by region, name and protocol, never by a group's name; a group shows
-		// only the nodes it finds.
 		const searching = query() !== '';
 		const open = searching || state.open.has(g.id);
 		if (!open) state.leads.delete(g.id);
@@ -428,7 +393,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		block.append(attach(block, lineOf(g.id)));
 		return block;
 	}
-	// Global mode lists the nodes on their own: what is chosen here carries all traffic.
 	function globalBlock() {
 		const g = { id: '@global', name: t('全局'), kind: 'selector', members: nodes.map((n) => n.id) };
 		const ids = byLatency(g.members.filter((id) => matches(label(id) + ' ' + (place(id)?.name || '') + ' ' + (data.get(id)?.protocol || ''))));
@@ -460,7 +424,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		if (focusKey && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected))
 			panel.querySelector('[data-focus-key="' + CSS.escape(focusKey) + '"]')?.focus({ preventScroll: true });
 	}
-	// The latency colours, at the panel's foot.
 	const legend = h('p', { class: 'ow-latency-legend' }, h('span', {}, t('延迟')),
 		h('span', { class: 'ow-latency', 'data-tone': 'good' }, '<100'), h('span', { class: 'ow-latency', 'data-tone': 'slow' }, '100–300'),
 		h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('>300 / 超时')));
@@ -470,7 +433,6 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	draw();
 	return panel;
 }
-// The panel before there is a subscription to list, or when none is chosen.
 export function emptyPanel(ui, hasSources) {
 	if (hasSources)
 		return h('aside', { class: 'ow-panel', 'aria-label': t('策略组与节点') }, h('div', { class: 'ow-panel-inner' },
@@ -481,8 +443,6 @@ export function emptyPanel(ui, hasSources) {
 		h('div', { class: 'ow-skeleton', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i'), h('i'))));
 }
 
-// What the router says of the groups of the plan in use: each group's way down to the node it uses
-// now, the node's name and its latency.
 export async function liveGroups(ui) {
 	const running = ui.status.phase === 'running';
 	const [cat, picks, speeds, live, prefs] = await Promise.all([ui.catalog(), ui.rpc('groups').catch(() => ({})), ui.rpc('latencies').catch(() => ({})),
@@ -496,13 +456,11 @@ export async function liveGroups(ui) {
 	return {
 		cat, net,
 		has: (id) => known.has(id),
-		// The node a group uses now, and its latency.
 		now(id) {
 			if (!known.has(id)) return null;
 			const end = follow(id).slice(1).at(-1);
 			return end ? { name: label(end), sample: speeds[end] || null } : null;
 		},
-		// The details of a group, the node panel's way; it follows the router while it shows.
 		panel(id) {
 			const panel = groupPanel(ui, cat, net, () => {}, { only: id });
 			net.update = async () => {
@@ -519,6 +477,5 @@ export async function liveGroups(ui) {
 		},
 	};
 }
-// A latency as the lists show it at a row's end.
 export const latencyText = (sample) => sample?.latency ? h('span', { class: 'ow-latency', 'data-tone': latencyTone(sample) }, sample.latency.delay_ms + ' ms')
 	: sample?.error ? h('span', { class: 'ow-latency', 'data-tone': 'bad' }, t('超时')) : null;

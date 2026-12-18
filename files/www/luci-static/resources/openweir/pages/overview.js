@@ -8,24 +8,19 @@ import { focusKeys } from './settings.js';
 import { firewallDetails, conflictRow, storageRow } from './environment.js';
 import { t } from '../i18n.js';
 
-// How long the proxy has run, in its largest unit.
 function uptime(ms) {
 	const s = Math.max(0, Math.floor(ms / 1000));
 	const days = Math.floor(s / 86400), hours = Math.floor(s / 3600), minutes = Math.floor(s / 60);
 	return days ? t('已运行 {n} 天', { n: days }) : hours ? t('已运行 {n} 小时', { n: hours }) : minutes ? t('已运行 {n} 分钟', { n: minutes }) : t('刚刚连接');
 }
-// What a press on the card's button does: off it connects; connecting, the router is still taking
-// over; on, it disconnects; disconnecting, it waits for the router to let go.
 function powerLook({ intent, phase }) {
 	if (phase === 'releasing') return 'disconnecting';
-	// Until the router takes up a new intent it still reports the phase of the old one.
 	if (!intent.enabled)
 		return ['running', 'starting', 'protected', 'release_failed'].includes(phase) ? 'disconnecting' : 'off';
 	if (phase === 'initializing' || phase === 'starting' || (phase === 'direct' && intent.mode !== 'direct'))
 		return 'connecting';
 	return 'on';
 }
-// The map card's states: [title, tone of the title and glow, tone of the place on the map].
 const looks = {
 	running: [t('全屋已保护'), 'good', 'good'],
 	connecting: [t('连接中…'), 'info', 'info'],
@@ -41,12 +36,9 @@ const looks = {
 	mend: [t('状态待修复'), 'bad', 'bad'],
 };
 const shields = { good: 'shieldCheck', bad: 'shieldX' };
-// The phone and the wide card lay the map out differently: pixels a degree, and where the place sits.
 const mapLayout = (width) => (width <= 650 ? { scale: 9.5, at: [0.425, 0.565] } : { scale: 7.5, at: [0.45, 0.49] });
 const dotted = (...parts) => parts.filter(Boolean).flatMap((part, i) => (i ? [' · ', part] : [part]));
-// What the takeover's repair buttons say they do while they run.
 const repairs = { rules: [t('重新写入'), t('正在重新写入…')], restart: [t('重启代理'), t('正在重启代理…')] };
-// 首页: the policy groups on the left; the map card, which is the switch.
 export async function overview(ui) {
 	const intent = ui.status.intent,
 		running = ui.status.phase === 'running';
@@ -64,9 +56,6 @@ export async function overview(ui) {
 	const kernelUpdates = new EventTarget();
 	kernelUpdates.addEventListener('change', (event) => { kernel = event.detail; }, { signal: ui.signal });
 	watchKernel(ui, kernel, kernelUpdates);
-	// What the router said about the groups: the saved and running choices and the latencies, shared
-	// by the panel and the map, read again every few seconds. A read that answers after a later one is
-	// dropped; one that changes anything redraws both through changed().
 	let signature = '', asked = 0, answered = 0;
 	const net = {
 		method: prefs.latency?.method || 'connect',
@@ -94,12 +83,9 @@ export async function overview(ui) {
 			return true;
 		},
 	};
-	// A broken takeover the router can mend reads 状态待修复, whatever phase it left the proxy in.
 	const offered = (ui.status.repair || []).filter((action) => repairs[action]);
 	const mending = offered.length > 0;
 	const phase = ui.status.phase;
-	// The node the house goes out through: the first group's choice, or the global one, followed
-	// through the groups it picks to a node.
 	const byId = new Map([...cat.nodes, ...cat.groups].map((x) => [x.id, x]));
 	const entry = intent.mode === 'global' ? '@global' : intent.mode === 'smart' ? cat.groups.find((g) => !g.hidden)?.id : '';
 	const entryName = entry === '@global' ? t('全局') : entry ? ui.name(entry) : '';
@@ -108,7 +94,6 @@ export async function overview(ui) {
 		return end?.startsWith('node:') ? end : '';
 	}
 	let nodeId = exitNode();
-	// Off, the card's button says what a press does first; while a press downloads the kernel it says so.
 	let preparing = false;
 	let look = powerLook(ui.status);
 	function state() {
@@ -127,11 +112,6 @@ export async function overview(ui) {
 	const title = h('h2', { class: 'ow-map-title' }),
 		line = h('p', { class: 'ow-map-line' }),
 		note = h('small', { class: 'ow-map-note' });
-	// Under the status line: why the proxy is not running as asked, with the repairs on offer, or
-	// what the last start said. It keeps the proxy from working, so it is announced at once, but
-	// only as news: the page redraws at every phase, and after a fault the router's retries clear the
-	// problem while they start and set it again when they fail; the same problem back in a new line
-	// shows without being read out again, until the proxy runs or stops.
 	const problem = ui.status.error ? diagnosticMessage(ui.status.error) : '',
 		settled = phase === 'running' || phase === 'direct';
 	const action = ui.button('', () => press(), 'ow-map-action');
@@ -139,7 +119,6 @@ export async function overview(ui) {
 	const powerLine = ui.feedback(action, null, { assertive: true });
 	powerLine.classList.add('ow-map-problem');
 	const repairLine = ui.feedback();
-	// One repair at a time: while one runs, the other waits.
 	const fixes = offered.map((name) => {
 		const b = ui.button(repairs[name][0], async () => {
 			b.textContent = repairs[name][1];
@@ -170,10 +149,6 @@ export async function overview(ui) {
 		if (problem) ui.memory.problem = problem;
 		else if (settled) delete ui.memory.problem;
 	});
-	// Once the core runs and the traffic is taken over, the router waits a few seconds for the
-	// core to stay healthy before it counts the start; those seconds count down here every second,
-	// between status reads. The router rounds up, so the earliest end it has given is the closest;
-	// one more than a second later belongs to a new attempt.
 	let confirmEnd = 0;
 	function confirming(st) {
 		if (!(st.confirmation_seconds > 0)) return;
@@ -222,7 +197,6 @@ export async function overview(ui) {
 		line.replaceChildren(...[first].flat().filter(Boolean));
 		note.replaceChildren(...(wide === phone ? [wide] : [wide, phone].map((text, i) => text?.length && h('span', { class: i ? 'ow-phone-only' : 'ow-wide-only' }, text))).filter(Boolean));
 	}
-	// The button: its word, its look, and whether a press does anything now.
 	function paint() {
 		const now = state();
 		const [name, tone, mark] = looks[now];
@@ -255,14 +229,11 @@ export async function overview(ui) {
 		if (now === 'releasing' || now === 'release_failed' || now === 'preparing') return;
 		if (now === 'mend') return ui.go('logs');
 		if (now === 'empty') return setup ? setup() : ui.go('subscriptions');
-		// Connecting and disconnecting act at once: the card's change is the answer.
 		if (look === 'connecting' || look === 'on') {
 			const before = look;
 			look = 'disconnecting';
 			paint();
 			try {
-				// An open dialog holds the page's redraws back, so a change saved meanwhile is not in
-				// the page: the stop names the revision now current.
 				await ui.write((saved) => ui.run('stop', { revision: saved.revision }));
 			} catch (error) {
 				look = before;
@@ -272,12 +243,9 @@ export async function overview(ui) {
 			await ui.refresh();
 			return;
 		}
-		// Connecting again: what stopped the last attempt no longer applies, and what stops this
-		// one is news.
 		hush(powerLine);
 		powerLine.setAttribute('role', 'alert');
 		if (!kernel.selected) {
-			// Connecting needs a kernel: download the newest stable one first.
 			preparing = true;
 			paint();
 			try {
@@ -290,7 +258,6 @@ export async function overview(ui) {
 			}
 			preparing = false;
 		}
-		// Connecting shows at once; the refresh confirms it, a refusal rolls it back.
 		look = 'connecting';
 		paint();
 		try {
@@ -302,15 +269,9 @@ export async function overview(ui) {
 		}
 		await ui.refresh();
 	}
-	// The map is drawn once and moved for the size it has, the places it marks and their tone. While on,
-	// it marks every exit in use as the apps do, frames them together and names each beside its place.
-	// A drag moves it and a pinch, or ctrl and the wheel, zooms it: a few seconds after a drag it goes
-	// back, and a zoom springs back as it is let go.
 	let markTone = '';
 	const world = worldMap();
 	const stocked = new Set(cat.nodes.map((n) => regionOf(n.name, n.id)).filter((r) => r?.lon != null).map((r) => r.code));
-	// Where a node's traffic leaves: its region, at the city it was seen leaving from when the router
-	// knows it.
 	const spotOf = (id) => {
 		const r = regionOf(byId.get(id)?.name, id), seen = exitPlace(id);
 		return r && seen?.lat != null && seen.lon != null ? { ...r, lat: seen.lat, lon: seen.lon, city: seen.city } : r;
@@ -329,7 +290,6 @@ export async function overview(ui) {
 	let pan = null, drag = null, idle = 0, flight = 0;
 	let pinch = 1, pinching = null, spring = 0, wheelEnd = 0;
 	let rest = null, glide = null, glideFrame = 0, drawnScale = 7.5, covered = [], sides = new Map();
-	// A region was chosen when the way out follows one or goes through a group of one region's nodes.
 	const codes = new Map();
 	const codeOf = (id) => {
 		if (!codes.has(id)) codes.set(id, regionOf(byId.get(id)?.name, id)?.code);
@@ -342,8 +302,6 @@ export async function overview(ui) {
 		const code = codeOf(g.members[0]);
 		return !!code && g.members.every((m) => codeOf(m) === code);
 	};
-	// The exits in use, as the apps light them: each shown group's in smart mode, the global one's in
-	// global mode. Each is a region, the node first used there and whether a group chose it as a region.
 	let used = null;
 	function exits() {
 		if (used?.picks === net.picks && used.live === net.live) return used.list;
@@ -362,15 +320,12 @@ export async function overview(ui) {
 		used = { picks: net.picks, live: net.live, list };
 		return list;
 	}
-	// What the map marks: while on, the exits in use with the one shown() picks first; otherwise that place.
 	function marked() {
 		const place = shown();
 		const list = state() === 'running' ? exits() : [];
 		const all = [...list.filter((x) => x.place.code === place?.code), ...list.filter((x) => x.place.code !== place?.code)];
 		return all.length ? all : place ? [{ place, node: '', viaRegion: false }] : [];
 	}
-	// An exit's label, as the apps write it: the region when it was chosen as a region, else the node in
-	// use there, and that node's latency in its colour.
 	function words(out) {
 		const node = byId.get(out.node);
 		const sample = node ? net.speeds[node.id] : null;
@@ -378,7 +333,6 @@ export async function overview(ui) {
 		const delay = ms != null ? ms + ' ms' : sample?.error && sample.error !== 'not_applicable' ? t('未响应') : '';
 		return { name: out.viaRegion || !node ? out.place.name : nodeLabel(node.name), delay, tone: delay && latencyTone(sample) };
 	}
-	// The cards over the map, in the map's own pixels.
 	function cards() {
 		const frame = map.getBoundingClientRect();
 		return [...map.querySelectorAll(':scope > :is(.ow-map-status, .ow-map-panel)')].filter((el) => el.offsetWidth).map((el) => {
@@ -386,8 +340,6 @@ export async function overview(ui) {
 			return { left: box.left - frame.left, top: box.top - frame.top, right: box.right - frame.left, bottom: box.bottom - frame.top };
 		});
 	}
-	// The view at rest: one place where the layout puts it, several framed together in what the cards
-	// leave of the map around that point.
 	function resting(spots, width, height, lead, scale, at) {
 		const key = spots.map((p) => p.code).join();
 		if (spots.length < 2) return { key, center: spots[0] || hongKong, zoom: 1 };
@@ -397,7 +349,6 @@ export async function overview(ui) {
 		const size = { width: 2 * Math.min(x - lead, width - x), height: 2 * Math.max(0, Math.min(y - top, bottom - y)) };
 		return { key, ...framing(spots, size, { scale }) };
 	}
-	// Where the view is: at rest, or on its way there from the last one.
 	function view() {
 		if (!glide) return rest;
 		const k = Math.min(1, (performance.now() - glide.start) / 600), e = 1 - (1 - k) ** 3, from = glide.from;
@@ -416,8 +367,6 @@ export async function overview(ui) {
 		}
 		return sizes.get(el);
 	};
-	// The labels, placed where the map rests (or was dragged to) and moved with their places. While a drag,
-	// a zoom or the way back runs they keep their sides and fade where they would leave the free map.
 	function drawTags(lit, landed, others, room, placing) {
 		const named = state() === 'running' ? lit : [];
 		while (tagLayer.children.length < named.length) tagLayer.append(h('div', { class: 'ow-map-tag', hidden: true }));
@@ -451,7 +400,6 @@ export async function overview(ui) {
 		markTone = tone;
 		const width = map.clientWidth, height = map.clientHeight;
 		if (!width || !height) return;
-		// The place sits in the middle of what the floating rail and panel leave of the map.
 		const lead = Math.min(width / 2, parseFloat(getComputedStyle(map).getPropertyValue('--ow-lead')) || 0);
 		const layout = mapLayout(width - lead);
 		const at = [(lead + (width - lead) * layout.at[0]) / width, layout.at[1]];
@@ -484,7 +432,6 @@ export async function overview(ui) {
 	}
 	const resize = new ResizeObserver(() => drawMap());
 	resize.observe(map);
-	// The name over the place the pointer rests on; a redraw moves it with the place.
 	function point(hit) {
 		tip.hidden = !hit;
 		if (!hit) return;
@@ -511,8 +458,6 @@ export async function overview(ui) {
 			flight = requestAnimationFrame(step);
 		}, 5000);
 	}
-	// A zoom holds between 0.6 and 4 times the view at rest while it is held, and springs back to it
-	// when let go; a map moved away then goes back as after a drag.
 	const held = (value) => Math.min(4, Math.max(0.6, value));
 	function holdZoom(by, from = {}) {
 		clearTimeout(idle);
@@ -592,7 +537,6 @@ export async function overview(ui) {
 	map.addEventListener('pointerup', drop);
 	map.addEventListener('pointercancel', drop);
 	map.addEventListener('pointerleave', () => point(null));
-	// Browsers send a trackpad's pinch as the wheel with ctrl held; the wheel alone scrolls the page.
 	map.addEventListener('wheel', (e) => {
 		if (!e.ctrlKey) return;
 		e.preventDefault();
@@ -603,7 +547,6 @@ export async function overview(ui) {
 		clearTimeout(wheelEnd);
 		wheelEnd = setTimeout(letGo, 200);
 	}, { passive: false });
-	// Safari sends a trackpad's pinch as gestures; on a touch screen the fingers above handle it.
 	map.addEventListener('gesturestart', (e) => {
 		e.preventDefault();
 		if (!fingers.size) holdZoom('gesture');
@@ -624,7 +567,6 @@ export async function overview(ui) {
 		clearTimeout(wheelEnd);
 		for (const frame of [flight, spring, glideFrame]) cancelAnimationFrame(frame);
 	}, { once: true });
-	// Kernel progress changes what an idle card offers.
 	kernelUpdates.addEventListener('change', () => look === 'off' && !preparing && paint(), { signal: ui.signal });
 	const modes = focusKeys(segment(ui, t('代理模式'), modeNames, intent.mode, async (mode) => {
 		await ui.write((saved) => ui.run('mode', { mode, revision: saved.revision }));
@@ -645,7 +587,6 @@ export async function overview(ui) {
 	paint();
 	ui.poll(timer, 1000);
 	onShown.push(() => drawMap());
-	// Without a subscription the setup opens once; the map card's 添加订阅 offers it again.
 	let setup = null;
 	if (!ui.sources.some((s) => !s.revoked)) {
 		const [env, conflicts] = await Promise.all([ui.rpc('environment').catch(() => null), ui.rpc('conflicts').catch(() => null)]);
@@ -668,10 +609,8 @@ export async function overview(ui) {
 	}) : emptyPanel(ui, ui.sources.some((s) => !s.revoked));
 	const content = h('div', { class: 'ow-home' }, panel, h('div', { class: 'ow-home-main' }, mapCard));
 	ui.watch({
-		// The countdown keeps in step while an open dialog holds a redraw back.
 		each: (st) => st.phase === ui.status.phase && confirming(st),
 		async steady(st) {
-			// The exit is looked up in the background; once known it moves the place on the map.
 			const moved = (st.exit?.country || '') !== (exit?.country || '') || (st.exit?.city || '') !== (exit?.city || '');
 			exit = st.exit || null;
 			if (moved) drawMap();

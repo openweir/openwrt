@@ -15,9 +15,6 @@ const sources = {
 	kernel: t('内核'),
 };
 const outcome = (v) => (v === 'traffic_observed' ? t('已建立') : resultName[v] || v || '—');
-// The router's QUIC rules, as the core reports them (router config.go): QUIC the proxy would carry
-// is refused so that browsers fall back to TCP. Mainland names the proxy must carry count as foreign.
-// With the overseas bypass the proxy carries the mainland alone, so QUIC to it is refused instead.
 const routerRules = {
 	'AND,((NETWORK,UDP),(DST-PORT,443),(RULE-SET,openweir-cn-proxied))': t('拦截 QUIC · 需代理的大陆域名'),
 	'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((RULE-SET,openweir-dns-cn))),(NOT,((RULE-SET,openweir-ip-cn,no-resolve))))':
@@ -25,23 +22,16 @@ const routerRules = {
 	'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((RULE-SET,openweir-cn-proxied))),(OR,((RULE-SET,openweir-dns-cn),(RULE-SET,openweir-ip-cn,no-resolve))))':
 		t('拦截大陆 QUIC · 绕过海外'),
 };
-// A connection's result: a dot by how it went.
 const resultDot = (c) => (c.result === 'failed' ? 'bad' : c.outbound === '@reject' ? '' : c.result === 'traffic_observed' ? 'good' : '');
-// The time of a log entry: month, day and time.
 const stamp = (t) => datetime(t).slice(5);
-// How long a connection lasted, or has lasted so far, in its largest unit.
 function lasted(c) {
 	if (!c.created_at || c.outbound === '@reject') return '—';
 	const s = Math.max(0, Math.round(((c.closed_at || Date.now()) - c.created_at) / 1000));
 	return s < 60 ? t('{n} 秒', { n: s }) : s < 3600 ? t('{n} 分', { n: Math.floor(s / 60) }) : t('{n} 小时', { n: Math.floor(s / 3600) });
 }
-// What a connection carried, by the direction that carried more.
 const carried = (c) => (!c.upload && !c.download ? '—' : (c.download || 0) >= (c.upload || 0) ? '↓ ' + bytes(c.download) : '↑ ' + bytes(c.upload));
-// Whether a connection is still open: the core relays it and the page can close it.
 const live = (c) => c.id && !c.closed_at && c.result !== 'failed' && c.outbound !== '@reject';
-// How fast an open connection moves now, by the faster direction.
 const speed = (c) => (!live(c) ? '—' : (c.down_rate || 0) >= (c.up_rate || 0) ? '↓ ' + bytes(c.down_rate || 0) + '/s' : '↑ ' + bytes(c.up_rate) + '/s');
-// The orders the connections can take, newest first by default; each sorts the largest first.
 const sorts = [['time', t('按时间排序')], ['rate', t('按速率排序')], ['traffic', t('按流量排序')], ['duration', t('按时长排序')]];
 const sortKey = {
 	time: (c) => c.created_at || 0,
@@ -49,7 +39,6 @@ const sortKey = {
 	traffic: (c) => (c.download || 0) + (c.upload || 0),
 	duration: (c) => (c.created_at && c.outbound !== '@reject' ? (c.closed_at || Date.now()) - c.created_at : -1),
 };
-// Mihomo's rule types, as the page names them.
 const mihomoRules = {
 	Domain: t('域名'), DomainSuffix: t('域名后缀'), DomainKeyword: t('域名关键词'), DomainRegex: t('域名正则'), DomainWildcard: t('域名通配'),
 	GeoSite: t('域名分类'), GeoIP: t('IP 归属地'), SrcGeoIP: t('来源 IP 归属地'), IPASN: t('IP 归属网络'), SrcIPASN: t('来源 IP 归属网络'),
@@ -58,11 +47,9 @@ const mihomoRules = {
 	Network: t('网络'), ProcessName: t('进程'), ProcessPath: t('进程路径'), Uid: t('用户'), DSCP: 'DSCP',
 	AND: t('同时满足'), OR: t('满足任一'), NOT: t('不满足'), SubRules: t('子规则'),
 };
-// The custom rules' fields a mihomo rule type comes from.
 const customFields = { Domain: 'domain', DomainSuffix: 'domain_suffix', DomainKeyword: 'domain_keyword', IPCIDR: 'ip_cidr', IPCIDR6: 'ip_cidr', SrcIPCIDR: 'source_ip_cidr', DstPort: 'port' };
 export async function records(ui) {
 	const logs = ui.page === 'logs';
-	// 连接 and 日志 are the two tabs of 活动.
 	const tabs = h('nav', { class: 'ow-segment', 'aria-label': t('活动') },
 		h('a', { href: '#connections', 'aria-current': logs ? null : 'page' }, t('连接')),
 		h('a', { href: '#logs', 'aria-current': logs ? 'page' : null }, t('日志')));
@@ -85,8 +72,6 @@ export async function records(ui) {
 		state.detail = ui.detail;
 	}
 	const ruleSetOf = (rule) => /^RuleSet,(.+)$/.exec(rule || '')?.[1] || '';
-	// A custom rule reads as its place in the list; another rule by its type in Chinese.
-	// The rules of the plan in use, as the router keeps them.
 	const policy = ui.status.intent.policy || {};
 	const custom = (policy.plans || []).find((p) => p.id === (policy.plan_id || 'default'))?.rules || [];
 	const ruleLabel = (rule) => {
@@ -100,7 +85,6 @@ export async function records(ui) {
 		const field = customFields[type];
 		const at = field ? custom.findIndex((r) => [r.match?.[field]].flat().includes(payload)) : -1;
 		if (at >= 0) return t('规则 #{position}', { position: at + 1 });
-		// A logical rule names its rule sets inside its conditions.
 		return (mihomoRules[type] || type) + (payload ? ' ' + setRefs(payload) : '');
 	};
 	const deviceNames = new Map();
@@ -153,16 +137,12 @@ export async function records(ui) {
 		state.rule = ruleFilter.value;
 		draw();
 	});
-	// Where the table is too narrow for the rate, traffic and duration columns, a list sorts; where they
-	// show, their heads do.
 	const sorter = select(t('排序'), sorts, state.sort, (v) => {
 		state.sort = v;
 		draw();
 	});
 	sorter.classList.add('ow-sm', 'ow-records-sort');
 	let requestId = 0;
-	// 实时跟随 (连接) and 暂停 / 继续 (日志): on, the list keeps to the newest records. Looking back down the
-	// list turns it off; what arrives meanwhile is counted, and 回到最新 or 继续 goes back and follows again.
 	const follow = ui.button('', () => {
 		if (!state.follow) scroller.scrollTop = 0;
 		setFollow(!state.follow, true);
@@ -204,7 +184,6 @@ export async function records(ui) {
 	let entries = [],
 		shown = [];
 	const columns = [t('时间'), tc('column', '设备'), t('目标'), t('策略组'), t('出口'), t('命中规则'), t('速率'), t('流量'), t('时长'), t('结果')];
-	// The columns a narrower table leaves out, and the order their heads sort by.
 	const optional = { 6: 'rate', 7: 'traffic', 8: 'time' };
 	const sortOf = { 6: 'rate', 7: 'traffic', 8: 'duration' };
 	const groupOf = (c) =>
@@ -226,7 +205,6 @@ export async function records(ui) {
 		lasted(c),
 		outcome(c.result),
 	];
-	// A node's exit starts with its region code.
 	const exitCell = (c, text) => {
 		const where = c.outbound?.startsWith('node:') ? regionOf(text, c.outbound) : null;
 		return where ? h('span', { class: 'ow-exit' }, regionBadge(where), h('span', {}, text)) : text;
@@ -234,7 +212,6 @@ export async function records(ui) {
 	const typeOf = (v) => (v.result === 'failed' ? 'failed' : v.outbound === '@direct' ? 'direct' : v.outbound === '@reject' ? 'reject' : 'proxy');
 	let selected = '';
 	const running = ui.status.phase === 'running';
-	// 关闭 an open connection at once with its row's ×; 全部关闭 asks first.
 	function closeButton(c) {
 		const b = ui.button('', async () => {
 			await ui.rpc('close_connections', { id: c.id });
@@ -245,7 +222,6 @@ export async function records(ui) {
 		b.dataset.focusKey = 'close:' + c.id;
 		return b;
 	}
-	// 全部关闭 sits in the toolbar, and on a phone in the head beside 实时跟随.
 	const closeAllOf = (where) => {
 		const b = ui.button(t('全部关闭'), () => {
 			const open = entries.filter(live).length;
@@ -260,7 +236,6 @@ export async function records(ui) {
 	};
 	const closeAll = closeAllOf('toolbar'), closeAllHead = closeAllOf('head');
 	function draw() {
-		// A row that had the focus has it again in the new table.
 		const focusedRow = display.contains(document.activeElement) ? document.activeElement.closest('tr')?.dataset.id : '';
 		const q = state.query.trim().toLocaleLowerCase();
 		shown = entries.filter((v) => {
@@ -291,7 +266,6 @@ export async function records(ui) {
 			}
 		}
 		if (!logs) {
-			// The filters' choices are rebuilt only when they change, so an open list stays open.
 			const values = [...new Set(entries.map((c) => c.device).filter(Boolean))];
 			if (state.device && !values.includes(state.device)) values.push(state.device);
 			if (device.dataset.choices !== values.join(' ')) {
@@ -312,7 +286,6 @@ export async function records(ui) {
 				);
 			}
 			ruleFilter.value = state.rule;
-			// A device or rule set another page opened the records for shows as a filter a press clears.
 			const filterChip = (text, label, reset) => {
 				const clear = ui.button('', () => {
 					reset();
@@ -352,7 +325,6 @@ export async function records(ui) {
 							'div',
 							{ class: 'ow-log-more' },
 							h('small', {}, (sources[v.source] || v.source) + ' · ' + datetime(v.time) + ' · ' + v.message),
-							// A detail the sentence above quotes as it is, such as the core's words, shows once.
 							...(v.detail && !message.includes(v.detail) ? [h('code', { class: 'ow-log-detail' }, v.detail)] : []),
 						),
 					);
@@ -432,7 +404,6 @@ export async function records(ui) {
 		source.value = '';
 		draw();
 	}
-	// A connection's details, beside the list, with a rule for its target in one step.
 	const drawer = h('aside', { class: 'ow-drawer', role: 'dialog', 'aria-label': t('连接详情'), hidden: true, tabindex: '-1' });
 	function closeDetail() {
 		drawer.hidden = true;
@@ -441,7 +412,6 @@ export async function records(ui) {
 		for (const r of display.querySelectorAll('tr[aria-selected="true"]')) r.setAttribute('aria-selected', 'false');
 		opener?.focus({ preventScroll: true });
 	}
-	// The groups a rule from a connection can go to, read once the first details open.
 	let groupTargets = null;
 	drawer.addEventListener('keydown', (e) => {
 		if (e.key === 'Escape') closeDetail();
@@ -459,7 +429,6 @@ export async function records(ui) {
 		close.setAttribute('aria-label', t('关闭'));
 		const kind = c.result === 'failed' ? [t('失败'), 'error'] : c.outbound === '@reject' ? [t('已拦截'), 'neutral'] : c.result === 'traffic_observed' ? [t('已建立'), 'success'] : [outcome(c.result), 'info'];
 		const fact = (label, ...value) => h('div', { class: 'ow-kv' }, h('span', { class: 'ow-muted' }, label), h('span', { class: 'ow-kv-value' }, ...value.filter(Boolean)));
-		// The rule: what it matches, where it sends, and for whom.
 		let match = ip ? 'ip' : 'domain', to = '@direct';
 		const matches = [[ip ? 'ip' : 'domain', ip ? t('目标 IP {host}', { host: hostPart }) : t('域名 {host}', { host: hostPart })], ...(port ? [['port', t('目标端口 {port}', { port })]] : [])];
 		const matchPick = segment(ui, t('匹配'), matches, match, (v) => {
@@ -470,7 +439,6 @@ export async function records(ui) {
 			throw e;
 		});
 		const groups = (await groupTargets).filter(([id]) => id !== '@direct' && id !== '@reject');
-		// Opened again meanwhile, the later details win.
 		if (asked !== opening || ui.signal.aborted) return;
 		const groupPick = select(t('代理策略组'), groups, groups[0]?.[0] || '');
 		const groupField = h('div', { class: 'ow-field', hidden: true }, h('span', {}, t('策略组')), groupPick);
@@ -535,8 +503,6 @@ export async function records(ui) {
 		drawer.hidden = false;
 		drawer.focus({ preventScroll: true });
 	}
-	// The router keeps 512 records and gives them in one read: pages of a list that moves between
-	// reads would repeat or skip rows at their edges.
 	async function readRows(current = () => true) {
 		const data = await ui.rpc(ui.page, { offset: 0, limit: 512 });
 		return ui.signal.aborted || !current() ? [] : data.items || [];
@@ -546,7 +512,6 @@ export async function records(ui) {
 		const id = ++requestId;
 		const rows = await readRows(() => id === requestId);
 		if (ui.signal.aborted || id !== requestId) return;
-		// Paused, what arrived is only counted.
 		if (!state.follow && entries.length) {
 			const newest = Math.max(...entries.map(timeOf));
 			unseen = rows.filter((v) => timeOf(v) > newest).length;
@@ -558,8 +523,6 @@ export async function records(ui) {
 			draw();
 		}
 	}
-	// The page holds every record the router keeps, so the search filters them where they are, once
-	// the typing pauses.
 	let typing;
 	search.addEventListener('input', () => {
 		state.query = search.value;
@@ -568,7 +531,6 @@ export async function records(ui) {
 		typing = setTimeout(draw, 150);
 	});
 	ui.signal.addEventListener('abort', () => clearTimeout(typing), { once: true });
-	// What the toolbar's search and actions report sits under the toolbar.
 	const line = ui.feedback();
 	const text = () => JSON.stringify(shown, null, 2);
 	const clearAll = () => ui.confirm(
@@ -604,7 +566,6 @@ export async function records(ui) {
 	const header = h('div', { class: 'ow-page-head ow-records-header' },
 		h('div', { class: 'ow-page-title' }, h('h1', {}, t('活动')), tabs),
 		tools);
-	// 实时跟随 and 暂停 report on the line under the header.
 	const headerLine = ui.feedback(header);
 	const chip = h('div', { class: 'ow-records-chip', hidden: true });
 	setFollow(state.follow, false);
@@ -616,7 +577,6 @@ export async function records(ui) {
 	return h('div', { class: 'ow-records-page' + (logs ? '' : ' ow-connections-page'), 'data-page': ui.page }, header, headerLine, toolbar, line,
 		h('div', { class: 'ow-records-body' }, h('section', { class: 'ow-records' }, chip, scroller, footer, latest), drawer));
 }
-// A destination's host and port: host:port, or [v6]:port.
 function splitTarget(target) {
 	const v6 = /^\[(.+)\]:(\d+)$/.exec(target);
 	if (v6) return [v6[1], v6[2]];

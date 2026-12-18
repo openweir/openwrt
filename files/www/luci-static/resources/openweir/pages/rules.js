@@ -1,5 +1,3 @@
-// The rules page, as the desktop app lays it out: the plans on the left; the plan shown on the
-// right with its rules or its groups.
 import { h, attach, diagnosticMessage, mainlandName, setLabel, setRefs, icon, tag, segment, select } from '../dom.js';
 import { DEFAULT, SUBSCRIPTION, PROXY, loadView, planTitle, planOrder, planMenu, planIcon, savePlan, usePlan, templateNote, nameDialog, groupsTab, groupDialog, targetHeads, sortable } from './plans.js';
 import { liveGroups, latencyText } from './proxy.js';
@@ -32,9 +30,7 @@ const editorTypes = [
     ['port_range', t('端口范围')],
     ['ip_version', t('IP 版本')],
 ];
-// A condition's kind as the rule list names it.
 const typeNames = { ...Object.fromEntries(editorTypes), rule_set: t('规则集'), source_mac_address: t('来源 MAC'), protocol: t('流量协议'), ip_is_private: t('私有地址') };
-// The kinds of the core's own rule lines, as the template and subscriptions write them.
 const coreKinds = {
     'RULE-SET': t('规则集'), DOMAIN: t('完整域名'), 'DOMAIN-SUFFIX': t('域名后缀'), 'DOMAIN-KEYWORD': t('域名关键词'), 'DOMAIN-REGEX': t('域名正则'),
     'IP-CIDR': t('IP 段'), 'IP-CIDR6': t('IP 段'), 'SRC-IP-CIDR': t('来源 IP 段'), GEOIP: t('国家或地区 IP'), GEOSITE: t('域名分类'),
@@ -48,7 +44,6 @@ function describeRule(match) {
             : (Array.isArray(v) ? v : [v]).map((x) => (typeof x === 'object' ? JSON.stringify(x) : k === 'rule_set' ? setLabel(String(x)) : String(x))).join(t('、')),
     }));
 }
-// A rule the core's way, "KIND,VALUE", as the template, subscriptions and copies of them hold it.
 function coreOf(r) {
     const line = r.match?.clash;
     if (typeof line !== 'string') return null;
@@ -93,21 +88,16 @@ function matchValue(key, typed) {
         throw Error(t('网络类型必须为 tcp 或 udp'));
     return key === 'network' ? values.map((x) => x.toLowerCase()) : values;
 }
-// Where a rule can send traffic in the plan in use, without the heads: 直连 and 拦截 first, as the
-// connections' quick rule lists them.
 export async function ruleTargets(u) {
     const flat = targetHeads(await loadView(u)).flatMap(([, list]) => list);
     return [...flat.filter(([id]) => id === '@direct' || id === '@reject'), ...flat.filter(([id]) => id !== '@direct' && id !== '@reject')];
 }
-// The rule sets a new rule can match: those the plan's rules already use, and the mainland lists.
 const knownSets = (v) => [...new Set([...(v.plan.rules || []).map(setOf).filter(Boolean), '@openweir-geosite-cn', '@openweir-geoip-cn'])];
 
-// A rule added goes last, just before 其他流量, and before a copied subscription's MATCH line.
 function appended(rules, rule) {
     const at = rules.findIndex((r) => coreOf(r)?.kind === 'MATCH');
     return at < 0 ? [...rules, rule] : [...rules.slice(0, at), rule, ...rules.slice(at)];
 }
-// A new rule: its type, where it goes, what it matches and a note.
 function newRule(u, v, prefill = null) {
     const kinds = [...editorTypes, ['rule_set', t('规则集')]];
     const kind = choice(u, kinds, prefill?.key || 'domain_suffix', t('类型'));
@@ -136,7 +126,6 @@ function newRule(u, v, prefill = null) {
         } catch (e) {
             return fail(t('「{value}」{reason}；多个值用逗号分开', { value: val.value.trim(), reason: e.inline || e.message }));
         }
-        // A bare top-level domain, such as com from 「openai,com」, would match every site under it.
         const bare = ['domain', 'domain_suffix'].includes(kind.value) && val.value.split(/[,，\n]/).map((x) => x.trim().replace(/^\.+/, '')).find((x) => x && !x.includes('.'));
         if (bare) return fail(t('「{value}」不是完整的域名，会匹配所有以它结尾的网站；请写成 example.com 这样的形式', { value: bare }));
         if (kind.value.startsWith('domain') && val.value.split(/[,，\n]/).some((x) => x.trim() && !/^[^\s/:@?#]+$/u.test(x.trim())))
@@ -174,7 +163,6 @@ function newRule(u, v, prefill = null) {
     val.focus();
 }
 
-// Deleting a rule takes effect at once; 撤销 puts it back where it was for five seconds.
 async function deleteRule(u, v, i) {
     const gone = (v.plan.rules || [])[i];
     const id = await savePlan(u, v, (p) => {
@@ -192,9 +180,6 @@ async function deleteRule(u, v, i) {
     } });
 }
 
-// A rule's details: what it matches, and where it goes, which a choice changes at once, each choice
-// with the latency of the node it uses now; then 删除. At the rules' end, 其他流量 with where
-// everything else goes.
 async function ruleDetail(u, v, i, toTarget = false) {
     const live = v.current === v.id ? await liveGroups(u).catch(() => null) : null;
     const rules = v.plan.rules || [];
@@ -240,8 +225,6 @@ async function ruleDetail(u, v, i, toTarget = false) {
     (toTarget ? choices.querySelector('input:checked') || choices.querySelector('input') : close).focus();
 }
 
-// What the search tests rather than looks for: a website or an address, as typed or as a link,
-// with the host a new rule for it would match.
 function probeOf(text) {
     let s = text.trim();
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
@@ -264,10 +247,6 @@ const moved = (list, from, to) => {
     next.splice(to, 0, next.splice(from, 1)[0]);
     return next;
 };
-// 规则: one search that looks for rules, or tests where a website goes by the plan shown, as the
-// router compiles it; then the rules in order, and 其他流量 on its own, fixed last. A plan's rules
-// move by dragging them, or Alt and an arrow. A rule set says how many rules it holds, as the core
-// loaded it last; the rule a test hits says so.
 function rulesTab(u, v, sizes) {
     const rules = v.plan.rules || [];
     const final = v.plan.final || PROXY;
@@ -328,7 +307,6 @@ function rulesTab(u, v, sizes) {
             const r = await u.rpc('rule_test', { query: probe.query, id: v.id });
             if (ask !== asked) return;
             const step = r.steps?.[r.matched];
-            // A plan's rule by its ID; a subscription's by its place, as its copy numbers them.
             const id = step?.id || (step?.kind === 'rule' && step.index ? 's' + step.index : '');
             const at = id ? rules.findIndex((x) => x.id === id) : -1;
             const to = targetName(v, r.target || step?.target);
@@ -394,8 +372,6 @@ function rulesTab(u, v, sizes) {
         result, empty, table, other, note);
 }
 
-// The plans: the default, the subscription's own, then the user's, each with its icon and the one in
-// use checked. Choosing one uses it; its menu, from ⋯ or a right-click, copies, renames or deletes it.
 function planList(u, v) {
     const rows = planOrder(v.plans).map((p) => {
         const line = p.id === SUBSCRIPTION ? t('来自订阅') : p.id === DEFAULT ? t('内置模板') : t('自定义');
@@ -450,7 +426,6 @@ export async function rules(u) {
     const action = tab === 'groups' ? u.button(t('新建策略组'), () => groupDialog(u, v), 'ow-primary') : u.button(t('新建规则'), () => newRule(u, v), 'ow-primary');
     action.prepend(icon('plus', 16));
     action.dataset.focusKey = tab === 'groups' ? 'add-group' : 'add-rule';
-    // Once after the upgrade: where the old rules went.
     const upgraded = policy.upgraded && h('div', { class: 'ow-banner', 'data-tone': 'info', role: 'status' },
         h('span', { class: 'ow-banner-text' }, h('strong', {}, t('原来的规则已经放进方案「{plan}」', { plan: inUse })), h('br'),
             t('升级后每套方案都有完整的规则和策略组：「默认」跟随内置分流模板，订阅自带的分流在列表里可以查看和复制。')),
@@ -461,7 +436,6 @@ export async function rules(u) {
     const current = v.current === v.id;
     const pick = select(t('方案'), planOrder(v.plans).map((p) => [p.id, planTitle(u, p.id, p)]), v.id, (id) => usePlan(u, id));
     pick.classList.add('ow-plan-pick');
-    // Narrow, the plan list gives way to the select: 新建方案 and the plan's menu sit beside it.
     const newPlan = h('button', { type: 'button', class: 'ow-icon-button ow-sm', 'aria-label': t('新建方案') }, icon('plus', 16, 2.2));
     newPlan.addEventListener('click', () => nameDialog(u, v, 'new'));
     const pickTools = h('span', { class: 'ow-plan-pick-tools' }, newPlan, planMenu(u, v, v.entry));
@@ -476,7 +450,6 @@ export async function rules(u) {
         history.replaceState(history.state, '', '#rules/' + x);
         return u.refresh();
     });
-    // As on macOS, 规则 and 策略组 sit in the middle of the page's head.
     const head = h('div', { class: 'ow-page-head ow-head-center' },
         h('div', { class: 'ow-page-title' }, h('h1', {}, t('规则')), h('span', { class: 'ow-page-note' }, t('使用「{name}」', { name: inUse }))),
         tabs, h('div', { class: 'ow-actions' }, action));

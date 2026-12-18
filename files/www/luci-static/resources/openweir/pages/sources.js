@@ -7,10 +7,7 @@ import { t, tc } from '../i18n.js';
 import { login } from './signin.js';
 import { accountsOf, accountSection, accountPage, accountLink, signInCard, signInAgain } from './accounts.js';
 import { nodesOf, nodeRows, testSource, nodePage } from './nodes.js';
-// Subscription secrets are submitted directly to rpcd and never enter a route, storage key or
-// display label.
 const untitled = tc('name', '订阅');
-// The router's one source of nodes added by hand.
 const handAdded = (s) => s?.source === 'local:manual';
 export const ids = () =>
     Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -22,14 +19,12 @@ export async function write(u, action, args) {
     try {
         return await u.run('subscription_write', { action, args });
     } catch (err) {
-        // A refresh describes its own failure (importSource); the other actions' codes are read here.
         if (action === 'refresh' || err?.name === 'AbortError') throw err;
         const message = failureMessage(err.message, null, err.tls);
         throw message === err.message ? err : new Error(message);
     }
 }
 export const input = (u, attrs = {}) => u.h('input', attrs);
-// A list to choose from; a pair whose second part is a list is a heading over its choices.
 export const choice = (u, pairs, value, label) => {
     const option = ([v, name]) => u.h('option', { value: v }, name);
     const select = u.h(
@@ -51,15 +46,12 @@ export async function sourceURL(u, source) {
     return result?.data ?? result;
 }
 export const date = (s) => (s && Number.isFinite(Date.parse(s)) ? datetime(s).slice(0, 16) : '—');
-// When a subscription was updated, as short as the card has room for: today's time, this year's
-// day and time, or the date.
 function when(s) {
     if (!s || !Number.isFinite(Date.parse(s))) return '';
     const text = datetime(s), now = datetime(Date.now());
     if (text.slice(0, 10) === now.slice(0, 10)) return t('今天 {time}', { time: text.slice(11, 16) });
     return text.slice(0, 4) === now.slice(0, 4) ? text.slice(5, 16) : text.slice(0, 10);
 }
-// A form's controls, then its buttons at the foot: the submit, and before it another one when given.
 export function form(u, controls, submitLabel, handler, { secondary = null, cancel = null } = {}) {
     const body = u.h('form', { class: 'ow-stack' }, ...controls);
     const submit = u.button(
@@ -159,15 +151,12 @@ function failureMessage(code, provider, tls) {
     const rows = provider.template_warnings ? noticeRows([{code:'platform_routing_warnings', at:provider.template_warnings}]) : [];
     return rows.length ? t('{issue}。模板提醒：{warnings}', { issue, warnings: rows.map(row => row.text).join(t('；')) }) : issue;
 }
-// An update that an automatic refresh downloaded but did not apply (the source's pending_update),
-// and the button on its card that runs the card's update to review it.
 const pendingUpdates = {
     confirmation_required: { text: t('有变更待确认，点更新查看') },
     update_blocked: { text: t('新版本无法使用，已保留上次配置，点更新查看原因') },
 };
 
 function noticeRows(items) {
-    // The service sends null rather than [] when there is nothing to report.
     return (items || []).flatMap((n) => {
         if (n.code !== 'platform_routing_warnings') {
             const detail = missingRejectRule(n) ? t('此拦截规则引用的规则集未载入') : notices[n.code] || diagnosticMessage(n.code);
@@ -194,8 +183,6 @@ function noticeSummary(items) {
     const count = rows.reduce((n, row) => n + row.count, 0);
     return t('{n} 条导入提醒', { n: count }) + (rows.length === 1 && !/^[0-9]+$/.test(warnings[0].at) ? ' · ' + rows[0].text : '');
 }
-// What an update changes: how many nodes it adds and removes, which groups it touches and which
-// references it breaks, each opening to the names; then the notices it raised.
 function review(u, result) {
     const changes = result?.changes;
     const body = u.h('div', { class: 'ow-review' });
@@ -222,12 +209,6 @@ function review(u, result) {
     }
     return body;
 }
-// With a feedback element the outcome is written there, beside the control that started it: a
-// failure names it as shown so the page does not repeat it while it is on screen, and a blocked
-// version opens its review in place. Without one, or while 全部更新 queues reviews (present), the
-// review opens over the page. A change ({replacement_url, rules}) is a link or routing choice the
-// update is read with: the router saves it with the update it applies, and only then.
-// Asked from a dialog (within), the review and what the update found take that dialog's place.
 export async function importSource(u, source, content, feedback, confirmation, change, present, within = null) {
     const previous = (u.sources || []).some((s) => s.source === source && s.ready);
     if (feedback) {
@@ -242,13 +223,10 @@ export async function importSource(u, source, content, feedback, confirmation, c
             ...(confirmation ? { confirm: confirmation } : {}),
             ...change,
         });
-        // A redraw of the page under a dialog still open leaves the dialog's import to finish.
         if (u.signal.aborted && !within?.open) return false;
         if (r?.decision === 'confirmation_required') {
             if (feedback) feedback.textContent = t('等待确认更改');
-            // Applying can be undone from the snapshot, so it is the primary button, not a red one.
             const name = (u.sources || []).find((s) => s.source === source)?.name;
-            // From inside a dialog the review takes its place and 稍后 goes back to it.
             const ask = () => u.confirm(
                 t('确认订阅变更'),
                 r.retains_routing
@@ -283,7 +261,6 @@ export async function importSource(u, source, content, feedback, confirmation, c
                 return false;
             }
             if (feedback) feedback.textContent = message;
-            // From inside a dialog, what the update found takes its place until 返回.
             if (!present && within?.open) {
                 const view = u.swap(within, { title: message, content: (back) => [review(u, r), u.foot(u.button(t('返回'), () => back()))] });
                 within.addEventListener('close', () => view.settle(false), { once: true });
@@ -323,7 +300,6 @@ function fileControl(u) {
         node: field(u, t('配置文件'), f),
         text: async () => {
             const item = f.files[0];
-            // rpcd/ubus can have a smaller transport limit than the importer.
             if (!item || item.size > 8 * 1024 * 1024) throw Error(t('请选择 8 MiB 以内的配置文件'));
             return item.text();
         },
@@ -333,18 +309,9 @@ export const hostOf = (url) => host(url);
 const host = (url) => {
     try { return new URL(url).host; } catch { return url; }
 };
-// A row to tick: a box, the name over a line, and what sits at its right.
 function option(u, box, title, line, right) {
     return u.h('label', { class: 'ow-option' }, box, u.h('span', {}, u.h('strong', {}, ...[title].flat()), line && u.h('small', {}, line)), right);
 }
-// Signing in to a provider, in three steps inside one dialog: pick a provider from the list (or
-// type its address), sign in, then tick the plans to import. head(name, back) names the step in
-// the dialog's head; done(imported) takes over once plans are imported, else the dialog closes.
-// Save the subscription first so its row shows at once, then import in the background;
-// the row reads 正在获取… until the download and conversion finish. A failure is told on the
-// new row, unless the row already shows the failure the router recorded; on any other page it
-// goes to the alert at the top.
-// The account's other subscriptions import after the one chosen, beyond the page that asked.
 export function importLater(u, list) {
     if (!list.length) return;
     const importing = (u.memory.importing ||= new Set());
@@ -364,7 +331,6 @@ async function saveNewSource(u, config, content, close) {
     importing.add(config.id);
     if (close) close();
     await u.refresh();
-    // u.refresh() aborts the page's signal; the import must outlive the page it started on.
     const background = { ...u, signal: new AbortController().signal };
     let failure = '', done = false;
     importSource(background, config.id, content)
@@ -381,7 +347,6 @@ async function saveNewSource(u, config, content, close) {
         });
     return true;
 }
-// A chosen file: its name and size; 更换 picks another. Without one, a drop area.
 function filePicker(u, change) {
     const f = fileControl(u);
     f.input.hidden = true;
@@ -424,19 +389,15 @@ export function reimport(u, source, feedback) {
     const dialog = u.dialog(t('重新导入'), body, { description: name ? t('用新文件替换「{name}」的节点和规则', { name }) : '' });
 }
 const probeNames = [['baidu', t('百度')], ['google', 'Google'], ['youtube', 'YouTube']];
-// The setup in three steps: check the environment, add a subscription, connect. The check runs as
-// it opens and says in one line whether all is well; 详情 lists it, the plugins it stops first.
 export function onboarding(u, checks) {
     const body = u.h('div', { class: 'ow-stack ow-onboarding' });
     const d = u.dialog(t('启用全屋代理'), body, { size: 'l', steps: { at: 1, of: 3, name: t('检查运行环境') } });
     const trigger = document.activeElement;
-    // A page drawn behind the setup while it was open is drawn again once it closes.
     let changed = false;
     d.addEventListener('close', () => {
         if (changed) u.refresh();
         else if (trigger?.isConnected && !document.querySelector('dialog[open]')) trigger.focus({ preventScroll: true });
     }, { once: true });
-    // A background that outlives the page, which the setup redraws behind it.
     const lasting = { ...u, signal: new AbortController().signal };
     const step = (at, name, back = null, description = '') => d.head({ steps: { at, of: 3, name }, back, description });
     function environment() {
@@ -465,7 +426,6 @@ export function onboarding(u, checks) {
             u.foot(u.button(t('取消'), () => d.close()), u.button(t('下一步'), subscription, 'ow-primary')),
         );
     }
-    // Step 2: signing in to a provider comes first; a link and a file sit under it.
     function subscription() {
         const others = () => u.h('div', { class: 'ow-stack ow-other-ways' },
             u.h('div', { class: 'ow-or' }, t('或者')),
@@ -519,7 +479,6 @@ export function onboarding(u, checks) {
         submit.disabled = true;
         body.replaceChildren(body2);
     }
-    // Step 3, imported: say what connecting does, then let the person decide.
     async function imported(source) {
         changed = true;
         step(3, tc('step', '连接'));
@@ -542,9 +501,6 @@ export function onboarding(u, checks) {
         );
         body.querySelector('.ow-primary')?.focus();
     }
-    // Connecting: the same steps as the home page's status. Closing the setup leaves it connecting.
-    // A step that fails stops the spinners and says why at the top, with 重试; the setup says it is
-    // connected only once the proxy runs.
     async function connect() {
         const row = (text) => {
             const mark = u.h('span', { class: 'ow-step-mark' }, u.h('span', { class: 'ow-spinner ow-sm' }));
@@ -612,7 +568,6 @@ export function onboarding(u, checks) {
         }
         await checked();
     }
-    // Connected: one check of what the house reaches, then back to the home page.
     async function checked() {
         const rows = new Map(probeNames.map(([key, name]) => {
             const value = u.h('span', { class: 'ow-latency ow-muted' }, u.h('span', { class: 'ow-spinner ow-sm' }));
@@ -639,8 +594,6 @@ export function onboarding(u, checks) {
     }
     environment();
 }
-// The subscription's editor: its name and link; 恢复上一份快照 waits at the left and asks in the
-// dialog's place. Which rules route, the subscription's own or a plan, is chosen on the rules page.
 export async function editSource(u, s) {
     const name = input(u, { type: 'text', value: s.name || '', required: true, maxlength: 128 });
     const previousURL = s.kind === 'external' ? (await sourceURL(u, s.source)).url || '' : '';
@@ -670,14 +623,11 @@ export async function editSource(u, s) {
         };
         await write(u, 'preferences', { source: s.source, preferences });
         const nextURL = url.value.trim();
-        // A changed link is verified by downloading it before it replaces the old one: the router
-        // saves it only with the update it applies.
         if (s.kind === 'external' && nextURL !== previousURL && !(await importSource(u, s.source, '', undefined, undefined, { replacement_url: nextURL }, undefined, dialog))) return;
         dialog.close();
         await u.refresh();
     }, { secondary: rollback || null, cancel: u.button(t('取消'), () => dialog.close()) }));
 }
-// Deleting a subscription asks first: its nodes and history cannot be had back.
 function removeSource(u, s) {
     return u.confirm(t('删除「{name}」？', { name: s.name || untitled }),
         t('它的 {n} 个节点、规则和历史快照会一起删掉，无法找回。', { n: s.node_count || 0 }),
@@ -688,8 +638,6 @@ function removeSource(u, s) {
             await u.refresh();
         });
 }
-// 退出登录: the account's subscriptions and its sign-in leave the router; the one in use, if it was
-// the account's, gives way to another.
 export function logout(u, account, plans) {
     const current = u.status.intent?.source;
     const using = plans.find((p) => p.source === current);
@@ -707,8 +655,6 @@ export function logout(u, account, plans) {
             await u.refresh();
         });
 }
-// 同时使用多个订阅: the subscriptions in use, the current one first, whose nodes join for the plans'
-// groups and regions. A subscription joins or leaves; one always stays.
 const usedSources = (u) => [u.status.intent?.source, ...(u.status.intent?.pool || [])].filter(Boolean);
 export const combined = (u) => (u.status.intent?.pool || []).length > 0 || !!u.memory.combine;
 async function useTogether(u, list) {
@@ -741,9 +687,7 @@ function combineSwitch(u) {
         else await u.refresh();
     }));
 }
-// 订阅自动更新, as in 设置: every subscription on the router's one interval.
 export const autoUpdate = (prefs, on) => (on && !(prefs.update_hours > 0) ? { auto_update: true, update_hours: 6 } : { auto_update: on });
-// 节点按延迟排序: a region's nodes on the home page and a subscription's here, fastest first.
 function sortSwitch(u, prefs) {
     const on = prefs.sort_by_latency !== false;
     return kv(t('节点按延迟排序'), t('延迟低的在前'), switchButton(u, on, t('节点按延迟排序'), 'sort-latency', async () => {
@@ -751,7 +695,6 @@ function sortSwitch(u, prefs) {
         await u.refresh();
     }));
 }
-// The refresh at a row's end: two arrows that turn while it updates.
 export function refreshButton(u, label, run) {
     const b = u.button('', run, 'ow-icon-button ow-sm ow-refresh');
     b.append(icon('refresh', 15, 2));
@@ -759,7 +702,6 @@ export function refreshButton(u, label, run) {
     b.dataset.action = 'update';
     return b;
 }
-// A row's menu also opens where the row is right-clicked.
 export function contextMenu(row, trigger) {
     row.addEventListener('contextmenu', (e) => {
         if (e.target.closest('input, textarea, a')) return;
@@ -767,11 +709,7 @@ export function contextMenu(row, trigger) {
         trigger.openAt(e.clientX, e.clientY);
     });
 }
-// What a subscription is called: a provider's plan by its own name, a list of nodes added by hand
-// as such.
 const planName = (s) => (s.kind === 'platform' && s.name?.includes(' · ') ? s.name.slice(s.name.indexOf(' · ') + 3) : s.name || (handAdded(s) ? t('手动添加的节点') : untitled));
-// A subscription's second line: what goes wrong, in words that say what to do, else its traffic and
-// when it runs out, else when it was updated.
 function sourceLine(u, s, canRefresh) {
     const expired = planExpired(s);
     const pending = !s.last_failure && canRefresh(s) ? s.pending_update : null;
@@ -789,17 +727,13 @@ function sourceLine(u, s, canRefresh) {
         plan.expireAt && t('{date} 到期', { date: day(plan.expireAt) })].filter(Boolean).join(' · ')];
     return [updated ? (s.kind === 'file' ? t('{time} 导入', { time: updated }) : t('{time} 更新', { time: updated })) : ''];
 }
-// The rows of subscriptions the 订阅 page and an account's page share, and 全部更新 over them.
 export async function rowKit(u, sources) {
-    // The catalog names the groups an update's review lists.
     const [prefs] = await Promise.all([u.rpc('network_preferences').catch(() => ({})), u.catalog().catch(() => null)]);
     const current = u.status.intent?.source;
     const combine = combined(u);
     const canRefresh = (s) => s.kind !== 'file' && !s.login_required && !handAdded(s);
-    // Each row's way to show that it waits or updates, by subscription.
     const shown = new Map();
     const opened = (u.memory.opened ||= new Set());
-    // The rows drawn again from what the router says of their subscriptions now.
     const redraw = async (s) => {
         const next = await read(u, 'status', { source: s.source }).catch(() => null);
         if (u.signal.aborted) return;
@@ -811,7 +745,6 @@ export async function rowKit(u, sources) {
         u.memory.nodes?.delete(s.source);
         for (const el of document.querySelectorAll('.ow-sub[data-source="' + CSS.escape(s.source) + '"]')) el.replaceWith(sourceRow(next));
     };
-    // An update that fails says so in a toast and on its row; one that needs a decision asks.
     const update = async (s, present) => {
         try {
             await importSource(u, s.source, '', null, undefined, undefined, present);
@@ -823,8 +756,6 @@ export async function rowKit(u, sources) {
             if (!u.signal.aborted) await redraw(s);
         }
     };
-    // 全部更新: two at a time, the rows saying they wait or update and the button how far it got; what
-    // failed ends in a toast with the reasons.
     const updateMany = async (list) => {
         const errors = [];
         const queue = list[Symbol.iterator]();
@@ -865,7 +796,6 @@ export async function rowKit(u, sources) {
     const updateAll = u.button(t('全部更新'), () => updateMany(sources.filter(canRefresh)), 'ow-update-all');
     updateAll.replaceChildren(icon('refresh', 16), u.h('span', {}, t('全部更新')));
     updateAll.disabled = !sources.some(canRefresh);
-    // Using a subscription: a click on its row. Several at once, the row joins or leaves them.
     const use = async (s) => {
         if (s.login_required) return u.go('subscriptions', 'login:' + s.source);
         if (combine) return toggleUsed(u, s);
@@ -876,14 +806,12 @@ export async function rowKit(u, sources) {
         await u.refresh();
     };
     const usingOf = (s) => current === s.source || (u.status.intent.pool || []).includes(s.source);
-    // 使用它的规则: the subscription in use, routed by its own rules.
     const ownRules = async (s) => {
         if (current !== s.source) await u.write((saved) => u.run('source', { source: s.source, revision: saved.revision }));
         await u.savePolicy((now) => ({ ...now, plan_id: 'subscription' }));
         u.go('rules');
     };
     const runUpdate = (s) => s.kind === 'file' ? reimport(u, s.source) : s.login_required ? u.go('subscriptions', 'login:' + s.source) : update(s).catch(() => {});
-    // The menu a row and its details share, 测速 first.
     const items = (s, details) => {
         const renewal = planExpired(s) && /^https:\/\//.test(s.origin || '') ? s.origin : '';
         const isCurrent = current === s.source;
@@ -906,13 +834,10 @@ export async function rowKit(u, sources) {
             s.kind !== 'platform' && [t('删除…'), () => removeSource(u, s), { danger: !isCurrent, disabled: isCurrent, note: isCurrent ? t('使用中') : '' }],
         ];
     };
-    // An open list of nodes drawn again after a test.
     const redrawNodes = async (s) => {
         for (const box of document.querySelectorAll('.ow-sub[data-source="' + CSS.escape(s.source) + '"] > .ow-sub-nodes:not([hidden])'))
             box.replaceChildren(nodeRows(u, s.source, await nodesOf(u, s.source), prefs.sort_by_latency !== false));
     };
-    // A row: the arrow that opens its nodes, the name with how many nodes it has over its line, then
-    // its refresh and ⋯, and a check while it is in use. A click uses it, a double click opens it.
     function sourceRow(s) {
         const title = planName(s);
         const [text, tone] = sourceLine(u, s, canRefresh);
@@ -975,8 +900,6 @@ export async function rowKit(u, sources) {
     }
     return { sourceRow, updateMany, updateAll, planName, canRefresh, prefs, items, update, use, ownRules };
 }
-// #subscriptions/source:<id>: a subscription's details, what it is on the left and its nodes on the
-// right; 更新 and its menu at the top.
 function sourcePage(u, kit, s) {
     const title = kit.planName(s);
     const current = u.status.intent?.source;
@@ -1052,7 +975,6 @@ function sourcePage(u, kit, s) {
     const right = u.h('div', { class: 'ow-stack ow-source-nodes' }, u.h('div', { class: 'ow-toolbar' }, u.h('label', { class: 'ow-search' }, icon('search', 15), search), test), list);
     return u.h('div', { class: 'ow-stack ow-source-page' }, head, u.h('div', { class: 'ow-source-body' }, left, right));
 }
-// 添加: a link and a name on the left; signing in, a file, share links and a node by hand on the right.
 function addPage(u) {
     const link = input(u, { type: 'url', required: true, placeholder: 'https://', autocomplete: 'off', class: 'ow-mono' });
     const name = input(u, { type: 'text', maxlength: 128, placeholder: t('可选') });
@@ -1083,7 +1005,6 @@ function addPage(u) {
     u.afterRender = () => link.focus({ preventScroll: true });
     return u.h('div', { class: 'ow-stack ow-add-page' }, head, body);
 }
-// 导入文件…: the file chooser, then the import under the file's name.
 function importFile(u, leave) {
     const f = fileControl(u);
     f.input.addEventListener('change', async () => {
@@ -1099,8 +1020,6 @@ function importFile(u, leave) {
     });
     f.input.click();
 }
-// 订阅: the providers' accounts each with its subscriptions, then every other subscription, then
-// the overrides. #subscriptions/<detail> opens an account, a subscription, a node or 添加.
 export async function subscriptions(u) {
     const live = (u.sources || []).filter((s) => !s.revoked);
     const sources = live.filter((s) => s.kind !== 'platform');
@@ -1127,12 +1046,10 @@ export async function subscriptions(u) {
     const groups = [];
     if (accounts.length) groups.push(section(t('服务商'), ...accounts.map((plans) => accountSection(u, kit, plans))));
     if (sources.length) groups.push(section(t('订阅'), u.h('div', { class: 'ow-list' }, ...sources.map(kit.sourceRow))));
-    // 全局覆写: one YAML merged into every subscription, before each one's own.
     const global = u.status.intent?.policy?.override || '';
     const lines = global.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#')).length;
     const globalRow = kv(t('全局覆写'), lines ? t('已设置 {n} 行', { n: lines }) : t('未设置'), u.button(t('编辑'), () => overrideDialog(u, null), 'ow-sm'));
     if (live.length || global) groups.push(section(t('覆写'), u.h('div', { class: 'ow-list ow-kv-list' }, globalRow)));
-    // Signing in to a provider opens its steps at the top of the page.
     const slot = u.h('div', { class: 'ow-signin-slot' });
     const add = u.button(t('添加'), () => u.go('subscriptions', 'add'), 'ow-primary');
     add.prepend(icon('plus', 16));
@@ -1147,7 +1064,6 @@ export async function subscriptions(u) {
         slot,
         live.length > 0 && u.h('div', { class: 'ow-list ow-combine' }, live.length > 1 && combineSwitch(u), sortSwitch(u, kit.prefs)),
         empty || u.h('div', { class: 'ow-source-groups' }, ...groups));
-    // #subscriptions/login:<subscription> signs its account in again.
     const relogin = detail.startsWith('login:') && live.find((s) => s.source === detail.slice(6));
     if (relogin) u.afterRender = () => {
         history.replaceState(history.state, '', '#subscriptions');
@@ -1156,7 +1072,6 @@ export async function subscriptions(u) {
     else if (u.memory.signin?.open) u.afterRender = () => signIn();
     return body;
 }
-// 复制订阅链接: the link carries the provider's credential, so it is read only when asked for.
 async function copyLink(u, s) {
     const { url } = await sourceURL(u, s.source);
     try {
@@ -1168,15 +1083,12 @@ async function copyLink(u, s) {
         area.select();
     }
 }
-// 导入节点: share links, one a line, recognised as they are typed; the first line that is not one
-// is marked, and 导入 waits until it is fixed. For a pasted source, the links add to those it has.
 export function nodesDialog(u, s = null) {
     const name = input(u, { type: 'text', maxlength: 128, value: s?.name || t('我的节点') });
     const area = u.h('textarea', { class: 'ow-mono ow-links', rows: 6, spellcheck: false, 'aria-label': t('分享链接'), placeholder: 'vless://…' });
     const hint = u.h('small', { class: 'ow-hint' });
     const problem = u.h('small', { class: 'ow-field-error', role: 'alert' });
     const lines = () => [...new Set(area.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean))];
-    // The schemes subconv reads; what follows them is checked when the router imports them.
     const valid = (l) => /^(vless|vmess|trojan|trojan-go|ss|ssr|hysteria2|hy2|hysteria|tuic|anytls|naive\+https|naive\+quic|socks|socks5|http|https|wireguard|wg|ssh|snell|mieru|nowhere):\/\/\S/i.test(l);
     let submit;
     const check = () => {
@@ -1217,8 +1129,6 @@ export function nodesDialog(u, s = null) {
     area.focus();
     return d;
 }
-// 编辑覆写…: one YAML, the subscription's own or the global one. The router checks it with the kernel
-// before it is kept; an error leaves the editor open, the line marked.
 export function overrideDialog(u, s) {
     const policy = u.status.intent?.policy || {};
     const before = s ? policy.overrides?.[s.source] || '' : policy.override || '';
@@ -1259,7 +1169,6 @@ export function overrideDialog(u, s) {
     area.focus();
     return d;
 }
-// What the router said of an override it could not use, with its line.
 export function overrideMessage(message) {
     const m = /^(override_[a-z_]+)(?: line (\d+))?$/.exec(message || '');
     if (!m) return diagnosticMessage(message);

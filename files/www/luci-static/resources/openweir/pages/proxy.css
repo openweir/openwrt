@@ -1,5 +1,3 @@
-/* The home page's panel of policy groups: the subscription and 测速 at its head, search, sort and a
-   new local group under it, then the groups, each opening to its nodes under their regions. */
 .ow .ow-panel {
 	position: relative;
 	min-width: 0;
@@ -95,7 +93,6 @@
 	overflow-y: auto;
 	overscroll-behavior: contain;
 }
-/* A group is a box that opens in place; its rows share one column of icons, a latency and a check. */
 .ow .ow-group {
 	display: flex;
 	flex-direction: column;
@@ -200,7 +197,6 @@
 .ow .ow-choice:disabled {
 	opacity: 0.5;
 }
-/* A region: its chevron opens it, the rest of the row chooses it. */
 .ow .ow-region-row {
 	position: relative;
 	display: grid;
@@ -239,12 +235,9 @@
 .ow .ow-group > .ow-feedback:not(:empty) {
 	margin: 0 12px 8px 40px;
 }
-/* Rows reach the list's scrolling edge, so their focus ring sits inside them. */
 .ow .ow-group-list :focus-visible {
 	outline-offset: -2px;
 }
-
-/* The local group dialog: name and type side by side, then the nodes under their regions. */
 .ow .ow-region-head {
 	display: flex;
 	align-items: center;
@@ -322,8 +315,6 @@
 		overflow: visible;
 	}
 }
-
-/* A group's details over the rules page: the panel's rows for that group, in the dialog's flow. */
 .ow .ow-panel.ow-panel-one {
 	box-shadow: none;
 }

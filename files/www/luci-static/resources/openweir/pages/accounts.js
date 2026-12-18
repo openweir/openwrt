@@ -3,9 +3,6 @@ import { t } from '../i18n.js';
 import { login } from './signin.js';
 import { write, logout, hostOf, refreshButton, contextMenu } from './sources.js';
 
-// A provider's subscriptions by account, as 订阅 lists them: the account's row, which opens it, then
-// its subscriptions. The account shows the subscription in use with its usage and renewal, the
-// account's subscriptions and 账户与安全.
 export function accountsOf(sources) {
 	const byAccount = new Map();
 	for (const s of sources) {
@@ -42,8 +39,6 @@ function accountMenu(u, a, plans) {
 	]);
 }
 
-// Under 服务商: the account's row, its provider's mark and the account over how many devices are
-// online, opening the account; its refresh at the end. Then its subscriptions.
 export function accountSection(u, kit, plans) {
 	const a = about(plans);
 	const p = plans.find((s) => s.plan?.onlineDevices != null)?.plan;
@@ -61,11 +56,9 @@ export function accountSection(u, kit, plans) {
 	return h('div', { class: 'ow-list ow-account-list', 'aria-label': a.site }, h('div', { class: 'ow-sub' }, row), ...plans.map(kit.sourceRow));
 }
 
-// #subscriptions/account:<a subscription of it>: the account, under 订阅.
 export function accountPage(u, kit, plans) {
 	const a = about(plans);
 	const current = u.status.intent?.source;
-	// 当前订阅: the one in use when it is the account's, else the one with the most left.
 	const usable = plans.filter((s) => !planExpired(s) && !s.suspended);
 	const left = (s) => {
 		const p = s.plan || {};
@@ -92,8 +85,6 @@ export function accountPage(u, kit, plans) {
 					!a.signedOut && securityCard(u, a.site, plans)))));
 }
 
-// Signing in to a provider, in a card of its own at the top of 订阅, in place of what hide holds;
-// closing it puts them back.
 export function signInCard(u, slot, { first = false, start = null, hide = [] } = {}) {
 	const title = h('h2', { tabindex: '-1' });
 	const steps = h('div', { class: 'ow-steps' });
@@ -134,7 +125,6 @@ export function signInCard(u, slot, { first = false, start = null, hide = [] } =
 	slot.replaceChildren(card);
 	requestAnimationFrame(() => card.scrollIntoView({ block: 'nearest' }));
 }
-// Reopening a signed-out account's sign-in at its provider.
 export const signInAgain = (s) => ({ origin: s.origin, name: s.name?.split(' · ')[0] || hostOf(s.origin), logo: siteLogo(s.origin) });
 
 function currentCard(u, s, origin, relogin, synced) {
@@ -199,5 +189,4 @@ function ago(at) {
 	return t('{date} 同步', { date: day(at) });
 }
 
-// A date the provider gave: as it is when it has no time, else the day it falls on here.
 const dateOf = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? s : day(s));

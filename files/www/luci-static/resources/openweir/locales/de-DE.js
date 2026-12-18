@@ -1,5 +1,3 @@
-// The plugin's German (de-DE), keyed by its Chinese (i18n.js); a context and | before the Chinese
-// keys a tc().
 export default {
 	"服": "A",
 	"页面已切换": "Die Seite hat gewechselt",

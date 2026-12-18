@@ -4,17 +4,13 @@ import { t, tn } from '../i18n.js';
 
 const ways = [['@proxy', t('代理')], ['@direct', t('直连')]];
 const wayName = Object.fromEntries(ways);
-// A device's own way, if it has one; and the way it goes, its own or 新设备默认.
 const ownWay = (policy, d) => policy.devices?.find((r) => r.address.toLowerCase() === d.mac.toLowerCase())?.target || '';
 export const deviceWay = (policy, d) => ownWay(policy, d) || (policy.default_direct ? '@direct' : '@proxy');
-// The router adds up each device's traffic from the viewer's midnight, this long ago.
 export const sinceMidnight = () => {
 	const now = new Date();
 	return now - new Date(now.getFullYear(), now.getMonth(), now.getDate());
 };
 const seen = (d) => (d.reachability !== 'reachable' ? [t('离线')] : d.today ? tn('今日 {amount}', { amount: h('span', { class: 'ow-device-today' }, bytes(d.today.up + d.today.down)) }) : []);
-// The LAN's devices: whether each goes through the proxy, and the way to its connections. A device
-// without a choice of its own follows 新设备默认 and says so.
 export async function devices(ui) {
 	const intent = ui.status.intent,
 		policy = intent.policy || {};
@@ -51,7 +47,6 @@ export async function devices(ui) {
 	const query = h('input', { type: 'search', placeholder: t('搜索名称、IP 或 MAC'), 'aria-label': t('搜索设备'), value: state.query });
 	const list = h('div', { class: 'ow-list ow-device-list' });
 	const filters = h('div', { class: 'ow-segment ow-sm', role: 'group', 'aria-label': t('设备筛选') });
-	// A device's line follows its row through searches and filters.
 	const lines = new Map(),
 		traffics = new Map();
 	function policyControl(d) {

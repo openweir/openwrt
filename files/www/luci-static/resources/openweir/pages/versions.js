@@ -1,13 +1,8 @@
 import { h, diagnosticMessage } from '../dom.js';
 import { t } from '../i18n.js';
 
-// The kernel row: 检查更新, then 更新到 vX only when a newer stable release exists. The
-// router picks a reachable download address on its own and checks every download against
-// the original release's SHA-256. Its errors read in the plugin's language through
-// diagnosticMessage, as in the log.
 const noStable = 'publisher has no stable release';
 
-// OpenWeir's own kernels are tagged openweir-vX.Y.Z; the version reads without the prefix.
 export const kernelVersion = (tag) => tag.replace(/^openweir-/, '');
 
 export function bootstrapState(status) {
@@ -32,9 +27,6 @@ async function refresh(ui, updates) {
 	return next;
 }
 
-// While the router downloads its first kernel the page asks how it goes every few seconds; without
-// a kernel and no download it asks every 30 seconds; with one installed it stops asking. Changes
-// reach the page through updates, as kernel_read's status.
 export function watchKernel(ui, status, updates) {
 	let current = status, next = 0;
 	updates.addEventListener('change', (event) => { current = event.detail; }, { signal: ui.signal });
@@ -47,13 +39,9 @@ export function watchKernel(ui, status, updates) {
 		if (!ui.signal.aborted && before === current) updates.dispatchEvent(new CustomEvent('change', { detail: fresh }));
 	}, 3500);
 }
-// Where the kernel lives: flash keeps the previous version for rollback, memory saves
-// flash and downloads again after a reboot.
 const storageModes = [['double', t('闪存')], ['tmp', t('内存')]];
 const storageOf = (status) => (status?.mode === 'tmp' ? 'tmp' : 'double');
 
-// Download and install the newest stable kernel; returns the new status. Without a kernel yet, it
-// goes where the storage row was set to put it.
 export async function installLatest(ui, updates, mode = ui.memory?.kernelMode || 'double') {
 	const latest = await latestStable(ui);
 	if (!latest) throw Error(noStable);
@@ -61,7 +49,6 @@ export async function installLatest(ui, updates, mode = ui.memory?.kernelMode ||
 	return refresh(ui, updates);
 }
 
-// The storage row: switching reinstalls the selected version in the other location.
 export function kernelStorage(ui, status, updates, segment) {
 	const note = h('small', { role: 'status' });
 	const describe = (mode) => {
@@ -70,7 +57,6 @@ export function kernelStorage(ui, status, updates, segment) {
 			: t('闪存：重启保留，可回退上一版');
 		delete note.dataset.tone;
 	};
-	// Without a kernel the choice waits for the first download.
 	const shown = status.selected ? storageOf(status) : ui.memory.kernelMode || storageOf(status);
 	describe(shown);
 	const control = segment(ui, t('内核存储位置'), storageModes, shown, async (mode) => {
@@ -139,7 +125,6 @@ export function kernelSummary(ui, status, updates, setup = false) {
 	function update(next) {
 		status = next;
 		const state = bootstrapState(status);
-		// Outside setup the row reads like the plugin row: a title, the version underneath.
 		const current = (status.selected && kernelVersion(status.selected)) || stateNames[state] || t('未安装');
 		const text = setup ? current : t('内核');
 		if (label.textContent !== text) label.textContent = text;
@@ -170,7 +155,6 @@ export function kernelSummary(ui, status, updates, setup = false) {
 		action.hidden = !name;
 		action.disabled = !!busy || name === t('已是最新');
 		action.classList.toggle('ow-primary', !busy && (!!latest || !status.selected));
-		// In the setup the label is the kernel's state as a badge.
 		if (setup) {
 			label.className = 'ow-badge';
 			label.dataset.kind = status.selected ? 'success' : state === 'failed' ? 'error' : state ? 'info' : 'neutral';

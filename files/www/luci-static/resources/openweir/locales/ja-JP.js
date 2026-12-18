@@ -1,5 +1,3 @@
-// The plugin's Japanese (ja-JP), keyed by its Chinese (i18n.js); a context and | before the Chinese
-// keys a tc().
 export default {
 	"服": "プ",
 	"页面已切换": "ページが切り替わりました",

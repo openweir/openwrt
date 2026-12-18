@@ -5,7 +5,6 @@ import { autoUpdate } from './sources.js';
 import { firewallName, firewallDetails, environmentNeeds, environmentRows, environmentReady } from './environment.js';
 import { t, tc } from '../i18n.js';
 
-// A redraw gives the focus back to the control drawn under the same key (app.js render).
 export function focusKeys(group, prefix) {
 	for (const b of group.querySelectorAll('button')) b.dataset.focusKey = prefix + ':' + b.textContent;
 	return group;
@@ -18,13 +17,11 @@ function toggle(ui, label, value, fn) {
 	b.setAttribute('aria-checked', String(value));
 	return b;
 }
-// A setting that links on, such as 管理 ›.
 const onward = (ui, text, fn) => {
 	const b = ui.button(text, fn, 'ow-link');
 	b.append(icon('right', 12, 2.4));
 	return b;
 };
-// The settings, in groups: proxy, DNS, faults, updates and the way back to the defaults.
 export async function settings(ui) {
 	const intent = ui.status.intent,
 		running = ui.status.phase === 'running';
@@ -35,10 +32,8 @@ export async function settings(ui) {
 	]);
 	const kernelUpdates = new EventTarget();
 	watchKernel(ui, kernel, kernelUpdates);
-	// A setting saved elsewhere, in another browser or by the router, redraws the page.
 	ui.watch();
 	const policy = intent.policy || {};
-	// Only what changed is sent: the router keeps the rest as it has them, a change made elsewhere too.
 	const saveP = async (changes) => {
 		await ui.run('save_network', { args: changes });
 		await ui.refresh();
@@ -47,7 +42,6 @@ export async function settings(ui) {
 		await ui.savePolicy((now) => ({ ...now, ...changes }));
 		await ui.refresh();
 	};
-	// A setting that fails to save says so on the line under its row.
 	const lined = (row, key) => [row, ui.feedback(row, key)];
 	const group = (title, ...rows) => h('section', { class: 'ow-set-group', 'aria-label': title }, h('h2', {}, title), h('div', { class: 'ow-list' }, ...rows.flat()));
 	const regionRow = kv(t('区域绕过'), t('绕过的地区直连，不经内核；在海外选「绕过海外」；全局模式下不生效'),
@@ -60,7 +54,6 @@ export async function settings(ui) {
 		lined(kv(t('开机启动'), t('路由器重启后自动连接'), toggle(ui, t('开机启动'), prefs.enabled, (v) => saveP({ enabled: v })))),
 	);
 	const latencyGroup = group(t('测速'), ...latencyRows(ui, prefs.latency || {}, (latency) => saveP({ latency }), lined));
-	// With the overseas bypass, mainland names resolve through the proxy and the rest directly.
 	const overseas = intent.mode === 'smart' && prefs.region_bypass === 'overseas';
 	const dnsGroup = group('DNS',
 		lined(kv(t('DNS 保护'), t('由内核解析，防污染'), toggle(ui, t('DNS 保护'), prefs.dns, (v) => saveP({ dns: v })))),
@@ -88,11 +81,9 @@ export async function settings(ui) {
 		kvOf(t('OpenWeir 插件'), ...pluginUpdate(ui)),
 		kvOf(...kernelSummary(ui, kernel, kernelUpdates)),
 		kvOf(t('内核存储位置'), ...kernelStorage(ui, kernel, kernelUpdates, segment)),
-		// The router checks these lists itself once a week; there is nothing to press.
 		kv(t('大陆域名与 IP 列表'), t('每周自动更新'),
 			h('span', { class: 'ow-kv-value ow-num' }, ui.status.china_lists ? t('更新于 {date}', { date: day(ui.status.china_lists) }) : t('插件内置版本'))),
 	);
-	// Recommended settings; the LAN networks, start at boot and the update period are kept.
 	const restore = ui.button(t('恢复默认…'), () => ui.confirm(
 		t('恢复默认设置？'),
 		t('DNS、区域绕过、故障回退和节点自动切换恢复默认，代理重启一次，约 5 秒；改过的这些设置无法找回。订阅、规则和设备设置不变。'),
@@ -121,8 +112,6 @@ export async function settings(ui) {
 		h('div', { class: 'ow-page-head' }, h('div', { class: 'ow-page-title' }, h('h1', {}, t('设置')))),
 		h('div', { class: 'ow-settings' }, proxyGroup, latencyGroup, dnsGroup, checkGroup(ui, env, kernel, prefs), faultGroup, updateGroup, restoreGroup));
 }
-// 检查: the environment, the core, DNS and reaching the sites, each a row with its result. It runs as
-// the page opens when the last one is over ten minutes old; 重新检查 runs it again.
 const sites = [['baidu', t('百度')], ['google', 'Google'], ['youtube', 'YouTube'], ['github', 'GitHub']];
 function checkGroup(ui, firstEnv, kernel, prefs) {
 	const running = ui.status.phase === 'running';
@@ -182,11 +171,9 @@ function checkGroup(ui, firstEnv, kernel, prefs) {
 	return h('section', { class: 'ow-set-group', 'aria-label': t('检查') },
 		h('div', { class: 'ow-set-head' }, h('h2', {}, t('检查')), h('span', { class: 'ow-spacer' }), when, again), list);
 }
-// A row from the [title, action, note] the update helpers return.
 function kvOf(title, action, note) {
 	return h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, typeof title === 'string' ? h('span', {}, title) : title, note), action);
 }
-// The environment check: it runs when the dialog opens, row by row, then 完成 closes it.
 async function environmentDialog(ui) {
 	const body = h('div', { class: 'ow-stack' });
 	const again = ui.button(t('重新检查'), () => draw());
@@ -205,7 +192,6 @@ async function environmentDialog(ui) {
 		done.setAttribute('aria-disabled', 'true');
 		again.setAttribute('aria-disabled', 'true');
 	};
-	// A check that fails says why at the dialog's top, with 重试.
 	async function draw() {
 		waiting();
 		try {
@@ -228,7 +214,6 @@ async function environmentDialog(ui) {
 	}
 	await draw();
 }
-// The plugin row: 检查更新, then 更新到 vX…, which says how long the house is offline before it starts.
 function pluginUpdate(ui) {
 	const action = ui.button(t('检查更新'), () => {}, 'ow-sm'),
 		note = h('small', { role: 'status' });
@@ -277,8 +262,6 @@ function pluginUpdate(ui) {
 	return [action, note];
 }
 
-// Hours between automatic subscription refreshes, typed by the user (1–720), in the row's note. A
-// value out of range or a failed save is reported on the line under it.
 function updateInterval(ui, hours, saveP) {
 	const line = ui.feedback();
 	const input = h('input', {
@@ -304,13 +287,11 @@ function updateInterval(ui, hours, saveP) {
 	return h('span', { class: 'ow-interval' }, h('small', {}, t('每')), input, h('small', {}, t('小时')), line);
 }
 
-// How nodes are measured, and how the automatic groups test theirs: kept on the router.
 const methods = [['tcp', 'TCP'], ['icmp', 'ICMP'], ['connect', 'CONNECT']];
 function latencyRows(ui, latency, save, lined) {
 	const method = methods.some(([id]) => id === latency.method) ? latency.method : 'connect';
 	const methodRow = kv(t('连通性测试'), method === 'connect' ? t('通过代理服务器测试 URL 请求。') : t('直接测试节点服务器，不经过代理。'),
 		focusKeys(segment(ui, t('连通性测试'), methods, method, (v) => save({ method: v }), { size: 'sm' }), 'probe'));
-	// A value is saved when the field is left; one out of range says so and goes back.
 	const entry = (key, title, note, unit, attrs, valid, problem) => {
 		const line = ui.feedback();
 		const current = latency[key];
@@ -352,7 +333,6 @@ function latencyRows(ui, latency, save, lined) {
 	];
 }
 
-// Upstreams show a short summary; a dialog edits the ordered list and restores the built-in servers.
 const presetDNS = {
 	domestic: [
 		[t('阿里 DoH'), 'https://223.5.5.5/dns-query'], [t('阿里 DoH 备用'), 'https://223.6.6.6/dns-query'],
@@ -377,8 +357,6 @@ function upstreamRow(ui, title, note, kind, list, save) {
 	const same = current.join(' ') === builtin.join(' ');
 	const servers = current.map(host).join(t('、'));
 	const summary = same ? t('内置 · {servers}', { servers }) : servers;
-	// The servers in order, dragged by their grip or moved with the arrow keys on it; one field adds a
-	// common server or the address typed, and marks the common ones already in the list.
 	const open = () => {
 		let items = [...current];
 		const rows = h('div', { class: 'ow-upstreams' });
@@ -402,7 +380,6 @@ function upstreamRow(ui, title, note, kind, list, save) {
 			render();
 			return true;
 		};
-		// A common server already in the list comes out of it when chosen again.
 		const choose = (v) => {
 			if (items.includes(v)) items.splice(items.indexOf(v), 1);
 			else if (!add(v)) return;
