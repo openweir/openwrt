@@ -430,7 +430,7 @@ func (u *Usage) Today(now time.Time, elapsed time.Duration) (map[string]DeviceUs
 	for mac, q := range u.quarters {
 		total := DeviceUsage{}
 		for start, d := range q {
-			if start >= since {
+			if start >= since && start <= now.UnixMilli() {
 				total.Up += d.Up
 				total.Down += d.Down
 			}

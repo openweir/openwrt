@@ -656,7 +656,7 @@ func (r *Records) Failed(c control.Connection) {
 	for k := range min(32, len(r.connections)) {
 		j := (r.pos + len(r.connections) - 1 - k) % len(r.connections)
 		old := &r.connections[j]
-		if old.Result == "failed" && old.Source == c.Source && old.Destination == c.Destination && old.Outbound == c.Outbound && c.Created-old.Created <= 60000 {
+		if old.Result == "failed" && old.Source == c.Source && old.Destination == c.Destination && old.Outbound == c.Outbound && c.Created >= old.Created && c.Created-old.Created <= 60000 {
 			old.Closed = c.Closed
 			return
 		}

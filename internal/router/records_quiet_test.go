@@ -134,3 +134,14 @@ func TestHistoryPagesAcrossRingBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedDialAfterClockCorrection(t *testing.T) {
+	r := NewRecords()
+	r.Record(true)
+	for _, at := range []int64{3600000, 1000} {
+		r.Failed(control.Connection{Source: "192.0.2.1", Destination: "example.org:443", Created: at, Closed: at, Result: "failed"})
+	}
+	if got := r.Connections(0, 10); len(got) != 2 || got[0].Created != 1000 || got[1].Closed != 3600000 {
+		t.Fatal(got)
+	}
+}

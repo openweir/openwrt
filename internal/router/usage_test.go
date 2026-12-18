@@ -376,3 +376,19 @@ func TestUsageCarriesOverARestart(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageExcludesFutureBucketsAfterClockCorrection(t *testing.T) {
+	now := time.Date(2026, 12, 10, 9, 2, 0, 0, time.UTC)
+	u := testUsage(now)
+	u.counted = true
+	u.quarters[phone] = map[int64]*DeviceUsage{
+		now.Truncate(usageQuarter).UnixMilli():                {Up: 1},
+		now.Add(time.Hour).Truncate(usageQuarter).UnixMilli(): {Up: 100},
+	}
+	if got := today(u, now, time.Hour)[phone].Up; got != 1 {
+		t.Fatal("included future traffic", got)
+	}
+	if got := today(u, now.Add(time.Hour), 2*time.Hour)[phone].Up; got != 101 {
+		t.Fatal("lost traffic while waiting for clock sync", got)
+	}
+}
