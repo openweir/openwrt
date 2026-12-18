@@ -446,13 +446,15 @@ export function fixture(empty = false, preparing = false, state = '') {
 				if (action === 'list') return controls.failList ? { ok: false, error: 'invalid subscription record' } : { ok: true, data: sources };
 				if (action === 'node') {
 					const { source, node } = r.args;
+					// controls.denyNode: a LuCI session without read access to node settings.
+					if (controls.denyNode) return { ok: false, error: 'Permission denied' };
 					if (source === 'local:manual') {
 						const n = manual.find((x) => x.id === node);
-						return n ? { ok: true, data: { document: n.document, edited: false, manual: true } } : { ok: false, error: 'node_unavailable' };
+						return n ? { ok: true, data: { document: n.document, edited: false, manual: true } } : { ok: false, error: 'not_found' };
 					}
 					const n = nodes.find((x) => x.id === node);
 					const key = source + ' ' + node;
-					return n ? { ok: true, data: { document: edits.get(key) || documentOf(n), edited: edits.has(key), manual: false } } : { ok: false, error: 'node_unavailable' };
+					return n ? { ok: true, data: { document: edits.get(key) || documentOf(n), edited: edits.has(key), manual: false } } : { ok: false, error: 'not_found' };
 				}
 				if (action === 'agents') return { ok: true, data: ['clash', 'sing-box', 'OpenWeir'] };
 				if (action === 'profile')

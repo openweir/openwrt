@@ -123,7 +123,11 @@ export async function nodePage(u, detail) {
 			history.replaceState(history.state, '', '#subscriptions');
 			return null;
 		}
-		const r = await u.rpc('subscription_read', { action: 'node', args: { source, node: id } }).catch(() => null);
+		// Only a node the router no longer has goes back to its subscription; other failures say so here.
+		const r = await u.rpc('subscription_read', { action: 'node', args: { source, node: id } }).catch((e) => {
+			if (e.message === 'not_found') return null;
+			throw e;
+		});
 		found = r?.ok === false ? null : r?.data ?? r;
 		if (!found?.document) {
 			history.replaceState(history.state, '', '#subscriptions/' + encodeURIComponent('source:' + source));

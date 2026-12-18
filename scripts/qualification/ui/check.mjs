@@ -2192,7 +2192,7 @@ async function checkCombine(browser, base) {
 // 设置 › 故障与恢复 exports the diagnostics; 备份与恢复 exports a file and restores one, merging or
 // replacing.
 // A subscription list the router cannot read leaves 活动 and 设置 usable, with the failure said on them
-// and backups held back; the pages that show subscriptions still stop.
+// and backups held back; the pages that show subscriptions still stop. A node read that fails is said too.
 async function checkUnreadableList(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	const errors = [];
@@ -2213,7 +2213,19 @@ async function checkUnreadableList(browser, base) {
 		await page.screenshot({ path: path.join(output, 'settings-unreadable-list-1280.png') });
 		await go(page, '订阅');
 		await page.getByText('无法加载页面', { exact: true }).waitFor();
+		// A node the session may not read says so; only a node the router no longer has goes back to its subscription.
 		await page.evaluate(() => { window.model.controls.failList = false; });
+		const { source, nodes } = (await page.evaluate(() => window.model.rpc('subscription_read', { action: 'profile', args: {} }))).data;
+		const nodeHash = (id) => '#subscriptions/' + encodeURIComponent('node:' + source + ':' + id);
+		await page.evaluate(() => { window.model.controls.denyNode = true; });
+		await page.evaluate((hash) => { location.hash = hash; }, nodeHash(nodes[0].id));
+		await page.getByText('无法加载页面', { exact: true }).waitFor();
+		await page.getByText('没有权限，请重新登录 LuCI 后重试').waitFor();
+		await page.evaluate(() => { window.model.controls.denyNode = false; });
+		await page.getByRole('button', { name: '重试' }).click();
+		await page.locator('.ow-node-page').waitFor();
+		await page.evaluate((hash) => { location.hash = hash; }, nodeHash('gone'));
+		await page.waitForFunction((to) => decodeURIComponent(location.hash) === to, '#subscriptions/source:' + source);
 		await go(page, '设置');
 		await page.locator('.ow-kv').filter({ hasText: '导出到文件' }).getByRole('button', { disabled: false }).waitFor();
 		assert.equal(await banner.count(), 0);
