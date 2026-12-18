@@ -55,10 +55,15 @@ type result struct {
 	ManagerPending bool                    `json:"manager_pending,omitempty"`
 }
 
-func notify(id string) bool {
+func unchangedPull(action string, data any, changed []string, err error) bool {
+	result, ok := data.(map[string]any)
+	return action == "refresh" && err == nil && len(changed) == 0 && ok && result["decision"] == "ready"
+}
+
+func notify(id, action string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, "/usr/sbin/openweird", "notify-source", id).Run() == nil
+	return exec.CommandContext(ctx, "/usr/sbin/openweird", "notify-source", id, action).Run() == nil
 }
 func paginate[T any](v []T, o, n int) []T {
 	if o >= len(v) {
@@ -363,6 +368,9 @@ func Main() {
 	data, changed, e := run(ctx, store, flag.Arg(0), in, f)
 	pending := false
 	if *state == storeDir && (e == nil || errors.Is(e, sub.ErrRevoked) || errors.Is(e, sub.ErrSuspended) || flag.Arg(0) == "logout" || flag.Arg(0) == "login" || flag.Arg(0) == "verify_two_factor" || flag.Arg(0) == "account") {
+		if unchangedPull(flag.Arg(0), data, changed, e) {
+			pending = !notify(in.Source, "unchanged")
+		}
 		for _, id := range changed {
 			if st, statErr := store.Status(id); statErr == nil && st.Revoked {
 				deadline, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -375,7 +383,11 @@ func Main() {
 					}
 				}
 			}
-			if !notify(id) {
+			action := flag.Arg(0)
+			if e != nil {
+				action = ""
+			}
+			if !notify(id, action) {
 				pending = true
 			}
 		}

@@ -60,7 +60,7 @@ func TestProviderNamesCannotReExposeCredentials(t *testing.T) {
 	}
 }
 
-func TestOnlyChangedProfilesNotifyRouter(t *testing.T) {
+func TestReadyPullProbesOnceAndOnlyChangesReload(t *testing.T) {
 	st := sub.OpenStore(t.TempDir())
 	ctx := t.Context()
 	if err := st.Configure(sub.Source{ID: "file", Kind: "file", Name: "File"}); err != nil {
@@ -74,7 +74,10 @@ func TestOnlyChangedProfilesNotifyRouter(t *testing.T) {
 	first := "http://old.example:81#Edge"
 	next := "http://new.example:81#Edge"
 	for i, text := range []string{first, next, next} {
-		_, changes, err := run(ctx, st, "refresh", input{Source: "file", Content: text}, f)
+		data, changes, err := run(ctx, st, "refresh", input{Source: "file", Content: text, Scheduled: i == 2}, f)
+		if unchangedPull("refresh", data, changes, err) != (i == 2) {
+			t.Fatalf("wrong probe-only notification on pull %d", i)
+		}
 		wantNotify := i < 2
 		if err != nil || (len(changes) == 1) != wantNotify || len(changes) > 1 {
 			t.Fatalf("refresh %d: %v, notified %v", i, err, changes)
@@ -101,7 +104,10 @@ func TestRefreshReturnsPendingUpdate(t *testing.T) {
 	}
 	const feed = "proxies: [{name: Edge, type: http, server: edge.example, port: 8080}]\nrules: ['DOMAIN,ads.example,REJECT', 'MATCH,DIRECT']"
 	for i, text := range []string{feed, strings.Replace(feed, "REJECT", "DIRECT", 1)} {
-		out, _, err := run(t.Context(), st, "refresh", input{Source: "file", Content: text, Scheduled: true}, sub.Fetcher{})
+		out, changed, err := run(t.Context(), st, "refresh", input{Source: "file", Content: text, Scheduled: true}, sub.Fetcher{})
+		if i == 1 && (len(changed) != 0 || unchangedPull("refresh", out, changed, err)) {
+			t.Fatal("held update triggered a probe")
+		}
 		raw, _ := json.Marshal(out)
 		if pending := strings.Contains(string(raw), `"pending_update":{"code":"confirmation_required","notices":["rejection_removed"]}`); err != nil || pending != (i == 1) {
 			t.Fatal(err, string(raw))

@@ -14,6 +14,38 @@ import (
 func (m *Manager) Refresh(source string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.refreshSourceLocked(source)
+}
+
+func (m *Manager) SourceUpdated(source string, changed bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.queueProbeLocked(source, changed)
+	if changed {
+		m.refreshSourceLocked(source)
+	}
+}
+
+func (m *Manager) queueProbeLocked(source string, waitForLoad bool) {
+	if source == "" || m.ProbeSource == nil {
+		return
+	}
+	i := m.state.Intent
+	if !waitForLoad || !i.Enabled || i.Mode == "direct" || !i.ReferencesSource(source) {
+		m.ProbeSource(source)
+		return
+	}
+	m.pendingProbes = append(m.pendingProbes, source)
+}
+
+func (m *Manager) flushProbesLocked() {
+	for _, source := range m.pendingProbes {
+		m.ProbeSource(source)
+	}
+	m.pendingProbes = nil
+}
+
+func (m *Manager) refreshSourceLocked(source string) {
 	if source != "" && !m.state.Intent.ReferencesSource(source) {
 		return
 	}

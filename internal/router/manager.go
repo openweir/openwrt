@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +60,9 @@ var DefaultTiming = Timing{180 * time.Second, 15 * time.Second, 2 * time.Second,
 
 type Manager struct {
 	AfterLoad func(context.Context) error
+	// ProbeSource queues work without calling back into the locked manager.
+	ProbeSource   func(string)
+	pendingProbes []string
 	// Switched learns that the core applied a choice. It runs with the manager locked, so it
 	// must not wait or call the manager.
 	Switched    func()
@@ -114,6 +118,12 @@ func (m *Manager) Status() Status {
 	return s
 }
 
+func (m *Manager) RunningSource(source string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state.Phase == "running" && m.state.Intent.Source == source
+}
+
 // RuntimeState lets long-running kernel jobs observe activation without
 // cloning the entire routing policy at each health checkpoint.
 func (m *Manager) RuntimeState() (phase, problem string, wantsProxy bool) {
@@ -155,6 +165,14 @@ func (m *Manager) Change(expected *uint64, edit func(*Intent) error) (uint64, er
 	}
 	old := m.state.Intent
 	m.state.Intent = i
+	if old.Source != i.Source || !old.Enabled && i.Enabled {
+		m.queueProbeLocked(i.Source, true)
+	}
+	for _, source := range i.Pool {
+		if !slices.Contains(old.Pool, source) {
+			m.queueProbeLocked(source, true)
+		}
+	}
 	if m.hotLocked(old, i) {
 		return i.Revision, nil
 	}
@@ -213,6 +231,9 @@ func (m *Manager) phase(p string, fail bool, e error) {
 		m.log("service", "info", p)
 	}
 	m.state.Phase = p
+	if p == "fail_open" || p == "protected" || p == "release_failed" {
+		m.flushProbesLocked()
+	}
 	m.transitions++
 	m.state.FailOpen = fail
 	m.state.Applied = 0
@@ -291,6 +312,7 @@ func (m *Manager) Run(ctx context.Context) {
 				m.state.Problem = ""
 			}
 			m.state.RunningSince = 0
+			m.flushProbesLocked()
 			m.mu.Unlock()
 			if !m.wait(ctx, 0) {
 				return
@@ -391,6 +413,9 @@ func (m *Manager) publish(ctx context.Context, i Intent, actual map[string]strin
 			m.state.RunningSince = time.Now().UnixMilli()
 		}
 		m.state.Phase = "running"
+		if len(m.hot) == 0 {
+			m.flushProbesLocked()
+		}
 		m.transitions++
 		m.state.FailOpen = false
 		if !pending {

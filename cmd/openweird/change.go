@@ -138,7 +138,6 @@ func (s *app) change(ctx context.Context, method string, r request) (any, error)
 			return nil
 		})
 		if e == nil {
-			s.tests.reset()
 			s.sys.Records().Log("service", "info", method)
 		}
 		return revision, e

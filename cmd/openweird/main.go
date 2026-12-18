@@ -136,6 +136,10 @@ func serve(ctx context.Context) error {
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	defer stopJobs()
 	s := &app{clockEvents: make(chan struct{}, 1), m: m, sys: sys, usage: router.NewUsage(), ctx: jobsCtx, stopJobs: stopJobs, busy: map[string]bool{}, jobs: map[string]job{}, exits: exitCache{lookup: lookupExit}}
+	if err := s.tests.open(router.Root+"/private/latencies.json", router.Sources()); err != nil {
+		sys.Records().Log("subscription", "warn", "node probe failed")
+	}
+	m.ProbeSource = s.autoProbe
 	s.places = newPlacer(exitplace.Default, s.through)
 	m.AfterLoad = func(ctx context.Context) error {
 		s.places.coreLoaded()
@@ -262,7 +266,14 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		if r.Method == "" {
 			r.Method = router.ReadLatency(ctx).Method
 		}
-		return s.tests.snapshot(status.Intent.Source, r.Method)
+		if r.Source == "" {
+			r.Source = status.Intent.Source
+		}
+		profile, err := s.probeProfile(r.Source, status.Intent)
+		if err != nil {
+			return nil, errors.New("subscription unavailable")
+		}
+		return s.tests.snapshot(profile, r.Method)
 	case "status":
 		status.Version = subscription.PackageVersion()
 		if t := cnlist.Updated(); !t.IsZero() {
@@ -333,19 +344,22 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		}
 		return map[string]bool{"accepted": true}, nil
 	case "notify_network":
-		// Latency results only go stale when the uplinks or LANs actually changed.
-		if s.m.NetworkNotice(ctx) {
-			s.tests.reset()
-		}
+		s.m.NetworkNotice(ctx)
 		return map[string]bool{"accepted": true}, nil
 	case "notify_source":
+		if r.Action == "unchanged" {
+			s.m.SourceUpdated(r.Source, false)
+			return map[string]bool{"accepted": true}, nil
+		}
+		if err := s.tests.save(); err != nil {
+			events.Log("subscription", "warn", "node probe failed")
+		}
 		if status.Intent.Source == "" && r.Source != "" {
 			selected, err := selectInitialSource(s.m, router.Sources(), r.Source)
 			if err != nil {
 				return nil, err
 			}
 			if selected {
-				s.tests.reset()
 				if s.places != nil {
 					s.places.arm()
 				}
@@ -353,7 +367,6 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			}
 		}
 		if r.Source == "" || status.Intent.ReferencesSource(r.Source) {
-			s.tests.reset()
 			if s.places != nil {
 				s.places.arm()
 			}
@@ -362,7 +375,11 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			s.m.PruneChoices(r.Source, p)
 		}
 		s.pruneExits()
-		s.m.Refresh(r.Source)
+		if r.Action == "refresh" || r.Action == "rollback" {
+			s.m.SourceUpdated(r.Source, true)
+		} else {
+			s.m.Refresh(r.Source)
+		}
 		return map[string]bool{"accepted": true}, nil
 	case "exits":
 		return exitsView(status.Intent), nil
@@ -441,7 +458,6 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			e = nil
 		}
 		if e == nil {
-			s.tests.reset()
 			events.Log("service", "info", method)
 			if method == "uninstall" {
 				s.mu.Lock()
@@ -468,7 +484,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			if r.Source == "" || r.Source != status.Intent.Source {
 				return nil, errors.New("source has changed")
 			}
-			id, e := s.m.ChooseRegion(status.Intent, r.Group, r.Region, selectableProfile(ctx, p), s.delays(ctx, r.Source))
+			id, e := s.m.ChooseRegion(status.Intent, r.Group, r.Region, selectableProfile(ctx, p), s.delays(ctx, p))
 			return revisionTask(id), e
 		}
 		valid := false
@@ -826,8 +842,12 @@ func runDaemon() {
 		}
 	case (len(args) == 2 || len(args) == 3) && args[0] == "validate-source":
 		e = validateSource(args)
-	case len(args) == 2 && args[0] == "notify-source":
-		b, _ := json.Marshal(request{Source: args[1]})
+	case (len(args) == 2 || len(args) == 3) && args[0] == "notify-source":
+		r := request{Source: args[1]}
+		if len(args) == 3 {
+			r.Action = args[2]
+		}
+		b, _ := json.Marshal(r)
 		_, e = call(ctx, "notify_source", b)
 	case len(args) == 1 && args[0] == "notify-clock":
 		c, cancel := context.WithTimeout(ctx, 2*time.Second)

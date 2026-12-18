@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,40 +21,92 @@ import (
 )
 
 type probeResult struct {
-	Node    string           `json:"node"`
-	Latency *control.Latency `json:"latency,omitempty"`
-	Error   string           `json:"error,omitempty"`
+	Measured int64            `json:"measured_at"`
+	Fallback string           `json:"fallback,omitempty"`
+	Node     string           `json:"node"`
+	Latency  *control.Latency `json:"latency,omitempty"`
+	Error    string           `json:"error,omitempty"`
 }
 
 type probeSet struct {
 	sync.Mutex
 	cancel  context.CancelFunc
-	seq     uint64
-	source  string
+	path    string
+	sources *subscription.Store
 	results map[string]map[string]probeResult
 	slots   chan struct{}
+	dirty   bool
+	auto    sync.Mutex
 }
 
-func (p *probeSet) cancelLocked() {
-	if p.cancel != nil {
-		p.cancel()
-		p.cancel = nil
+func (p *probeSet) open(path string, sources *subscription.Store) error {
+	p.path, p.sources = path, sources
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	p.seq++
+	if err != nil {
+		return err
+	}
+	var results map[string]map[string]probeResult
+	if err = json.Unmarshal(b, &results); err != nil {
+		return err
+	}
+	p.results = results
+	return p.save()
+}
+
+func (p *probeSet) save() error {
+	p.Lock()
+	defer p.Unlock()
+	if p.path == "" || len(p.results) == 0 {
+		return nil
+	}
+	list, err := p.sources.List()
+	if err != nil {
+		return err
+	}
+	live := map[string]bool{}
+	for _, st := range list {
+		if !st.Ready {
+			continue
+		}
+		profile, err := p.sources.Load(st.Source)
+		if err != nil {
+			return err
+		}
+		for _, n := range profile.Nodes {
+			live[n.ID] = true
+		}
+	}
+	for _, results := range p.results {
+		for id := range results {
+			if !live[id] {
+				delete(results, id)
+				p.dirty = true
+			}
+		}
+	}
+	if !p.dirty {
+		return nil
+	}
+	b, err := json.Marshal(p.results)
+	if err != nil {
+		return err
+	}
+	if err = router.Atomic(p.path, b, 0600); err == nil {
+		p.dirty = false
+	}
+	return err
 }
 
 func (p *probeSet) stop() {
 	p.Lock()
 	defer p.Unlock()
-	p.cancelLocked()
-}
-
-func (p *probeSet) reset() {
-	p.Lock()
-	defer p.Unlock()
-	p.cancelLocked()
-	p.source = ""
-	p.results = nil
+	if p.cancel != nil {
+		p.cancel()
+		p.cancel = nil
+	}
 }
 
 func probeMethod(method string) (string, error) {
@@ -67,7 +120,7 @@ func probeMethod(method string) (string, error) {
 	}
 }
 
-func (p *probeSet) snapshot(source, method string) (map[string]probeResult, error) {
+func (p *probeSet) snapshot(profile subscription.Profile, method string) (map[string]probeResult, error) {
 	method, err := probeMethod(method)
 	if err != nil {
 		return nil, err
@@ -75,9 +128,9 @@ func (p *probeSet) snapshot(source, method string) (map[string]probeResult, erro
 	p.Lock()
 	defer p.Unlock()
 	out := map[string]probeResult{}
-	if source == p.source {
-		for k, v := range p.results[method] {
-			out[k] = v
+	for _, n := range profile.Nodes {
+		if v, ok := p.results[method][n.ID]; ok {
+			out[n.ID] = v
 		}
 	}
 	return out, nil
@@ -158,35 +211,29 @@ func measureDirect(ctx context.Context, node subscription.Node, icmp bool) probe
 	return result
 }
 
-func (p *probeSet) begin(parent context.Context, source, method string, ids []string) (context.Context, context.CancelFunc, uint64) {
+func (p *probeSet) begin(parent context.Context) (context.Context, context.CancelFunc) {
 	p.Lock()
-	p.cancelLocked()
-	seq := p.seq
-	if p.source != source || p.results == nil {
-		p.source = source
-		p.results = map[string]map[string]probeResult{}
-	}
-	if p.results[method] == nil {
-		p.results[method] = make(map[string]probeResult)
-	}
-	for _, id := range ids {
-		delete(p.results[method], id)
-	}
-	if p.slots == nil {
-		p.slots = make(chan struct{}, 4)
+	defer p.Unlock()
+	if p.cancel != nil {
+		p.cancel()
 	}
 	ctx, cancel := context.WithCancel(parent)
 	p.cancel = cancel
+	return ctx, cancel
+}
+
+func (p *probeSet) run(ctx context.Context, method string, ids []string, measure func(context.Context, string) probeResult, after func(context.Context, string, probeResult)) error {
+	p.Lock()
+	if p.slots == nil {
+		p.slots = make(chan struct{}, 4)
+	}
+	if p.results == nil {
+		p.results = map[string]map[string]probeResult{}
+	}
+	if p.results[method] == nil {
+		p.results[method] = map[string]probeResult{}
+	}
 	p.Unlock()
-	return ctx, cancel, seq
-}
-
-func (p *probeSet) run(ctx context.Context, seq uint64, method string, ids []string, measure func(context.Context, string) probeResult) error {
-	return p.runThen(ctx, seq, method, ids, measure, nil)
-}
-
-// runThen is run, with after called on each result kept before its slot takes the next node.
-func (p *probeSet) runThen(ctx context.Context, seq uint64, method string, ids []string, measure func(context.Context, string) probeResult, after func(context.Context, string, probeResult)) error {
 	queue := make(chan string)
 	var wg sync.WaitGroup
 	for range min(cap(p.slots), len(ids)) {
@@ -200,10 +247,16 @@ func (p *probeSet) runThen(ctx context.Context, seq uint64, method string, ids [
 					return
 				}
 				r := measure(ctx, id)
+				r.Node = id
+				r.Measured = time.Now().Unix()
+				if r.Latency != nil {
+					r.Measured = r.Latency.Measured
+				}
 				p.Lock()
-				kept := p.seq == seq && ctx.Err() == nil
+				kept := ctx.Err() == nil
 				if kept {
 					p.results[method][id] = r
+					p.dirty = true
 				}
 				p.Unlock()
 				if kept && after != nil {
@@ -223,11 +276,23 @@ dispatch:
 	}
 	close(queue)
 	wg.Wait()
+	if err := p.save(); err != nil {
+		return err
+	}
 	return ctx.Err()
 }
 
+func (s *app) probeProfile(source string, i router.Intent) (subscription.Profile, error) {
+	if source == "" {
+		return subscription.Profile{}, nil
+	}
+	if source == i.Source {
+		return router.LoadProfile(i, s.tests.sources)
+	}
+	return s.tests.sources.Load(source)
+}
+
 func (s *app) probes(r request) (any, error) {
-	st := s.m.Status()
 	settings := router.ReadLatency(s.ctx)
 	if err := settings.Validate(); err != nil {
 		return nil, err
@@ -239,82 +304,133 @@ func (s *app) probes(r request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.Source == "" || st.Intent.Source != r.Source || method == "connect" && st.Phase != "running" {
-		return nil, errors.New("active source changed or core stopped")
-	}
 	ids, err := probeIDs(r.Args)
 	if err != nil {
 		return nil, err
 	}
-	p := &s.tests
-	ctx, cancel, seq := p.begin(s.ctx, r.Source, method, ids)
+	if r.Source == "" {
+		return nil, errors.New("source required")
+	}
+	ctx, cancel := s.tests.begin(s.ctx)
 	job, err := s.runJob("", "latency/"+method, func(jobCtx context.Context) (json.RawMessage, error) {
 		stop := context.AfterFunc(jobCtx, cancel)
 		defer stop()
 		defer cancel()
-		defer func() {
-			p.Lock()
-			defer p.Unlock()
-			if p.seq == seq {
-				p.cancel = nil
-			}
-		}()
-		current := s.m.Status()
-		if current.Intent.Source != r.Source || method == "connect" && current.Phase != "running" {
-			return nil, errors.New("active source changed or core stopped")
+		return nil, s.testSource(ctx, r.Source, method, settings, ids)
+	})
+	if err != nil {
+		cancel()
+	}
+	return job, err
+}
+
+func (s *app) autoProbe(source string) {
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return
+	}
+	s.activeJobs.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.activeJobs.Done()
+		s.tests.auto.Lock()
+		defer s.tests.auto.Unlock()
+		if s.ctx.Err() != nil {
+			return
 		}
-		profile, err := router.LoadProfile(current.Intent, router.Sources())
-		if err != nil {
-			return nil, errors.New("subscription unavailable")
+		settings := router.ReadLatency(s.ctx)
+		method, err := probeMethod(settings.Method)
+		if err == nil {
+			err = settings.Validate()
 		}
-		nodes, err := probeTargets(profile, ids)
-		if err != nil {
-			return nil, err
+		if err == nil {
+			err = s.testSource(s.ctx, source, method, settings, nil)
 		}
-		var caps subscription.CoreFeatures
+		if err != nil && s.ctx.Err() == nil {
+			s.sys.Records().Log("subscription", "warn", "node probe failed")
+		}
+	}()
+}
+
+func (s *app) testSource(ctx context.Context, source, method string, settings router.LatencySettings, ids []string) error {
+	st := s.m.Status()
+	profile, err := s.probeProfile(source, st.Intent)
+	if err != nil {
+		return errors.New("subscription unavailable")
+	}
+	if ids == nil {
+		for _, n := range profile.Nodes {
+			ids = append(ids, n.ID)
+		}
+	}
+	nodes, err := probeTargets(profile, ids)
+	if err != nil {
+		if source != st.Intent.Source {
+			return errors.New("invalid node identifier")
+		}
+		return err
+	}
+	active := source == st.Intent.Source && st.Phase == "running"
+	var connect connectProbe
+	var caps subscription.CoreFeatures
+	if active && method == "connect" {
+		connect = s.sys.Client().Measure
 		for _, id := range ids {
 			if nodes[id].CapabilityKey() != "" {
 				caps = subscription.CurrentCoreFeatures(ctx)
 				break
 			}
 		}
-		client := s.sys.Client()
-		duration := time.Duration(settings.Timeout) * time.Second
-		if s.places != nil {
-			s.places.testing(1)
-			defer s.places.testing(-1)
-			defer s.settle()
-		}
-		// A node that answered and whose name places it nowhere learns its exit in its slot.
-		placeAnswered := func(ctx context.Context, id string, r probeResult) {
-			if r.Latency != nil {
+	}
+	duration := time.Duration(settings.Timeout) * time.Second
+	var after func(context.Context, string, probeResult)
+	if active && s.places != nil {
+		s.places.testing(1)
+		defer s.places.testing(-1)
+		defer s.settle()
+		after = func(ctx context.Context, id string, r probeResult) {
+			if r.Latency != nil && s.m.RunningSource(source) {
 				s.placeTested(ctx, nodes[id], duration)
 			}
 		}
-		err = p.runThen(ctx, seq, method, ids, func(ctx context.Context, id string) probeResult {
-			if caps.Availability(nodes[id].CapabilityKey()) == "unsupported" {
-				return probeResult{Node: id, Error: "mihomo_protocol_unsupported"}
-			}
-			timeout, end := context.WithTimeout(ctx, duration)
-			defer end()
-			if method != "connect" {
-				return measureDirect(timeout, nodes[id], method == "icmp")
-			}
-			latency, err := client.Measure(timeout, id, settings.URL, duration)
-			if err != nil {
-				return probeResult{Node: id, Error: "no confirmed measurement"}
-			}
-			return probeResult{Node: id, Latency: &latency}
-		}, placeAnswered)
-		if err == nil {
-			err = s.followRegions(ctx)
-		}
-		return nil, err
-	})
-	if err != nil {
-		cancel()
 	}
-	return job, err
+	err = s.tests.run(ctx, method, ids, func(ctx context.Context, id string) probeResult {
+		timeout, end := context.WithTimeout(ctx, duration)
+		defer end()
+		if connect != nil && !s.m.RunningSource(source) {
+			return measureNode(timeout, nodes[id], method, settings.URL, duration, nil, caps)
+		}
+		r := measureNode(timeout, nodes[id], method, settings.URL, duration, connect, caps)
+		if connect != nil && r.Error != "" && !s.m.RunningSource(source) {
+			r.Error = "active source changed or core stopped"
+		}
+		return r
+	}, after)
+	if err == nil && s.m.Status().Intent.ReferencesSource(source) {
+		err = s.followRegions(ctx)
+	}
+	return err
+}
+
+type connectProbe func(context.Context, string, string, time.Duration) (control.Latency, error)
+
+func measureNode(ctx context.Context, node subscription.Node, method, url string, duration time.Duration, connect connectProbe, caps subscription.CoreFeatures) probeResult {
+	if method != "connect" || connect == nil {
+		r := measureDirect(ctx, node, method == "icmp")
+		if method == "connect" {
+			r.Fallback = "tcp"
+		}
+		return r
+	}
+	if caps.Availability(node.CapabilityKey()) == "unsupported" {
+		return probeResult{Error: "mihomo_protocol_unsupported"}
+	}
+	latency, err := connect(ctx, node.ID, url, duration)
+	if err != nil {
+		return probeResult{Error: "no confirmed measurement"}
+	}
+	return probeResult{Latency: &latency}
 }
 
 func selectableProfile(ctx context.Context, p subscription.Profile) subscription.Profile {
@@ -328,8 +444,8 @@ func selectableProfile(ctx context.Context, p subscription.Profile) subscription
 	return p
 }
 
-func (s *app) delays(ctx context.Context, source string) map[string]uint64 {
-	results, _ := s.tests.snapshot(source, router.ReadLatency(ctx).Method)
+func (s *app) delays(ctx context.Context, profile subscription.Profile) map[string]uint64 {
+	results, _ := s.tests.snapshot(profile, router.ReadLatency(ctx).Method)
 	delays := map[string]uint64{}
 	for id, r := range results {
 		if r.Latency != nil {
@@ -349,7 +465,7 @@ func (s *app) followRegions(ctx context.Context) error {
 		if e != nil {
 			return e
 		}
-		delays := s.delays(ctx, i.Source)
+		delays := s.delays(ctx, p)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

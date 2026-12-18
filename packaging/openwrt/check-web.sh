@@ -144,9 +144,11 @@ measured=$(jsonfilter -i /tmp/web-result -e '@.result[1].*.latency.measured_at')
 [ "$(jsonfilter -i /tmp/web-result -e '@.result[1].*.latency.delay_ms')" -gt 0 ]
 stage=url-while-stopped
 measure url
-[ "$(jsonfilter -i /tmp/web-result -e '@.result[1].error')" = 'active source changed or core stopped' ]
-rpc_call latencies '{"method":"url"}'
-[ -z "$(jsonfilter -i /tmp/web-result -e '@.result[1].*.node')" ]
+wait_task
+rpc_call latencies '{"method":"url","source":"package-probes"}'
+[ "$(jsonfilter -i /tmp/web-result -e '@.result[1].*.node')" = "$node" ]
+[ "$(jsonfilter -i /tmp/web-result -e '@.result[1].*.fallback')" = tcp ]
+[ "$(jsonfilter -i /tmp/web-result -e '@.result[1].*.measured_at')" -gt 0 ]
 rpc_call latencies '{"method":"tcp"}'
 [ "$(jsonfilter -i /tmp/web-result -e '@.result[1].*.latency.measured_at')" = "$measured" ]
 stage=tcp-closed-peer

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -489,4 +490,52 @@ func TestSelectionOfARemovedGroupDoesNotHoldBackOthers(t *testing.T) {
 	if m.Status().Intent.Revision != before {
 		t.Fatal("nothing to prune changed the intent")
 	}
+}
+
+func TestSourceProbeEvents(t *testing.T) {
+	m := New(&fakeStore{i: initial()}, fakeService{}, DefaultTiming)
+	var events []string
+	m.ProbeSource = func(source string) { events = append(events, source) }
+	change := func(source string, enabled bool) {
+		t.Helper()
+		if _, err := m.Change(nil, func(i *Intent) error { i.Source = source; i.Enabled = enabled; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		if strings.Join(events, ",") != want {
+			t.Fatalf("got %v, want %q", events, want)
+		}
+		events = nil
+	}
+	publish := func() { m.publish(t.Context(), m.Status().Intent, nil) }
+	change("a", false)
+	check("a")
+	m.SourceUpdated("b", true)
+	check("b")
+	change("a", true)
+	check("")
+	publish()
+	check("a")
+	change("a", true)
+	m.Refresh("")
+	publish()
+	check("")
+	change("b", true)
+	check("")
+	publish()
+	publish()
+	check("b")
+	m.SourceUpdated("b", true)
+	publish()
+	check("b")
+	m.SourceUpdated("b", false)
+	check("b")
+	change("b", false)
+	check("")
+	change("a", true)
+	m.phase("fail_open", true, errors.New("start failed"))
+	publish()
+	check("a")
 }

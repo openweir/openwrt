@@ -9,10 +9,12 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/openweir/openwrt/internal/control"
+	"github.com/openweir/openwrt/internal/router"
 	"github.com/openweir/openwrt/internal/subscription"
 )
 
@@ -67,42 +69,44 @@ func TestTCPProbeOnlyDialsAnImportedNodeOnce(t *testing.T) {
 
 func TestProbeMethodsStaySeparateAndLateWorkersCannotPublish(t *testing.T) {
 	set := new(probeSet)
+	first := subscription.Profile{Nodes: []subscription.Node{{ID: "node"}, {ID: "1"}}}
+	second := subscription.Profile{Nodes: []subscription.Node{{ID: "new"}}}
 	parent, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	for i, method := range []string{"connect", "tcp", "icmp"} {
-		ctx, stop, seq := set.begin(parent, "A", method, []string{"node"})
-		err := set.run(ctx, seq, method, []string{"node"}, func(context.Context, string) probeResult {
+		ctx, stop := set.begin(parent)
+		err := set.run(ctx, method, []string{"node"}, func(context.Context, string) probeResult {
 			return probeResult{Latency: &control.Latency{Delay: uint64(i + 1)}}
-		})
+		}, nil)
 		stop()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i, method := range []string{"url", "tcp", "icmp"} {
-		results, err := set.snapshot("A", method)
+		results, err := set.snapshot(first, method)
 		if err != nil || results["node"].Latency == nil || results["node"].Latency.Delay != uint64(i+1) {
 			t.Fatalf("wrong results for %q: %v", method, results)
 		}
 	}
-	if _, err := set.snapshot("A", "bogus"); err == nil {
+	if _, err := set.snapshot(first, "bogus"); err == nil {
 		t.Fatal("accepted invalid method")
 	}
 	ids := []string{"1", "2", "3", "4", "5", "6", "7", "8"}
-	old, stopOld, seq := set.begin(parent, "A", "connect", ids)
+	old, stopOld := set.begin(parent)
 	defer stopOld()
 	started := make(chan bool, 8)
 	release := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- set.run(old, seq, "connect", ids, func(ctx context.Context, id string) probeResult {
+		done <- set.run(old, "connect", ids, func(ctx context.Context, id string) probeResult {
 			started <- true
 			select {
 			case <-release:
 			case <-parent.Done():
 			}
 			return probeResult{Node: id}
-		})
+		}, nil)
 	}()
 	for range 4 {
 		select {
@@ -111,13 +115,13 @@ func TestProbeMethodsStaySeparateAndLateWorkersCannotPublish(t *testing.T) {
 			t.Fatal("workers did not start")
 		}
 	}
-	current, stop, seq := set.begin(parent, "B", "tcp", []string{"new"})
+	current, stop := set.begin(parent)
 	defer stop()
 	newDone := make(chan error, 1)
 	go func() {
-		newDone <- set.run(current, seq, "tcp", []string{"new"}, func(ctx context.Context, id string) probeResult {
+		newDone <- set.run(current, "tcp", []string{"new"}, func(ctx context.Context, id string) probeResult {
 			return probeResult{Node: id}
-		})
+		}, nil)
 	}()
 	select {
 	case <-newDone:
@@ -129,16 +133,145 @@ func TestProbeMethodsStaySeparateAndLateWorkersCannotPublish(t *testing.T) {
 		t.Fatal("incorrect replacement outcome")
 	}
 	set.stop()
-	results, _ := set.snapshot("B", "tcp")
+	results, _ := set.snapshot(second, "tcp")
 	if len(results) != 1 || results["new"].Node != "new" {
 		t.Fatal(results)
 	}
-	if results, _ := set.snapshot("A", "connect"); len(results) != 0 {
-		t.Fatal("old source leaked")
+	if results, _ := set.snapshot(first, "connect"); len(results) != 1 || results["node"].Latency == nil {
+		t.Fatal("switch lost the previous measurement or published cancelled work", results)
 	}
-	set.reset()
-	if results, _ := set.snapshot("B", "tcp"); len(results) != 0 {
-		t.Fatal("stale results survived change")
+}
+
+func TestProbePersistenceAndDirectFallback(t *testing.T) {
+	store := subscription.OpenStore(t.TempDir())
+	path := filepath.Join(t.TempDir(), "private", "latencies.json")
+	profiles := map[string]subscription.Profile{}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	for _, source := range []string{"first", "second"} {
+		if err := store.Configure(subscription.Source{ID: source, Name: source, Kind: "file"}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := (subscription.Fetcher{}).Refresh(t.Context(), store, source, []byte("http://"+listener.Addr().String()+"#"+source), subscription.Policy{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile, err := store.Load(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profiles[source] = profile
+	}
+	s := &app{m: router.New(router.Disk{Path: filepath.Join(t.TempDir(), "intent.json")}, nil, router.DefaultTiming), sys: router.NewSystem()}
+	if _, err := selectInitialSource(s.m, store, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.tests.open(path, store); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"first", "second"} {
+		if source == "second" {
+			listener.Close()
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		err := s.testSource(ctx, source, "connect", router.DefaultLatency(), nil)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := profiles["first"].Nodes[0].ID
+	second := profiles["second"].Nodes[0].ID
+	if err := s.tests.run(t.Context(), "tcp", []string{first, second}, func(context.Context, string) probeResult {
+		return probeResult{Latency: &control.Latency{Delay: 42, Measured: 123}}
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"start", "stop"} {
+		if _, err := s.handle(t.Context(), method, request{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, source := range []string{"", "second"} {
+		v, err := s.handle(t.Context(), "latencies", request{Source: source, Method: "connect"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := first
+		if source != "" {
+			id = second
+		}
+		if got := v.(map[string]probeResult); len(got) != 1 || got[id].Node != id {
+			t.Fatal(got)
+		}
+	}
+	restarted := new(app)
+	restored := &restarted.tests
+	if err := restored.open(path, store); err != nil {
+		t.Fatal(err)
+	}
+	for source, profile := range profiles {
+		id := profile.Nodes[0].ID
+		results, err := restored.snapshot(profile, "url")
+		if err != nil || len(results) != 1 || results[id].Fallback != "tcp" || results[id].Measured == 0 || (results[id].Error != "") != (source == "second") {
+			t.Fatal(source, results, err)
+		}
+		tcp, err := restored.snapshot(profile, "tcp")
+		if err != nil || len(tcp) != 1 || tcp[id].Latency == nil || tcp[id].Latency.Delay != 42 || tcp[id].Measured != 123 {
+			t.Fatal(tcp, err)
+		}
+	}
+	t.Setenv("PATH", t.TempDir())
+	if got := restarted.delays(t.Context(), profiles["first"]); len(got) != 1 || got[first] == 0 {
+		t.Fatal(got)
+	}
+	if got := restarted.delays(t.Context(), profiles["second"]); len(got) != 0 {
+		t.Fatal(got)
+	}
+	if err := store.Revoke("first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.save(); err != nil {
+		t.Fatal(err)
+	}
+	var disk map[string]map[string]probeResult
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &disk) != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"connect", "tcp"} {
+		if len(disk[method]) != 1 || disk[method][second].Node != second {
+			t.Fatal(disk)
+		}
+	}
+}
+
+func TestConnectUsesRunningCoreOnly(t *testing.T) {
+	n := subscription.Node{ID: "node", Protocol: "tuic"}
+	calls := 0
+	core := func(_ context.Context, id, url string, d time.Duration) (control.Latency, error) {
+		calls++
+		if id != n.ID || url != "target" || d != time.Second {
+			t.Fatal(id, url, d)
+		}
+		return control.Latency{Measured: 123, Delay: 64}, nil
+	}
+	for _, method := range []string{"connect", "tcp", "icmp"} {
+		r := measureNode(t.Context(), n, method, "target", time.Second, core, subscription.CoreFeatures{})
+		if method == "connect" {
+			if r.Latency == nil || r.Latency.Delay != 64 || r.Fallback != "" {
+				t.Fatal(r)
+			}
+		} else if r.Error != "not_applicable" || r.Fallback != "" {
+			t.Fatal(r)
+		}
+	}
+	r := measureNode(t.Context(), n, "connect", "target", time.Second, nil, subscription.CoreFeatures{})
+	if r.Fallback != "tcp" || r.Error != "not_applicable" || calls != 1 {
+		t.Fatal(r, calls)
 	}
 }
 

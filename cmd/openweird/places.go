@@ -330,7 +330,7 @@ func (s *app) updatePass(ctx context.Context) {
 	}
 	profile = selectableProfile(ctx, profile)
 	settings := router.ReadLatency(ctx)
-	tests, _ := s.tests.snapshot(st.Intent.Source, settings.Method)
+	tests, _ := s.tests.snapshot(profile, settings.Method)
 	table, cache, now := subscription.Regions(), s.places.store.Read(), time.Now()
 	s.places.mu.Lock()
 	tried := maps.Clone(s.places.tried)
