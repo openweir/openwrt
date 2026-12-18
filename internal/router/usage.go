@@ -180,6 +180,9 @@ func (u *Usage) poll(ctx context.Context, now time.Time) time.Duration {
 	})
 	if err == nil {
 		u.setCounted(counted)
+	} else if !u.read && errors.Is(err, os.ErrNotExist) && now.Sub(u.netlinkFailed) >= time.Minute {
+		// Neither conntrack interface exists. Give modules a minute to load at boot.
+		return usageEvery * usageProcSlowest
 	}
 	for ip := range u.grew {
 		if _, ok := u.hosts[ip]; !ok && now.Sub(u.hostsAt) >= usageHostsEvery {
