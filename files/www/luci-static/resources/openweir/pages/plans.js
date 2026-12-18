@@ -78,10 +78,6 @@ export async function usePlan(u, id) {
 	u.memory.plan = undefined;
 	await u.refresh();
 }
-export function templateNote(v) {
-	const when = v.template?.generated ? v.template.generated.slice(0, 10) : '';
-	return when ? t('「默认」基于 {date} 的分流模板', { date: when }) : t('「默认」基于内置分流模板');
-}
 export async function checkTemplate(u) {
 	u.memory.template = 'checking';
 	try {
@@ -193,18 +189,19 @@ function removePlan(u, v) {
 		});
 }
 
-const kinds = [['selector', t('手动选择')], ['urltest', t('自动测速')], ['fallback', t('故障转移')], ['loadbalance', t('负载均衡')]];
+const kinds = [['selector', t('手选')], ['urltest', t('自动测速')], ['fallback', t('故障转移')], ['loadbalance', t('负载均衡')]];
 export const kindNames = Object.fromEntries(kinds);
 const kindHint = { selector: t('在首页的节点里手动选'), urltest: t('定时测速，用延迟最低的'), fallback: t('按顺序用第一个可用的'), loadbalance: t('把连接分到多个成员') };
 const intervals = [['60', t('每 1 分钟')], ['300', t('每 5 分钟')], ['600', t('每 10 分钟')], ['1800', t('每 30 分钟')]];
 const base = [PROXY, AUTO];
-function groupLine(v, g) {
+function membersLine(v, g) {
 	const names = (g.others || []).map(v.name);
 	if ((g.members || []).length) names.push(t('{n} 个节点', { n: g.members.length }));
 	const members = names.length > 3 ? t('{names} 等 {n} 项', { names: names.slice(0, 3).join(t('、')), n: names.length }) : names.join(t('、'));
 	const all = g.all ? t('所有节点') : g.filter ? t('名称匹配 {filter}', { filter: g.filter }) : '';
-	return [kindNames[g.kind || 'selector'] || g.kind, [members, all].filter(Boolean).join(t('、'))].filter(Boolean).join(' · ');
+	return [members, all].filter(Boolean).join(t('、'));
 }
+const groupLine = (v, g) => [kindNames[g.kind || 'selector'] || g.kind, membersLine(v, g)].filter(Boolean).join(' · ');
 function usesOf(v, id) {
 	const p = v.plan;
 	return (p.rules || []).filter((r) => r.target === id).length + (p.groups || []).filter((g) => g.others?.includes(id)).length + (p.final === id ? 1 : 0)
@@ -280,14 +277,24 @@ async function deleteGroup(u, v, g) {
 	} });
 }
 
-function groupDetail(u, v, g, live) {
-	if (!live?.has(g.id)) return groupDialog(u, v, g.id);
-	const edit = u.button(t('编辑策略组'), () => {
-		d.close();
-		return groupDialog(u, v, g.id);
-	}, 'ow-text');
-	const d = u.dialog(g.name, h('div', { class: 'ow-stack ow-group-detail' }, live.panel(g.id), u.foot(edit, h('span', { class: 'ow-spacer' }), u.button(t('完成'), () => d.close(), 'ow-primary'))),
-		{ size: 'l', description: groupLine(v, g) });
+export function groupDetail(u, v, g, live) {
+	const ruled = (v.plan.rules || []).filter((r) => r.target === g.id).length;
+	const now = groupNow(v, g, live);
+	const back = h('a', { class: 'ow-button ow-sm ow-back-link', href: '#rules/groups' }, icon('back', 14, 2), t('策略组'));
+	const edit = u.button(t('编辑策略组'), () => groupDialog(u, v, g.id));
+	edit.dataset.focusKey = 'group-edit';
+	const uses = h('button', { type: 'button', class: 'ow-kv ow-kv-link', disabled: !ruled }, h('span', { class: 'ow-label' }, h('span', {}, t('被规则使用'))),
+		h('span', { class: 'ow-kv-value' }, t('{n} 条', { n: ruled })), ruled ? icon('right', 14, 2) : null);
+	uses.addEventListener('click', () => showRules(u, g.name));
+	const fact = (label, value) => h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, label)), h('span', { class: 'ow-kv-value' }, value));
+	return h('section', { class: 'ow-stack ow-rule-pane', 'aria-label': g.name },
+		h('div', { class: 'ow-pane-head' }, back, h('h2', {}, g.name),
+			h('small', { class: 'ow-muted' }, [now.line, ruled && t('被 {n} 条规则使用', { n: ruled })].filter(Boolean).join(' · ')), h('span', { class: 'ow-spacer' }), edit),
+		h('div', { class: 'ow-rule-detail' },
+			h('section', { class: 'ow-field ow-stacked ow-group-detail' }, h('span', {}, t('成员')),
+				live?.has(g.id) ? live.panel(g.id) : h('p', { class: 'ow-muted' }, t('用上这套方案后，这里列出成员和它们的延迟'))),
+			h('section', { class: 'ow-field ow-stacked' }, h('span', {}, t('设置')),
+				h('div', { class: 'ow-list ow-kv-list' }, fact(t('类型'), kindNames[g.kind || 'selector'] || g.kind), fact(t('成员'), membersLine(v, g) || '—'), uses))));
 }
 function groupNow(v, g, live) {
 	const now = live?.now(g.id);
@@ -314,7 +321,7 @@ export function groupsTab(u, v, exits, live = null) {
 			more.dataset.focusKey = 'group-more:' + id;
 			const now = groupNow(v, g, live);
 			const open = h('button', { type: 'button', class: 'ow-group-open-text' }, h('strong', {}, g.name), h('small', {}, now.line));
-			open.addEventListener('click', () => groupDetail(u, v, g, live));
+			open.addEventListener('click', () => u.go('rules', 'group:' + id));
 			const row = h('div', { class: 'ow-group-item ow-group-row', draggable: 'true', 'data-index': String(index) },
 				h('span', { class: 'ow-rule-grip', 'aria-hidden': 'true' }, icon('grip', 16)), open, now.latency || h('span'), more);
 			row.addEventListener('contextmenu', (e) => {
@@ -348,14 +355,14 @@ export function groupsTab(u, v, exits, live = null) {
 			listOf(t('基础'), groups.filter((g) => base.includes(g.id)).map((g) => g.id)),
 			listOf(t('服务'), services),
 			h('section', { class: 'ow-group-section', 'aria-label': t('地区') },
-				h('div', { class: 'ow-group-section-head' }, h('strong', {}, t('地区'))),
+				h('div', { class: 'ow-group-section-head' }, h('strong', {}, t('地区')), h('small', {}, t('按节点名称自动生成'))),
 				regionRows.length ? h('div', { class: 'ow-card ow-group-card' }, ...regionRows) : h('p', { class: 'ow-muted' }, t('节点名称里没有认得出的地区')))),
 		h('div', { class: 'ow-stack' },
-			section(t('组网'), meshRows(u, v, exits)),
-			section(t('链式出口'), exitRows(u, v, exits))));
+			section(t('组网'), t('只作规则的目标，用来访问自己的设备'), meshRows(u, v, exits)),
+			section(t('链式出口'), t('经由代理节点再出去'), exitRows(u, v, exits))));
 }
-const section = (title, rows) => h('section', { class: 'ow-group-section', 'aria-label': title },
-	h('div', { class: 'ow-group-section-head' }, h('strong', {}, title)), h('div', { class: 'ow-card ow-group-card' }, ...rows));
+const section = (title, note, rows) => h('section', { class: 'ow-group-section', 'aria-label': title },
+	h('div', { class: 'ow-group-section-head' }, h('strong', {}, title), h('small', {}, note)), h('div', { class: 'ow-card ow-group-card' }, ...rows));
 
 function otherChoices(v, self) {
 	const groups = (v.plan.groups || []).filter((g) => g.id !== self).map((g) => [g.id, g.name]);

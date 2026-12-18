@@ -108,10 +108,6 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.ow .ow-plan-note {
-	padding: 0 4px;
-	font-size: 12px;
-}
 .ow .ow-plan-main {
 	display: grid;
 	gap: 14px;
@@ -264,11 +260,54 @@
 .ow .ow-rule-other {
 	margin-top: 2px;
 }
+/* A detail in the plan's place: back, its title and what it is, its actions at the end; then what
+   it matches or holds on the left and where it goes or its settings on the right. */
+.ow .ow-pane-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+	min-width: 0;
+}
+.ow .ow-pane-head > h2 {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--ow-strong);
+	font-size: 18px;
+	font-weight: 600;
+	line-height: 26px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ow .ow-pane-head > small {
+	flex: none;
+}
+.ow .ow-rule-detail {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px;
+	align-items: start;
+}
+.ow .ow-rule-detail > section > :not(:first-child) {
+	min-width: 0;
+}
+.ow .ow-rule-detail :is(.ow-rule-form, .ow-set-facts, .ow-target-list) {
+	padding: 12px 16px;
+	border-radius: 14px;
+	background: var(--ow-base);
+	box-shadow: var(--ow-card-shadow);
+}
 .ow .ow-target-list {
 	display: grid;
 	gap: 10px;
-	max-height: 320px;
-	overflow: auto;
+}
+.ow .ow-target-text {
+	display: grid;
+	min-width: 0;
+}
+.ow .ow-target-text > small {
+	color: var(--ow-subtle);
+	font-size: 12px;
 }
 .ow .ow-target-group {
 	display: grid;
@@ -284,7 +323,7 @@
 	align-items: center;
 	gap: 8px;
 	min-height: 32px;
-	padding: 0 6px;
+	padding: 4px 6px;
 	border-radius: 6px;
 	color: var(--ow-text);
 	font-size: 14px;
@@ -640,7 +679,8 @@
 		white-space: nowrap;
 		text-overflow: ellipsis;
 	}
-	.ow .ow-set-facts {
+	.ow .ow-set-facts,
+	.ow .ow-rule-detail {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }

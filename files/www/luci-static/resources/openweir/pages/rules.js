@@ -1,8 +1,8 @@
 import { h, attach, diagnosticMessage, mainlandName, setLabel, setRefs, icon, tag, segment, select } from '../dom.js';
-import { DEFAULT, SUBSCRIPTION, PROXY, loadView, planTitle, planOrder, planMenu, planIcon, savePlan, usePlan, templateNote, nameDialog, groupsTab, groupDialog, targetHeads, sortable } from './plans.js';
-import { liveGroups, latencyText } from './proxy.js';
+import { DEFAULT, SUBSCRIPTION, PROXY, loadView, planTitle, planOrder, planMenu, planIcon, savePlan, usePlan, nameDialog, groupsTab, groupDialog, groupDetail, targetHeads, sortable } from './plans.js';
+import { liveGroups, latencyText, kindName } from './proxy.js';
 import { t } from '../i18n.js';
-import { ids, field, input, choice, form } from './sources.js';
+import { ids, field, input, choice } from './sources.js';
 
 const matchType = {
     domain: 'DOMAIN',
@@ -98,15 +98,36 @@ function appended(rules, rule) {
     const at = rules.findIndex((r) => coreOf(r)?.kind === 'MATCH');
     return at < 0 ? [...rules, rule] : [...rules.slice(0, at), rule, ...rules.slice(at)];
 }
-function newRule(u, v, prefill = null) {
+function targetList(u, v, current, live, pick) {
+    const groups = new Map([...(v.plan.groups || []), ...(v.groups || [])].map((g) => [g.id, g]));
+    const line = (id) => {
+        if (id === '@direct') return 'DIRECT';
+        if (id === '@reject') return 'REJECT';
+        const g = groups.get(id);
+        const kind = g && (kindName[g.kind || (id.startsWith('region:') ? 'urltest' : 'selector')] || g.kind);
+        return [kind, live?.now(id)?.name].filter(Boolean).join(' · ');
+    };
+    return h('div', { class: 'ow-target-list', role: 'radiogroup', 'aria-label': t('去往') },
+        ...targetHeads(v, current).map(([head, list]) => h('div', { class: 'ow-target-group' }, head ? h('h3', {}, head) : null,
+            ...list.map(([id, name]) => {
+                const radio = h('input', { type: 'radio', name: 'ow-target', value: id, checked: id === current, 'data-focus-key': 'target:' + id });
+                radio.addEventListener('change', () => pick(id));
+                const note = line(id);
+                return h('label', { class: 'ow-target' }, radio, h('span', { class: 'ow-target-text' }, h('span', {}, name), note ? h('small', {}, note) : null),
+                    live?.has(id) ? latencyText(live.now(id)?.sample) : null);
+            }))));
+}
+const paneHead = (title, note, ...actions) => h('div', { class: 'ow-pane-head' },
+    h('a', { class: 'ow-button ow-sm ow-back-link', href: '#rules/rules' }, icon('back', 14, 2), t('规则')), h('h2', {}, title),
+    note ? h('small', { class: 'ow-muted' }, note) : null, h('span', { class: 'ow-spacer' }), ...actions);
+function newRule(u, v, live) {
+    const draft = (u.memory.ruleDraft ||= { key: 'domain_suffix', value: '', set: '', target: PROXY });
     const kinds = [...editorTypes, ['rule_set', t('规则集')]];
-    const kind = choice(u, kinds, prefill?.key || 'domain_suffix', t('类型'));
-    const val = input(u, { required: true, placeholder: 'example.com', value: prefill?.value || '' });
-    const sets = choice(u, knownSets(v).map((s) => [s, setLabel(s)]), knownSets(v)[0], t('规则集'));
+    const kind = choice(u, kinds, draft.key, t('类型'));
+    const val = input(u, { required: true, placeholder: 'example.com', value: draft.value });
+    const sets = choice(u, knownSets(v).map((s) => [s, setLabel(s)]), draft.set || knownSets(v)[0], t('规则集'));
     const problem = h('small', { class: 'ow-field-error', role: 'alert' });
     val.setAttribute('aria-describedby', (problem.id = 'ow-rule-' + ids()));
-    const target = choice(u, targetHeads(v), PROXY, t('去往'));
-    const note = input(u, { value: '', maxlength: 256, placeholder: t('可选') });
     const hint = h('small', {}, t('多个值用逗号分开'));
     const valueField = h('label', { class: 'ow-field' }, h('span', {}, t('匹配内容')), val, hint, problem);
     const setField = field(u, t('规则集'), sets);
@@ -134,7 +155,20 @@ function newRule(u, v, prefill = null) {
                 : t('「{value}」不是有效的域名；多个值用逗号分开', { value: val.value.trim() }));
         return true;
     }
+    const leave = () => {
+        u.memory.ruleDraft = undefined;
+        return u.go('rules', 'rules');
+    };
+    const save = u.button(t('保存'), async () => {
+        if (!check() || !matchForm.reportValidity()) return;
+        const match = kind.value === 'rule_set' ? { match: { clash: 'RULE-SET,' + sets.value }, rule_set: sets.value } : { match: { [kind.value]: matchValue(kind.value, val.value) } };
+        await savePlan(u, v, (p) => {
+            p.rules = appended(p.rules || [], { id: 'rule-' + ids(), ...match, target: draft.target });
+        });
+        await leave();
+    }, 'ow-primary');
     function draw() {
+        Object.assign(draft, { key: kind.value, value: val.value, set: sets.value });
         const ok = check();
         const set = kind.value === 'rule_set';
         valueField.hidden = set;
@@ -142,25 +176,28 @@ function newRule(u, v, prefill = null) {
         setField.hidden = !set;
         save.disabled = !ok;
     }
-    const controls = [field(u, t('类型'), kind), valueField, setField, field(u, t('去往'), target)];
-    const body = form(u, [...controls, field(u, t('说明'), note)], t('保存'), async () => {
-        if (!check()) return;
-        const match = kind.value === 'rule_set' ? { match: { clash: 'RULE-SET,' + sets.value }, rule_set: sets.value } : { match: { [kind.value]: matchValue(kind.value, val.value) } };
-        const rule = { id: 'rule-' + ids(), ...match, target: target.value, note: note.value.trim() || undefined };
-        await savePlan(u, v, (p) => {
-            p.rules = appended(p.rules || [], rule);
-        });
-        dialog.close();
-        await u.refresh();
-    }, { cancel: u.button(t('取消'), () => dialog.close()) });
-    const save = body.querySelector('.ow-primary');
-    for (const el of [kind, val, target, sets]) {
+    const matchForm = h('form', { class: 'ow-card ow-stack ow-rule-form' }, field(u, t('类型'), kind), valueField, setField);
+    matchForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        save.click();
+    });
+    for (const el of [kind, val, sets]) {
         el.addEventListener('input', draw);
         el.addEventListener('change', draw);
     }
-    const dialog = u.dialog(t('新建规则'), body);
+    const pane = h('section', { class: 'ow-stack ow-rule-pane', 'aria-label': t('新建规则') },
+        paneHead(t('新建规则'), '', u.button(t('取消'), leave), save),
+        h('div', { class: 'ow-rule-detail' },
+            h('section', { class: 'ow-field ow-stacked' }, h('span', {}, t('匹配')), matchForm),
+            h('section', { class: 'ow-field ow-stacked' }, h('span', {}, t('去往')), targetList(u, v, draft.target, live, (id) => {
+                draft.target = id;
+            }))));
+    pane.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !e.defaultPrevented) leave();
+    });
     draw();
-    val.focus();
+    u.afterRender = () => pane.contains(document.activeElement) || val.focus({ preventScroll: true });
+    return pane;
 }
 
 async function deleteRule(u, v, i) {
@@ -180,50 +217,57 @@ async function deleteRule(u, v, i) {
     } });
 }
 
-async function ruleDetail(u, v, i, toTarget = false) {
-    const live = v.current === v.id ? await liveGroups(u).catch(() => null) : null;
+function setSize(sizes, set) {
+    const n = sizes[mainlandName(set)] ?? sizes[set];
+    return n == null ? '' : t('{n} 条', { n: Number(n).toLocaleString('en-US') });
+}
+function ruleDetail(u, v, i, sizes, live) {
     const rules = v.plan.rules || [];
     const fallback = i >= rules.length;
     const r = rules[i];
     const set = !fallback && setOf(r);
-    let view = v;
-    const current = () => (fallback ? view.plan.final || PROXY : (view.plan.rules || [])[i]?.target);
+    const size = set && setSize(sizes, set);
     const facts = fallback ? [[t('匹配'), t('以上规则都不匹配时')]]
-        : [[t('类型'), ruleKind(r)], [set ? t('规则集') : t('匹配内容'), ruleTitle(r)], r.note && [t('说明'), r.note], r.enabled === false && [t('状态'), t('已停用')]].filter(Boolean);
+        : [[t('类型'), ruleKind(r)],
+            [set ? t('规则集') : t('匹配内容'), [ruleTitle(r), size].filter(Boolean).join(' · ')],
+            r.note && [t('说明'), r.note], r.enabled === false && [t('状态'), t('已停用')]].filter(Boolean);
     const status = h('small', { class: 'ow-field-error', role: 'alert' });
-    const choices = h('div', { class: 'ow-target-list', role: 'radiogroup', 'aria-label': t('去往') },
-        ...targetHeads(v, current()).map(([head, list]) => h('div', { class: 'ow-target-group' }, head ? h('h3', {}, head) : null,
-            ...list.map(([id, name]) => {
-                const radio = h('input', { type: 'radio', name: 'ow-target', value: id, checked: id === current() });
-                radio.addEventListener('change', async () => {
-                    status.textContent = '';
-                    try {
-                        const saved = await savePlan(u, view, (p) => {
-                            if (fallback) p.final = id;
-                            else p.rules = (p.rules || []).map((x, j) => (j === i ? { ...x, target: id } : x));
-                        });
-                        view = await loadView(u, saved);
-                        await u.refresh();
-                    } catch (e) {
-                        if (e.name === 'AbortError') return;
-                        status.textContent = diagnosticMessage(e.message);
-                        for (const x of choices.querySelectorAll('input')) x.checked = x.value === current();
-                    }
-                });
-                return h('label', { class: 'ow-target' }, radio, h('span', {}, name), live?.has(id) ? latencyText(live.now(id)?.sample) : null);
-            }))));
-    const close = u.button(t('完成'), () => d.close(), 'ow-primary');
-    const remove = !fallback && u.button(t('删除'), async () => {
-        d.close();
-        await deleteRule(u, view, i);
-    }, 'ow-text ow-quiet-danger');
-    const body = h('div', { class: 'ow-stack ow-rule-detail' },
-        h('section', { class: 'ow-field ow-stacked' }, h('span', {}, t('匹配')), h('dl', { class: 'ow-set-facts' }, ...facts.map(([k, x]) => h('div', {}, h('dt', {}, k), h('dd', {}, x))))),
-        h('section', { class: 'ow-field ow-stacked' }, h('span', {}, t('去往')), choices, status),
-        u.foot(remove || null, h('span', { class: 'ow-spacer' }), close));
-    const d = u.dialog(fallback ? t('其他流量') : ruleTitle(r), body, { description: fallback ? t('固定在最后') : t('第 {n} 条', { n: i + 1 }) });
-    (toTarget ? choices.querySelector('input:checked') || choices.querySelector('input') : close).focus();
+    const current = fallback ? v.plan.final || PROXY : r.target;
+    const choices = targetList(u, v, current, live, async (id) => {
+        status.textContent = '';
+        try {
+            await savePlan(u, v, (p) => {
+                if (fallback) p.final = id;
+                else p.rules = (p.rules || []).map((x, j) => (j === i ? { ...x, target: id } : x));
+            });
+            await u.refresh();
+        } catch (e) {
+            if (e.name === 'AbortError') return;
+            status.textContent = diagnosticMessage(e.message);
+            for (const x of choices.querySelectorAll('input')) x.checked = x.value === current;
+        }
+    });
+    const remove = !fallback && u.button(t('删除'), () => {
+        history.replaceState(history.state, '', '#rules/rules');
+        return deleteRule(u, v, i);
+    }, 'ow-quiet-danger');
+    const title = fallback ? t('其他流量') : ruleTitle(r);
+    if (u.memory.ruleFocus === 'target') {
+        u.memory.ruleFocus = undefined;
+        u.afterRender = () => (choices.querySelector('input:checked') || choices.querySelector('input'))?.focus({ preventScroll: true });
+    }
+    return h('section', { class: 'ow-stack ow-rule-pane', 'aria-label': title },
+        paneHead(title, fallback ? t('固定在最后') : t('第 {n} 条', { n: i + 1 }), remove || null),
+        h('div', { class: 'ow-rule-detail' },
+            h('section', { class: 'ow-field ow-stacked' }, h('span', {}, t('匹配')), h('dl', { class: 'ow-set-facts' }, ...facts.map(([k, x]) => h('div', {}, h('dt', {}, k), h('dd', {}, x))))),
+            h('section', { class: 'ow-field ow-stacked' }, h('span', {}, t('去往')), choices, status)));
 }
+// A rule's copy goes just under it.
+const copyRule = (u, v, i) => savePlan(u, v, (p) => {
+    const next = (p.rules || []).slice();
+    next.splice(i + 1, 0, { ...structuredClone(next[i]), id: 'rule-' + ids() });
+    p.rules = next;
+}).then(() => u.refresh());
 
 function probeOf(text) {
     let s = text.trim();
@@ -265,12 +309,13 @@ function rulesTab(u, v, sizes) {
     function rowOf(r, i, still) {
         const set = setOf(r);
         const off = r.enabled === false;
-        const size = set ? sizes[mainlandName(set)] ?? sizes[set] : null;
-        const kind = i === hit ? t('命中') : set ? (size != null ? t('{n} 条', { n: Number(size).toLocaleString('en-US') }) : t('规则集')) : ruleKind(r);
+        const size = set && setSize(sizes, set);
+        const what = set ? size || t('规则集') : ruleKind(r);
+        const kind = i === hit ? t('命中') + ' · ' + what : what;
         const open = h('button', { type: 'button', class: 'ow-rule-open', 'aria-keyshortcuts': !still ? 'Alt+ArrowUp Alt+ArrowDown' : null },
             h('span', { class: 'ow-rule-name' }, h('strong', { title: ruleTitle(r) }, ruleTitle(r)), off ? tag(t('已停用')) : null),
             h('small', { class: i === hit ? 'ow-rule-hit-line' : null }, kind));
-        open.addEventListener('click', () => ruleDetail(u, v, i));
+        open.addEventListener('click', () => u.go('rules', 'rule:' + (i + 1)));
         const line = u.feedback();
         open.addEventListener('keydown', (e) => {
             const by = e.altKey && { ArrowUp: -1, ArrowDown: 1 }[e.key];
@@ -279,8 +324,12 @@ function rulesTab(u, v, sizes) {
             move(i, i + by).catch((err) => err.name !== 'AbortError' && u.report(open, err));
         });
         const more = u.menu(t('「{name}」的更多操作', { name: ruleTitle(r) }), () => [
-            [t('编辑…'), () => ruleDetail(u, v, i)],
-            [t('去往…'), () => ruleDetail(u, v, i, true)],
+            [t('编辑…'), () => u.go('rules', 'rule:' + (i + 1))],
+            [t('去往…'), () => {
+                u.memory.ruleFocus = 'target';
+                return u.go('rules', 'rule:' + (i + 1));
+            }],
+            [t('复制规则'), () => copyRule(u, v, i)],
             '-',
             [t('删除'), () => deleteRule(u, v, i), { danger: true }],
         ]);
@@ -296,8 +345,8 @@ function rulesTab(u, v, sizes) {
     }
     function finalRow() {
         const open = h('button', { type: 'button', class: 'ow-rule-open' },
-            h('span', { class: 'ow-rule-name' }, icon('lock', 14), h('strong', {}, t('其他流量'))), h('small', {}, t('以上规则都不匹配时')));
-        open.addEventListener('click', () => ruleDetail(u, v, rules.length));
+            h('span', { class: 'ow-rule-name' }, h('strong', {}, t('其他流量'))), h('small', {}, t('以上规则都不匹配时')));
+        open.addEventListener('click', () => u.go('rules', 'rule:final'));
         return h('div', { class: 'ow-rule-row ow-rule-final', 'data-index': String(rules.length), 'data-fixed': 'true' },
             open, h('span', { class: 'ow-rule-target' }, targetName(v, final)), chevron(), h('span'));
     }
@@ -318,10 +367,13 @@ function rulesTab(u, v, sizes) {
                     : missed ? t('{host} 走「其他流量」', { host: probe.query })
                     : t('{host} 由{name}处理 → {target}', { host: probe.query, name: where || t('路由器规则'), target: to })),
                 at >= 0 || missed ? h('span', { class: 'ow-rule-target' }, to) : null, chevron());
-            found.addEventListener('click', () => (at >= 0 || missed ? ruleDetail(u, v, at >= 0 ? at : rules.length) : u.go('connections', probe.query)));
+            found.addEventListener('click', () => u.go(...(at >= 0 ? ['rules', 'rule:' + (at + 1)] : missed ? ['rules', 'rule:final'] : ['connections', probe.query])));
             const create = missed && !probe.ip && h('button', { type: 'button', class: 'ow-rule-open ow-rule-hit' }, icon('plus', 16),
                 h('span', { class: 'ow-rule-name' }, h('strong', {}, t('为 {host} 新建规则', { host: probe.host })), h('small', {}, t('{kind} · 预先填好', { kind: t('域名后缀') }))), chevron());
-            if (create) create.addEventListener('click', () => newRule(u, v, { key: 'domain_suffix', value: probe.host }));
+            if (create) create.addEventListener('click', () => {
+                u.memory.ruleDraft = { key: 'domain_suffix', value: probe.host, set: '', target: PROXY };
+                u.go('rules', 'new');
+            });
             result.replaceChildren(h('div', { class: 'ow-card ow-rule-table' }, found), ...(create ? [h('div', { class: 'ow-card ow-rule-table' }, create)] : []));
             draw();
         } catch (e) {
@@ -382,8 +434,9 @@ function planList(u, v) {
             h('span', { class: 'ow-plan-check' }, current ? icon('check', 16, 2.2) : null));
         b.addEventListener('click', async () => {
             try {
+                if (!['rules', 'groups'].includes(u.detail)) history.replaceState(history.state, '', '#rules/' + u.memory.rulesTab);
                 if (!current) await usePlan(u, p.id);
-                else if (v.id !== p.id) {
+                else {
                     u.memory.plan = undefined;
                     await u.refresh();
                 }
@@ -403,10 +456,11 @@ function planList(u, v) {
     add.addEventListener('click', () => nameDialog(u, v, 'new'));
     return h('aside', { class: 'ow-plan-side', 'aria-label': t('方案') },
         h('div', { class: 'ow-list-head' }, h('h2', {}, t('方案')), h('span', { class: 'ow-spacer' }), add),
-        h('div', { class: 'ow-card ow-plan-list' }, ...rows),
-        h('p', { class: 'ow-muted ow-plan-note' }, templateNote(v)));
+        h('div', { class: 'ow-card ow-plan-list' }, ...rows));
 }
 
+// #rules/rules and #rules/groups show a tab of the plan; rule:<n>, rule:final, new and group:<id> show
+// a detail in its place, the plans staying beside it.
 export async function rules(u) {
     let v;
     try {
@@ -416,16 +470,29 @@ export async function rules(u) {
         u.memory.plan = undefined;
         v = await loadView(u);
     }
-    const tab = u.detail === 'groups' ? 'groups' : u.detail === 'rules' ? 'rules' : u.memory.rulesTab || 'rules';
+    const detail = u.detail;
+    const grouped = detail === 'groups' || detail.startsWith('group:');
+    const tab = grouped ? 'groups' : detail === 'rules' || detail.startsWith('rule:') || detail === 'new' ? 'rules' : u.memory.rulesTab || 'rules';
     u.memory.rulesTab = tab;
-    const live = tab === 'groups' && v.current === v.id;
-    const [sizes, exits, groups] = await Promise.all([u.rpc('rule_sets').then((r) => r.sets || {}).catch(() => ({})),
-        tab === 'groups' ? u.rpc('exits').catch(() => ({})) : null, live ? liveGroups(u).catch(() => null) : null]);
+    const current = v.current === v.id;
+    const paned = detail.startsWith('rule:') || detail === 'new' || detail.startsWith('group:');
+    const [sizes, exits, live] = await Promise.all([u.rpc('rule_sets').then((r) => r.sets || {}).catch(() => ({})),
+        tab === 'groups' && !paned ? u.rpc('exits').catch(() => ({})) : null, current && (tab === 'groups' || paned) ? liveGroups(u).catch(() => null) : null]);
     const policy = u.status.intent?.policy || {};
-    const inUse = planTitle(u, v.current, v.plans.find((p) => p.id === v.current));
-    const action = tab === 'groups' ? u.button(t('新建策略组'), () => groupDialog(u, v), 'ow-primary') : u.button(t('新建规则'), () => newRule(u, v), 'ow-primary');
+    const rules = v.plan.rules || [];
+    const at = detail === 'rule:final' ? rules.length : detail.startsWith('rule:') ? Number(detail.slice(5)) - 1 : -1;
+    const group = detail.startsWith('group:') && (v.plan.groups || []).find((g) => g.id === detail.slice(6));
+    const pane = detail === 'new' ? newRule(u, v, live)
+        : Number.isInteger(at) && at >= 0 && at <= rules.length ? ruleDetail(u, v, at, sizes, live)
+        : group ? groupDetail(u, v, group, live) : null;
+    if (paned && !pane) history.replaceState(history.state, '', '#rules/' + tab);
+    const action = tab === 'groups' ? u.button(t('新建策略组'), () => groupDialog(u, v), 'ow-primary') : u.button(t('新建规则'), () => {
+        u.memory.ruleDraft = undefined;
+        return u.go('rules', 'new');
+    }, 'ow-primary');
     action.prepend(icon('plus', 16));
     action.dataset.focusKey = tab === 'groups' ? 'add-group' : 'add-rule';
+    const inUse = planTitle(u, v.current, v.plans.find((p) => p.id === v.current));
     const upgraded = policy.upgraded && h('div', { class: 'ow-banner', 'data-tone': 'info', role: 'status' },
         h('span', { class: 'ow-banner-text' }, h('strong', {}, t('原来的规则已经放进方案「{plan}」', { plan: inUse })), h('br'),
             t('升级后每套方案都有完整的规则和策略组：「默认」跟随内置分流模板，订阅自带的分流在列表里可以查看和复制。')),
@@ -433,7 +500,6 @@ export async function rules(u) {
             await u.savePolicy((p) => ({ ...p, upgraded: undefined }));
             await u.refresh();
         }, 'ow-sm'));
-    const current = v.current === v.id;
     const pick = select(t('方案'), planOrder(v.plans).map((p) => [p.id, planTitle(u, p.id, p)]), v.id, (id) => usePlan(u, id));
     pick.classList.add('ow-plan-pick');
     const newPlan = h('button', { type: 'button', class: 'ow-icon-button ow-sm', 'aria-label': t('新建方案') }, icon('plus', 16, 2.2));
@@ -441,21 +507,18 @@ export async function rules(u) {
     const pickTools = h('span', { class: 'ow-plan-pick-tools' }, newPlan, planMenu(u, v, v.entry));
     const counts = v.plans.find((p) => p.id === v.id) || {};
     const header = h('div', { class: 'ow-plan-head' },
-        h('div', { class: 'ow-plan-title' }, pick, pickTools, planIcon(v.id, v.entry), h('h2', {}, planTitle(u, v.id, v.entry)), current ? null : tag(t('未使用'))),
-        h('small', { class: 'ow-muted' }, [t('{rules} 条规则 · {groups} 个策略组', { rules: counts.rules ?? 0, groups: counts.groups ?? 0 }),
-            v.id === DEFAULT && t('跟随分流模板'),
-            v.id === SUBSCRIPTION && t('随订阅更新')].filter(Boolean).join(' · ')));
+        h('div', { class: 'ow-plan-title' }, pick, pickTools, planIcon(v.id, v.entry), h('h2', {}, planTitle(u, v.id, v.entry))));
     const tabs = segment(u, t('规则或策略组'), [['rules', t('规则 · {n}', { n: counts.rules ?? 0 })], ['groups', t('策略组 · {n}', { n: counts.groups ?? 0 })]], tab, (x) => {
         u.memory.rulesTab = x;
         history.replaceState(history.state, '', '#rules/' + x);
         return u.refresh();
     });
     const head = h('div', { class: 'ow-page-head ow-head-center' },
-        h('div', { class: 'ow-page-title' }, h('h1', {}, t('规则')), h('span', { class: 'ow-page-note' }, t('使用「{name}」', { name: inUse }))),
+        h('div', { class: 'ow-page-title' }, h('h1', {}, t('规则'))),
         tabs, h('div', { class: 'ow-actions' }, action));
     const bare = !u.status.intent?.source && h('div', { class: 'ow-banner ow-sm', 'data-tone': 'info', role: 'status' },
         h('span', { class: 'ow-banner-text' }, t('还没有订阅：方案照样可以编辑，导入订阅后按选中的方案分流。')));
     return h('div', { class: 'ow-stack ow-rules-page' }, head, upgraded,
         h('div', { class: 'ow-plans' }, planList(u, v),
-            h('div', { class: 'ow-plan-main' }, header, bare, tab === 'groups' ? groupsTab(u, v, exits, groups) : rulesTab(u, v, sizes))));
+            h('div', { class: 'ow-plan-main' }, ...(pane ? [pane] : [header, bare, tab === 'groups' ? groupsTab(u, v, exits, live) : rulesTab(u, v, sizes)]))));
 }

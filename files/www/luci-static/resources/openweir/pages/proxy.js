@@ -2,7 +2,7 @@ import { h, nodeLabel, planExpired, icon, attach, emptyState, regionFlag, latenc
 import { regionOf, OTHER } from '../regions.js';
 import { t } from '../i18n.js';
 
-const kindName = { selector: t('手选'), urltest: t('自动'), loadbalance: t('负载均衡'), fallback: t('故障转移') };
+export const kindName = { selector: t('手选'), urltest: t('自动'), loadbalance: t('负载均衡'), fallback: t('故障转移') };
 function since(at) {
 	const minutes = Math.floor((Date.now() - at * 1000) / 60000);
 	if (!(at > 0) || minutes < 0 || minutes >= 1440) return '';
