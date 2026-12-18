@@ -52,7 +52,7 @@ func (m *Manager) refreshSourceLocked(source string) {
 	// A refreshed subscription or a network notice reloads in place, which is a no-op when
 	// nothing changed; only a different LAN, DNS or address family falls back to a restart.
 	if m.hotLocked(m.state.Intent, m.state.Intent) {
-		m.reviewEpoch++
+		m.state.reviewEpoch++
 		return
 	}
 	m.refreshLocked()
@@ -76,7 +76,7 @@ func (m *Manager) NetworkNotice(ctx context.Context) bool {
 	m.mu.Lock()
 	if !takeover && m.state.Phase == "starting" && m.cancel != nil {
 		// A WAN resolver that came or went keeps the takeover: the core reloads once it runs.
-		m.reviewEpoch++
+		m.state.reviewEpoch++
 		select {
 		case m.hot <- struct{}{}:
 		default:
@@ -90,7 +90,7 @@ func (m *Manager) NetworkNotice(ctx context.Context) bool {
 }
 
 func (m *Manager) refreshLocked() {
-	m.reviewEpoch++
+	m.state.reviewEpoch++
 	if m.cancel != nil {
 		m.cancel()
 	}
@@ -112,16 +112,20 @@ type GroupResult struct {
 	Revision uint64 `json:"revision"`
 }
 
+func (s Status) sameRouting(other Status) bool {
+	return s.Intent.Revision == other.Intent.Revision && s.reviewEpoch == other.reviewEpoch
+}
+
 // Choose uses one lane per scope/group (Intent.Scope). The worker always reads the most recent
 // durable choice before dispatching and checks it again before acknowledging.
-func (m *Manager) Choose(i Intent, group, node string) (uint64, error) {
-	source := i.Scope()
+func (m *Manager) Choose(st Status, group, node string) (uint64, error) {
+	source := st.Intent.Scope()
 	if len(source) == 0 || len(source) > 256 || len(group) == 0 || len(group) > 200 || len(node) == 0 || len(node) > 200 {
 		return 0, errors.New("invalid selection")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.state.Intent.Revision != i.Revision {
+	if !m.state.sameRouting(st) {
 		return 0, ErrRevisionChanged
 	}
 	return m.chooseLocked(source, group, node, "")

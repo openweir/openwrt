@@ -477,7 +477,8 @@ func (s *app) delays(ctx context.Context, profile subscription.Profile) map[stri
 
 func (s *app) followRegions(ctx context.Context) error {
 	for ctx.Err() == nil {
-		i := s.m.Status().Intent
+		st := s.m.StatusView()
+		i := st.Intent
 		if len(i.Follow[i.Scope()]) == 0 {
 			return nil
 		}
@@ -489,7 +490,7 @@ func (s *app) followRegions(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if e = s.m.FollowRegions(i, selectableProfile(ctx, p), delays); !errors.Is(e, router.ErrRevisionChanged) {
+		if e = s.m.FollowRegions(st, selectableProfile(ctx, p), delays); !errors.Is(e, router.ErrRevisionChanged) {
 			return e
 		}
 	}

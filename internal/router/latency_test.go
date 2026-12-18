@@ -104,7 +104,7 @@ func TestRegionFollow(t *testing.T) {
 	}
 	m := New(disk, fakeService{}, DefaultTiming)
 	choose := func() {
-		if _, e := m.ChooseRegion(m.Status().Intent, group, "HK", p, map[string]uint64{b: 25}); e != nil {
+		if _, e := m.ChooseRegion(m.Status(), group, "HK", p, map[string]uint64{b: 25}); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -119,14 +119,14 @@ func TestRegionFollow(t *testing.T) {
 	m = New(disk, fakeService{}, DefaultTiming)
 	check(b, "HK")
 	refresh := func(d map[string]uint64) {
-		if e := m.FollowRegions(m.Status().Intent, p, d); e != nil {
+		if e := m.FollowRegions(m.Status(), p, d); e != nil {
 			t.Fatal(e)
 		}
 	}
 	refresh(map[string]uint64{a: 10, b: 15})
 	check(a, "HK")
-	old := m.Status().Intent
-	if _, e := m.Choose(m.Status().Intent, group, b); e != nil {
+	old := m.Status()
+	if _, e := m.Choose(m.Status(), group, b); e != nil {
 		t.Fatal(e)
 	}
 	if e := m.FollowRegions(old, p, nil); e != ErrRevisionChanged {

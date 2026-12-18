@@ -99,7 +99,7 @@ func (m *Manager) ReviewToken(source string) (string, Intent, bool, error) {
 	return m.reviewToken(), i, needed, nil
 }
 func (m *Manager) reviewToken() string {
-	return fmt.Sprintf("%d.%d.%d.%d", m.instance, m.generation, m.reviewEpoch, m.state.Intent.Revision)
+	return fmt.Sprintf("%d.%d.%d.%d", m.instance, m.generation, m.state.reviewEpoch, m.state.Intent.Revision)
 }
 func newInstance() int64 { return time.Now().UnixNano() }
 

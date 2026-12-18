@@ -200,14 +200,14 @@ func TestIndependentSelectionLanesAndDiskFailure(t *testing.T) {
 	}}, time.Second)
 	defer end()
 	eventually(t, func() bool { return m.Status().Phase == "running" })
-	if _, e := m.Choose(m.Status().Intent, "A", "1"); e != nil {
+	if _, e := m.Choose(m.Status(), "A", "1"); e != nil {
 		t.Fatal(e)
 	}
 	if <-entered != "A1" {
 		t.Fatal("wrong first request")
 	}
-	_, _ = m.Choose(m.Status().Intent, "A", "2")
-	_, _ = m.Choose(m.Status().Intent, "B", "3")
+	_, _ = m.Choose(m.Status(), "A", "2")
+	_, _ = m.Choose(m.Status(), "B", "3")
 	if <-entered != "B3" {
 		t.Fatal("independent group waited")
 	}
@@ -217,7 +217,7 @@ func TestIndependentSelectionLanesAndDiskFailure(t *testing.T) {
 	m.store.(*fakeStore).fail = true
 	m.mu.Unlock()
 	rev := m.Status().Intent.Revision
-	if _, e := m.Choose(m.Status().Intent, "A", "4"); e == nil || rev != m.Status().Intent.Revision {
+	if _, e := m.Choose(m.Status(), "A", "4"); e == nil || rev != m.Status().Intent.Revision {
 		t.Fatal("failed write published")
 	}
 	stale := rev - 1
@@ -473,7 +473,7 @@ func TestSelectionOfARemovedGroupDoesNotHoldBackOthers(t *testing.T) {
 	defer end()
 	go m.Run(ctx)
 	eventually(t, func() bool { return m.Status().Phase == "running" })
-	rev, err := m.Choose(m.Status().Intent, "group:live", "node:b")
+	rev, err := m.Choose(m.Status(), "group:live", "node:b")
 	if err != nil {
 		t.Fatal(err)
 	}

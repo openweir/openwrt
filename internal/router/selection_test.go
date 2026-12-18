@@ -21,7 +21,7 @@ func TestChoiceRetry(t *testing.T) {
 		}}, time.Second)
 		defer end()
 		synctest.Wait()
-		rev, err := m.Choose(m.Status().Intent, "A", "1")
+		rev, err := m.Choose(m.Status(), "A", "1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,11 +57,11 @@ func TestChoiceRetrySuperseded(t *testing.T) {
 		}}, time.Second)
 		defer end()
 		synctest.Wait()
-		if _, err := m.Choose(m.Status().Intent, "A", "1"); err != nil {
+		if _, err := m.Choose(m.Status(), "A", "1"); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		if _, err := m.Choose(m.Status().Intent, "A", "2"); err != nil {
+		if _, err := m.Choose(m.Status(), "A", "2"); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -84,7 +84,7 @@ func TestChoiceRetryStopsWithCore(t *testing.T) {
 			return errors.New("busy")
 		}}, time.Second)
 		synctest.Wait()
-		if _, err := m.Choose(m.Status().Intent, "A", "1"); err != nil {
+		if _, err := m.Choose(m.Status(), "A", "1"); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -113,7 +113,7 @@ func TestFollowRetriesAndSwitches(t *testing.T) {
 		}}, time.Second)
 		defer end()
 		synctest.Wait()
-		if _, err := m.ChooseRegion(m.Status().Intent, Local, "HK", p, nil); err != nil {
+		if _, err := m.ChooseRegion(m.Status(), Local, "HK", p, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -125,7 +125,7 @@ func TestFollowRetriesAndSwitches(t *testing.T) {
 		if g := m.GroupState("primary")[Local]; g.Applied != p.Nodes[0].ID || g.Follow != "HK" {
 			t.Fatal(g)
 		}
-		if err := m.FollowRegions(m.Status().Intent, p, map[string]uint64{p.Nodes[2].ID: 8}); err != nil {
+		if err := m.FollowRegions(m.Status(), p, map[string]uint64{p.Nodes[2].ID: 8}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -142,7 +142,7 @@ func TestChoiceRejectsStalePlanEvenWithSameScope(t *testing.T) {
 	if _, err := m.Change(nil, func(next *Intent) error { next.Source = "new"; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Choose(i, "group", "old-node"); !errors.Is(err, ErrRevisionChanged) {
+	if _, err := m.Choose(Status{Intent: i}, "group", "old-node"); !errors.Is(err, ErrRevisionChanged) {
 		t.Fatal(err)
 	}
 	if got := m.Status().Intent; got.Revision != 1 || len(got.Choices) != 0 {
@@ -153,15 +153,39 @@ func TestChoiceRejectsStalePlanEvenWithSameScope(t *testing.T) {
 func TestStatusViewSurvivesLaterChoices(t *testing.T) {
 	m := New(&fakeStore{i: initial()}, nil, DefaultTiming)
 	first := m.StatusView()
-	if _, err := m.Choose(first.Intent, "group", "one"); err != nil {
+	if _, err := m.Choose(first, "group", "one"); err != nil {
 		t.Fatal(err)
 	}
 	second := m.StatusView()
-	if _, err := m.Choose(second.Intent, "group", "two"); err != nil {
+	if _, err := m.Choose(second, "group", "two"); err != nil {
 		t.Fatal(err)
 	}
 	scope := second.Intent.Scope()
 	if len(first.Intent.Choices) != 0 || second.Intent.Choices[scope]["group"] != "one" || m.StatusView().Intent.Choices[scope]["group"] != "two" {
 		t.Fatal("published choice mutated")
+	}
+}
+
+func TestSourceRefreshInvalidatesSelectionsWithoutAnIntentChange(t *testing.T) {
+	p := placedProfile(t)
+	i := initial()
+	i.Source = p.Source
+	m := New(&fakeStore{i: i}, nil, DefaultTiming)
+	before := m.Status()
+	m.SourceUpdated(p.Source, true)
+	if _, err := m.Choose(before, Local, p.Nodes[0].ID); !errors.Is(err, ErrRevisionChanged) {
+		t.Fatalf("saved a node checked before refresh: %v", err)
+	}
+	if _, err := m.ChooseRegion(before, Local, "HK", p, nil); !errors.Is(err, ErrRevisionChanged) {
+		t.Fatalf("followed a region checked before refresh: %v", err)
+	}
+	if got := m.Status().Intent; got.Revision != i.Revision || len(got.Choices) != 0 {
+		t.Fatal(got)
+	}
+	current := m.Status()
+	m.SourceUpdated("other", true)
+	m.SourceUpdated(p.Source, false)
+	if _, err := m.ChooseRegion(current, Local, "HK", p, nil); err != nil {
+		t.Fatal(err)
 	}
 }

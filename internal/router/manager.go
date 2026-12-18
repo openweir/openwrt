@@ -28,6 +28,7 @@ type Backend interface {
 	Healthy(context.Context) error
 }
 type Status struct {
+	reviewEpoch         uint64   // Changes to the active profile need not change the saved intent.
 	ConfirmationSeconds int      `json:"confirmation_seconds,omitempty"`
 	Version             string   `json:"version,omitempty"` // installed plugin version
 	Intent              Intent   `json:"saved"`
@@ -76,7 +77,6 @@ type Manager struct {
 	cancel      context.CancelFunc
 	session     context.Context
 	generation  uint64
-	reviewEpoch uint64
 	groups      map[string]GroupResult
 	lanes       map[string]choiceLane
 	wake        chan struct{}

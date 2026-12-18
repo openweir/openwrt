@@ -513,7 +513,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 			return nil, errors.New("source unavailable")
 		}
 		if method == "select_region" {
-			id, e := s.m.ChooseRegion(status.Intent, r.Group, r.Region, selectableProfile(ctx, p), s.delays(ctx, p))
+			id, e := s.m.ChooseRegion(status, r.Group, r.Region, selectableProfile(ctx, p), s.delays(ctx, p))
 			return revisionTask(id), e
 		}
 		valid := false
@@ -534,7 +534,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 				}
 			}
 		}
-		id, e := s.m.Choose(status.Intent, r.Group, r.Node)
+		id, e := s.m.Choose(status, r.Group, r.Node)
 		return revisionTask(id), e
 	case "health_check":
 		if phase, _, _ := s.m.RuntimeState(); phase != "running" {

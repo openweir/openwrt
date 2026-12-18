@@ -129,20 +129,21 @@ func fastest(p subscription.Profile, group, region string, delays map[string]uin
 	return best
 }
 
-func (m *Manager) ChooseRegion(i Intent, group, region string, p subscription.Profile, delays map[string]uint64) (uint64, error) {
+func (m *Manager) ChooseRegion(st Status, group, region string, p subscription.Profile, delays map[string]uint64) (uint64, error) {
 	node := fastest(p, group, region, delays)
 	if node == "" {
 		return 0, errors.New("unknown selectable member")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.state.Intent.Revision != i.Revision {
+	if !m.state.sameRouting(st) {
 		return 0, ErrRevisionChanged
 	}
-	return m.chooseLocked(i.Scope(), group, node, region)
+	return m.chooseLocked(st.Intent.Scope(), group, node, region)
 }
 
-func (m *Manager) FollowRegions(i Intent, p subscription.Profile, delays map[string]uint64) error {
+func (m *Manager) FollowRegions(st Status, p subscription.Profile, delays map[string]uint64) error {
+	i := st.Intent
 	scope := i.Scope()
 	next := map[string]string{}
 	for group, region := range i.Follow[scope] {
@@ -153,7 +154,7 @@ func (m *Manager) FollowRegions(i Intent, p subscription.Profile, delays map[str
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.state.Intent.Revision != i.Revision {
+	if !m.state.sameRouting(st) {
 		return ErrRevisionChanged
 	}
 	for group, node := range next {
