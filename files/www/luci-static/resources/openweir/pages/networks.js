@@ -9,9 +9,19 @@ const kinds = [['tailscale', 'Tailscale'], ['zerotier', 'ZeroTier'], ['easytier'
 const protocols = [['masque', t('MASQUE（HTTP/2）')], ['wireguard', 'WireGuard']];
 
 const state = (tone, text) => (tone ? h('span', { class: 'ow-state' }, h('i', { class: 'ow-dot ' + tone }), text) : h('span', { class: 'ow-muted' }, text));
-const meshState = (m, st) => (!m ? state('', tc('mesh', '关闭'))
-	: m.enabled === false ? state('', tc('mesh', '已停用'))
-		: m.kind !== 'zerotier' && st && !st.has_secret ? state('warn', t('等待登录')) : state('good', t('已就绪')));
+// A network that is on shows what the core reports of it, as the other clients do; a core too old to
+// report one shows 已就绪.
+const meshState = (m, st) => {
+	if (!m) return state('', tc('mesh', '关闭'));
+	if (m.enabled === false || st?.state === 'off') return state('', tc('mesh', '已停用'));
+	if (m.kind === 'easytier' && st?.has_secret === false) return state('warn', t('等待登录'));
+	if (st?.state === 'online') return state('good', t('在线'));
+	if (st?.state === 'waiting') return state('warn', m.kind === 'tailscale' ? t('等待登录') : t('等待授权'));
+	if (st?.state === 'connecting') return state('info', tc('mesh', '正在连接'));
+	return state('good', t('已就绪'));
+};
+// While a network is on, its state follows the core's.
+const following = (mesh) => mesh.some((m) => m.enabled !== false);
 const warpState = (w, exits) => (!w?.enabled ? state('', t('未启用')) : exits?.warp?.registered ? state('good', t('已就绪')) : state('warn', t('未注册')));
 const gateState = (g, exits) => (!g?.enabled ? state('', t('未启用')) : exits?.vpngate?.in_use?.length ? state('good', t('已就绪')) : state('warn', t('取列表中')));
 
@@ -23,10 +33,16 @@ function row(ui, title, note, value, key, open) {
 }
 export function networkRows(ui, exits) {
 	const mesh = ui.status.intent?.policy?.mesh || [];
-	return kinds.map(([kind, name]) => {
+	const rows = kinds.map(([kind, name]) => {
 		const m = mesh.find((x) => x.kind === kind);
-		return row(ui, name, m && m.name !== name ? m.name : '', meshState(m, exits?.mesh?.[m?.id]), 'mesh:' + kind, () => meshDialog(ui, kind));
+		return [m, row(ui, name, m && m.name !== name ? m.name : '', meshState(m, exits?.mesh?.[m?.id]), 'mesh:' + kind, () => meshDialog(ui, kind))];
 	});
+	if (following(mesh))
+		ui.poll(async () => {
+			const now = await ui.rpc('exits').catch(() => null);
+			if (now) for (const [m, b] of rows) b.querySelector('.ow-kv-value').replaceChildren(meshState(m, now.mesh?.[m?.id]));
+		}, 5000);
+	return rows.map(([, b]) => b);
 }
 export function exitRows(ui, exits) {
 	const x = ui.status.intent?.policy?.exits || {};
@@ -184,14 +200,19 @@ export async function meshDialog(u, kind) {
 		const blocked = support.supported === false;
 		const needed = t('必填');
 		const name = h('input', { required: true, maxlength: 64, value: kindName, placeholder: needed });
-		const host = h('input', { maxlength: 63, class: 'ow-mono', value: 'openwrt', pattern: '[a-z0-9]([a-z0-9-]*[a-z0-9])?', placeholder: t('可选') });
+		const host = h('input', { maxlength: 63, class: 'ow-mono', value: 'openwrt', pattern: '[a-z0-9]([a-z0-9\\-]*[a-z0-9])?', placeholder: t('可选') });
 		const secret = h('input', { type: 'password', required: kind !== 'zerotier', class: 'ow-mono', autocomplete: 'off', placeholder: needed });
+		const keyField = field(t('授权密钥'), secret);
+		const login = select(t('登录方式'), [['browser', t('浏览器登录')], ['key', t('授权密钥')]], 'key', (x) => {
+			keyField.hidden = x !== 'key';
+			secret.required = x === 'key';
+		});
 		const network = h('input', { required: kind !== 'tailscale', class: 'ow-mono', maxlength: 128, pattern: kind === 'zerotier' && '[0-9a-fA-F]{16}', placeholder: needed });
 		const control = h('input', { type: 'url', class: 'ow-mono', placeholder: t('可选') });
 		const peers = h('textarea', { class: 'ow-mono', rows: 2, required: kind === 'easytier', spellcheck: false, placeholder: needed });
 		const viaPick = select(t('经由'), [['', t('直连')], ...via.list], '');
 		const fields = kind === 'tailscale'
-			? [field(t('名称'), name), field(t('设备名'), host), field(t('授权密钥'), secret), field(t('控制服务器'), control)]
+			? [field(t('名称'), name), field(t('设备名'), host), field(t('登录方式'), login), keyField, field(t('控制服务器'), control)]
 			: kind === 'zerotier'
 				? [field(t('名称'), name), field(t('网络 ID'), network)]
 				: [field(t('名称'), name), field(t('设备名'), host), field(t('网络名'), network), field(t('网络密码'), secret), field(t('对等节点'), peers)];
@@ -202,7 +223,7 @@ export async function meshDialog(u, kind) {
 			if (kind !== 'tailscale') entry.network = network.value.trim();
 			if (kind === 'tailscale' && control.value.trim()) entry.control_url = control.value.trim();
 			if (kind === 'easytier') entry.peers = peers.value.split(/\s+/).filter(Boolean);
-			if (secret.value) await u.run('exit_write', { action: 'mesh_secret', args: { id: entry.id, secret: secret.value } });
+			if (secret.value && secret.required) await u.run('exit_write', { action: 'mesh_secret', args: { id: entry.id, secret: secret.value } });
 			await saveMesh(u, (list) => [...list, entry]);
 			m = entry;
 			d.changed = true;
@@ -224,25 +245,47 @@ export async function meshDialog(u, kind) {
 		return [form];
 	}
 	function existing() {
-		const st = exits.mesh?.[m.id] || {};
-		const now = h('span', { class: 'ow-kv-value' }, meshState(m, st));
+		let st = exits.mesh?.[m.id] || {};
 		const on = toggle(u, m.enabled !== false, async (next) => {
 			const enabled = next ? undefined : false;
 			await saveMesh(u, (list) => list.map((x) => (x.id === m.id ? { ...x, enabled } : x)));
 			m = { ...m, enabled };
+			st = { ...st, state: next && st.state ? 'connecting' : undefined, address: undefined, devices: undefined };
 			d.changed = true;
-			now.replaceChildren(meshState(m, st));
+			drawFacts();
 		});
 		const fact = (label, value, mono) => h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, label)), h('span', { class: 'ow-kv-value' + (mono ? ' ow-mono' : '') }, value));
-		const copy = st.node_id && u.button(t('复制'), () => navigator.clipboard?.writeText(st.node_id), 'ow-sm');
-		copy?.prepend(icon('copy', 12));
-		const facts = h('div', { class: 'ow-list ow-kv-list' },
-			h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('状态'))), now),
-			fact(t('名称'), m.name),
-			m.network && fact(m.kind === 'zerotier' ? t('网络 ID') : t('网络名'), m.network, true),
-			m.hostname && fact(t('设备名'), m.hostname, true),
-			st.node_id && fact(t('本机 ID'), [h('span', { class: 'ow-mono' }, st.node_id), copy]),
-			fact(t('经由'), m.via ? via.name(m.via) : t('直连')));
+		const facts = h('div', { class: 'ow-list ow-kv-list' });
+		const note = h('p', { class: 'ow-hint', role: 'status' });
+		function drawFacts() {
+			const waiting = m.enabled !== false && st.state === 'waiting';
+			const online = m.enabled !== false && st.state === 'online';
+			const nodeID = m.kind === 'zerotier' && (st.address || st.node_id);
+			const signIn = waiting && m.kind === 'tailscale' && u.button(t('登录…'), () => openSignIn(u, m), 'ow-sm');
+			const copy = nodeID && (waiting || !st.state) && u.button(t('复制'), () => copyNodeID(u, nodeID, facts), 'ow-sm');
+			if (copy) copy.prepend(icon('copy', 12));
+			fill(facts,
+				h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('状态'))), h('span', { class: 'ow-kv-value' }, signIn, meshState(m, st))),
+				fact(t('名称'), m.name),
+				m.network && fact(m.kind === 'zerotier' ? t('网络 ID') : t('网络名'), m.network, true),
+				m.hostname && fact(t('设备名'), m.hostname, true),
+				nodeID && fact(t('本机节点 ID'), [h('span', { class: 'ow-mono', 'data-node-id': '' }, nodeID), copy]),
+				online && m.kind !== 'zerotier' && st.address && fact(t('地址'), st.address, true),
+				online && st.devices && fact(t('设备'), t('{n} 台', { n: st.devices })),
+				fact(t('经由'), m.via ? via.name(m.via) : t('直连')));
+			note.textContent = waiting ? (m.kind === 'zerotier' ? t('在 ZeroTier 的管理页里授权这台设备后连上。') : t('在浏览器里登录 Tailscale 后连上。')) : '';
+			note.hidden = !waiting;
+		}
+		drawFacts();
+		const watch = setInterval(async () => {
+			if (document.hidden || m?.enabled === false || !box.contains(facts)) return;
+			const next = await u.rpc('exits').catch(() => null);
+			if (!next || !box.contains(facts)) return;
+			exits = next;
+			st = { ...exits.mesh?.[m.id] };
+			drawFacts();
+		}, 5000);
+		d.addEventListener('close', () => clearInterval(watch), { once: true });
 		const remove = u.button(t('删除网络'), async () => {
 			const removed = await u.confirm(t('删除网络「{name}」？', { name: m.name }), t('引用它的规则暂时不生效；路由器上这个网络的身份和密钥一起删掉，无法找回。'), t('删除'), async () => {
 				await saveMesh(u, (list) => list.filter((x) => x.id !== m.id));
@@ -253,8 +296,9 @@ export async function meshDialog(u, kind) {
 			m = null;
 			draw();
 		}, 'ow-text ow-quiet-danger');
-		// A backup leaves keys out: a network restored from one waits for its key again.
-		const missing = m.kind !== 'zerotier' && st.has_secret === false;
+		// A backup leaves keys out: an EasyTier network restored from one waits for its password again.
+		// Tailscale signs in through the browser instead.
+		const missing = m.kind === 'easytier' && st.has_secret === false;
 		const key = missing && h('input', { type: 'password', required: true, class: 'ow-mono', autocomplete: 'off', placeholder: t('必填') });
 		const keep = missing && u.button(t('保存'), async () => {
 			if (!key.reportValidity()) return;
@@ -267,10 +311,35 @@ export async function meshDialog(u, kind) {
 		return [switchRow(on),
 			st.warning && h('div', { class: 'ow-banner ow-sm', 'data-tone': 'warning' }, h('span', { class: 'ow-banner-text' }, meshWarning(st.warning))),
 			facts,
-			missing && field(m.kind === 'tailscale' ? t('授权密钥') : t('网络密码'), key),
+			note,
+			missing && field(t('网络密码'), key),
 			u.foot(remove, missing ? keep : done())];
 	}
 	draw();
+}
+// The core's sign-in page for the network, in a tab opened at the tap so the browser lets it through.
+async function openSignIn(u, m) {
+	const tab = window.open('', '_blank');
+	try {
+		const { url } = await u.run('exit_write', { action: 'mesh_login', args: { id: m.id } });
+		if (!tab) throw Error('blocked');
+		tab.opener = null;
+		tab.location.replace(url);
+		u.toast(t('已在浏览器里打开登录页，登录后连上'));
+	} catch (e) {
+		tab?.close();
+		if (e.message === 'blocked') u.toast(t('没能打开登录页，请稍后再试'), '', { tone: 'error' });
+		else throw e;
+	}
+}
+async function copyNodeID(u, id, facts) {
+	try {
+		await navigator.clipboard.writeText(id);
+		u.toast(t('已复制本机 ID，请网络管理员授权这台设备'));
+	} catch (_) {
+		getSelection()?.selectAllChildren(facts.querySelector('[data-node-id]'));
+		u.toast(t('没能复制，请稍后再试'), '', { tone: 'error' });
+	}
 }
 const meshWarning = (code) => ({
 	mesh_arch_unsupported: t('EasyTier 在这台路由器的处理器上跑得很慢，只支持 x86_64 和 ARM64 的路由器'),
