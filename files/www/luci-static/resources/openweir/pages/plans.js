@@ -9,7 +9,7 @@ export const SUBSCRIPTION = 'subscription';
 export const PROXY = 'local:Proxy';
 const AUTO = 'local:Auto';
 const maxRules = 4096;
-const newID = (prefix) => prefix + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(16)).join('');
+export const newID = (prefix) => prefix + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(16)).join('');
 
 export async function loadView(u, id) {
 	const v = await u.rpc('routing', id ? { id } : {});
@@ -18,11 +18,14 @@ export async function loadView(u, id) {
 	v.stored = JSON.stringify([v.plan.groups || [], v.plan.rules || [], v.plan.final || '']);
 	v.plan.groups = withBuiltins(v.plan.groups);
 	v.entry = v.plans.find((p) => p.id === v.id) || { id: v.id };
+	const policy = u.status.intent?.policy || {};
+	v.mesh = policy.mesh || [];
+	v.exits = policy.exits || {};
 	const names = new Map([...(v.groups || []).map((g) => [g.id, nodeLabel(g.name)]), ...(v.plan.groups || []).map((g) => [g.id, nodeLabel(g.name)]), ...Object.entries(v.nodes || {}).map(([id, name]) => [id, nodeLabel(name)])]);
 	v.name = (id) => ({ '@direct': t('直连'), '@reject': t('拦截'), 'region:*': t('所有地区'), 'exit:warp': t('WARP 出口'), 'exit:vpngate': t('VPN Gate 出口') })[id]
 		|| names.get(id)
 		|| (id.startsWith('region:') ? region(id.slice(7))?.name || id.slice(7)
-			: id.startsWith('mesh:') ? (v.plan.mesh || []).find((m) => 'mesh:' + m.id === id)?.name || id : id);
+			: id.startsWith('mesh:') ? v.mesh.find((m) => 'mesh:' + m.id === id)?.name || id : id);
 	return v;
 }
 function withBuiltins(groups = []) {
@@ -114,7 +117,7 @@ export function planMenu(u, v, entry) {
 }
 const blank = () => ({ groups: [{ id: PROXY, name: 'Proxy', kind: 'selector', others: [AUTO, 'region:*', '@direct'], all: true, members: [] },
 	{ id: AUTO, name: 'Auto', kind: 'urltest', all: true, members: [] }], final: PROXY });
-const copyOf = (p) => structuredClone(Object.fromEntries(['groups', 'rules', 'final', 'hidden_regions', 'exits', 'mesh', 'template'].filter((k) => p?.[k] !== undefined).map((k) => [k, p[k]])));
+const copyOf = (p) => structuredClone(Object.fromEntries(['groups', 'rules', 'final', 'hidden_regions', 'template'].filter((k) => p?.[k] !== undefined).map((k) => [k, p[k]])));
 export function nameDialog(u, v, mode) {
 	const shown = planTitle(u, v.id, v.entry);
 	const taken = new Set(v.plans.filter((p) => !(mode === 'rename' && p.id === v.id)).map((p) => planTitle(u, p.id, p)));
@@ -173,7 +176,7 @@ export function nameDialog(u, v, mode) {
 		save.click();
 	});
 	const d = u.dialog(mode === 'rename' ? t('重命名和图标') : mode === 'duplicate' ? t('复制方案') : t('新建方案'), body,
-		{ description: mode === 'duplicate' ? t('复制「{name}」的规则、策略组、链式出口和组网', { name: shown }) : '' });
+		{ description: mode === 'duplicate' ? t('复制「{name}」的规则和策略组', { name: shown }) : '' });
 	input.select();
 }
 function removePlan(u, v) {
@@ -205,7 +208,7 @@ const groupLine = (v, g) => [kindNames[g.kind || 'selector'] || g.kind, membersL
 function usesOf(v, id) {
 	const p = v.plan;
 	return (p.rules || []).filter((r) => r.target === id).length + (p.groups || []).filter((g) => g.others?.includes(id)).length + (p.final === id ? 1 : 0)
-		+ [p.exits?.warp, p.exits?.vpngate, ...(p.mesh || [])].filter((x) => x?.via === id).length;
+		+ [v.exits.warp, v.exits.vpngate, ...v.mesh].filter((x) => x?.via === id).length;
 }
 export function sortable(u, list, move) {
 	let from = -1;
@@ -300,7 +303,7 @@ function groupNow(v, g, live) {
 	const now = live?.now(g.id);
 	return { line: now ? [kindNames[g.kind || 'selector'] || g.kind, now.name].join(' · ') : groupLine(v, g), latency: now && latencyText(now.sample) };
 }
-export function groupsTab(u, v, exits, live = null) {
+export function groupsTab(u, v, live = null) {
 	const groups = v.plan.groups || [];
 	const saveGroups = (next) => savePlan(u, v, (p) => { p.groups = next; }).then(() => u.refresh());
 	const listOf = (title, ids) => {
@@ -353,22 +356,20 @@ export function groupsTab(u, v, exits, live = null) {
 	return h('div', { class: 'ow-groups-tab' },
 		h('div', { class: 'ow-stack' },
 			listOf(t('基础'), groups.filter((g) => base.includes(g.id)).map((g) => g.id)),
-			listOf(t('服务'), services),
+			listOf(t('服务'), services)),
+		h('div', { class: 'ow-stack' },
 			h('section', { class: 'ow-group-section', 'aria-label': t('地区') },
 				h('div', { class: 'ow-group-section-head' }, h('strong', {}, t('地区')), h('small', {}, t('按节点名称自动生成'))),
-				regionRows.length ? h('div', { class: 'ow-card ow-group-card' }, ...regionRows) : h('p', { class: 'ow-muted' }, t('节点名称里没有认得出的地区')))),
-		h('div', { class: 'ow-stack' },
-			section(t('组网'), t('只作规则的目标，用来访问自己的设备'), meshRows(u, v, exits)),
-			section(t('链式出口'), t('经由代理节点再出去'), exitRows(u, v, exits))));
+				regionRows.length ? h('div', { class: 'ow-card ow-group-card' }, ...regionRows) : h('p', { class: 'ow-muted' }, t('节点名称里没有认得出的地区')))));
 }
-const section = (title, note, rows) => h('section', { class: 'ow-group-section', 'aria-label': title },
-	h('div', { class: 'ow-group-section-head' }, h('strong', {}, title), h('small', {}, note)), h('div', { class: 'ow-card ow-group-card' }, ...rows));
+// The router's networks, and the exits that are on, are ways out of every plan.
+const waysOut = (v) => [...v.mesh.map((m) => ['mesh:' + m.id, m.name]),
+	...[['exit:warp', t('WARP 出口')], ['exit:vpngate', t('VPN Gate 出口')]].filter(([id]) => v.exits[id.slice(5)]?.enabled)];
 
 function otherChoices(v, self) {
 	const groups = (v.plan.groups || []).filter((g) => g.id !== self).map((g) => [g.id, g.name]);
 	const regions = (v.groups || []).filter((g) => g.id.startsWith('region:')).map((g) => [g.id, v.name(g.id)]);
-	return [...groups, ['region:*', t('所有地区')], ...regions, ['exit:warp', t('WARP 出口')], ['exit:vpngate', t('VPN Gate 出口')],
-		...(v.plan.mesh || []).map((m) => ['mesh:' + m.id, m.name]), ['@direct', t('直连')], ['@reject', t('拦截')]];
+	return [...groups, ['region:*', t('所有地区')], ...regions, ...waysOut(v), ['@direct', t('直连')], ['@reject', t('拦截')]];
 }
 export async function groupDialog(u, v, id = '') {
 	const groups = v.plan.groups || [];
@@ -542,248 +543,10 @@ export function targetHeads(v, current) {
 	const heads = [
 		[t('策略组'), (v.plan.groups || []).map((g) => [g.id, g.name])],
 		[t('地区'), (v.groups || []).filter((g) => g.id.startsWith('region:')).map((g) => [g.id, v.name(g.id)])],
-		[t('组网'), (v.plan.mesh || []).map((m) => ['mesh:' + m.id, m.name])],
-		[t('链式出口'), [['exit:warp', t('WARP 出口')], ['exit:vpngate', t('VPN Gate 出口')]]],
+		[t('组网'), waysOut(v).filter(([id]) => id.startsWith('mesh:'))],
+		[t('链式出口'), waysOut(v).filter(([id]) => id.startsWith('exit:'))],
 		['', [['@direct', t('直连')], ['@reject', t('拦截')]]],
 	].filter(([, list]) => list.length);
 	if (current && !heads.some(([, list]) => list.some(([id]) => id === current))) heads.push(['', [[current, t('不可用 · {name}', { name: v.name(current) })]]]);
 	return heads;
 }
-
-const protocols = [['masque', t('MASQUE（HTTP/2）')], ['wireguard', 'WireGuard']];
-const viaChoices = (v) => [...(v.plan.groups || []).map((g) => [g.id, g.name]), ...(v.groups || []).filter((g) => g.id.startsWith('region:')).map((g) => [g.id, v.name(g.id)])];
-function exitRows(u, v, exits) {
-	const warp = v.plan.exits?.warp || {}, gate = v.plan.exits?.vpngate || {};
-	const first = viaChoices(v)[0]?.[0];
-	const state = (on, ready, waiting) => (on ? (ready ? h('span', { class: 'ow-state' }, h('i', { class: 'ow-dot good' }), t('已就绪')) : h('span', { class: 'ow-state' }, h('i', { class: 'ow-dot warn' }), waiting)) : h('span', { class: 'ow-muted' }, t('未启用')));
-	const countries = (gate.countries?.length ? gate.countries : ['JP']).map((c) => region(c)?.name || c).join(t('、'));
-	const via = (x) => t('经由 {via}', { via: x.via || first ? v.name(x.via || first) : t('直连') });
-	const warpRow = h('button', { type: 'button', class: 'ow-group-item ow-group-open', 'data-focus-key': 'exit:warp' },
-		h('span', { class: 'ow-group-text' }, h('strong', {}, t('WARP 出口')), h('small', {}, [via(warp), (protocols.find(([x]) => x === (warp.protocol || 'masque')) || protocols[0])[1]].join(' · '))),
-		h('span', { class: 'ow-group-status' }, state(warp.enabled, exits?.warp?.registered, t('未注册'))));
-	warpRow.addEventListener('click', () => warpDialog(u, v));
-	const gateRow = h('button', { type: 'button', class: 'ow-group-item ow-group-open', 'data-focus-key': 'exit:vpngate' },
-		h('span', { class: 'ow-group-text' }, h('strong', {}, t('VPN Gate 出口')), h('small', {}, [via(gate), countries].join(' · '))),
-		h('span', { class: 'ow-group-status' }, state(gate.enabled, exits?.vpngate?.in_use?.length, t('取列表中'))));
-	gateRow.addEventListener('click', () => vpnGateDialog(u, v));
-	return [warpRow, gateRow];
-}
-const exitSave = (u, v, key, change) => savePlan(u, v, (p) => {
-	p.exits = { ...(p.exits || {}), [key]: { ...(p.exits?.[key] || {}), ...change } };
-}, { routing: false });
-const switchButton = (u, on, flip) => {
-	const b = u.button('', async () => {
-		const next = b.getAttribute('aria-checked') !== 'true';
-		b.setAttribute('aria-checked', String(next));
-		try {
-			await flip(next);
-		} catch (e) {
-			b.setAttribute('aria-checked', String(!next));
-			throw e;
-		}
-	}, 'ow-switch');
-	b.setAttribute('role', 'switch');
-	b.setAttribute('aria-checked', String(!!on));
-	b.setAttribute('aria-label', t('启用'));
-	return b;
-};
-export async function warpDialog(u, v) {
-	const exits = await u.rpc('exits').catch(() => ({}));
-	const warp = { ...(v.plan.exits?.warp || {}) };
-	const via = viaChoices(v);
-	const on = switchButton(u, warp.enabled, async (next) => {
-		if (next && !exits.warp?.registered) await register();
-		await exitSave(u, v, 'warp', { enabled: next, via: warp.via || via[0]?.[0], protocol: warp.protocol || 'masque' });
-	});
-	const viaPick = select(t('经由'), via, warp.via || via[0]?.[0] || '', (x) => exitSave(u, v, 'warp', { via: x }));
-	const protoPick = select(t('协议'), protocols, warp.protocol || 'masque', async (x) => {
-		if (exits.warp?.registered) await u.run('exit_write', { action: 'warp_register', args: { protocol: x } });
-		await exitSave(u, v, 'warp', { protocol: x });
-	});
-	const account = h('div');
-	const register = async () => {
-		const r = await u.run('exit_write', { action: 'warp_register', args: { protocol: protoPick.value } });
-		exits.warp = r?.warp || exits.warp;
-		drawAccount();
-	};
-	function drawAccount() {
-		const a = exits.warp;
-		const again = u.menu(t('WARP 账户的操作'), [[t('重新注册'), register]]);
-		account.replaceChildren(a?.registered
-			? h('div', { class: 'ow-option' }, h('span', {}, h('strong', {}, t('已注册')), h('small', {}, [a.registered_at && t('{date} 注册', { date: String(a.registered_at).slice(5, 10) }), a.short_id && t('设备 {id}', { id: a.short_id })].filter(Boolean).join(' · '))), again)
-			: h('div', { class: 'ow-option' }, h('span', {}, h('strong', {}, t('还没有注册')), h('small', {}, t('启用时经「经由」的组向 Cloudflare 注册一台设备'))), u.button(t('注册'), register, 'ow-sm')));
-	}
-	drawAccount();
-	const d = u.dialog(t('WARP 出口'), h('div', { class: 'ow-stack' },
-		h('p', { class: 'ow-muted' }, t('Cloudflare 能看到访问的网站，代理节点看不到。')),
-		h('div', { class: 'ow-option ow-switch-row' }, h('strong', {}, t('启用')), on),
-		field(t('经由'), viaPick),
-		h('label', { class: 'ow-field' }, h('span', {}, t('协议')), protoPick, h('small', {}, t('只需要 TCP，任何节点都能当跳板；WireGuard 要节点能转发 UDP'))),
-		account,
-		u.foot(u.button(t('完成'), async () => {
-			d.close();
-			await u.refresh();
-		}, 'ow-primary'))), { description: t('属于方案「{plan}」', { plan: planTitle(u, v.id, v.entry) }) });
-}
-export async function vpnGateDialog(u, v) {
-	const exits = await u.rpc('exits').catch(() => ({}));
-	const gate = { countries: ['JP'], count: 5, mode: 'site', ...(v.plan.exits?.vpngate || {}) };
-	const via = viaChoices(v);
-	const on = switchButton(u, gate.enabled, async (next) => {
-		await exitSave(u, v, 'vpngate', { enabled: next, via: gate.via || via[0]?.[0], countries: gate.countries, count: gate.count, mode: gate.mode });
-		if (next && !exits.vpngate?.in_use?.length) await refresh();
-	});
-	const viaPick = select(t('经由'), via, gate.via || via[0]?.[0] || '', (x) => exitSave(u, v, 'vpngate', { via: x }));
-	const count = select(t('服务器数量'), Array.from({ length: 10 }, (_, i) => [String(i + 1), t('{n} 台', { n: i + 1 })]), String(gate.count || 5), (x) => {
-		gate.count = Number(x);
-		return exitSave(u, v, 'vpngate', { count: gate.count });
-	});
-	const modes = [['site', t('按网站分配')], ['single', t('只用一台')]];
-	const modeHint = { site: t('同一网站总走同一台，网站看到的 IP 不变'), single: t('一台失效后才换下一台') };
-	const hint = h('small', {}, modeHint[gate.mode || 'site']);
-	const mode = select(t('分配方式'), modes, gate.mode || 'site', (x) => {
-		hint.textContent = modeHint[x];
-		return exitSave(u, v, 'vpngate', { mode: x });
-	});
-	const places = [...new Set(['JP', 'KR', 'US', 'TH', ...(exits.vpngate?.countries || []), ...gate.countries])];
-	const chips = h('div', { class: 'ow-chips', role: 'group', 'aria-label': t('国家') }, ...places.map((code) => {
-		const box = h('input', { type: 'checkbox', checked: gate.countries.includes(code) });
-		box.addEventListener('change', () => {
-			gate.countries = places.filter((c, i) => chips.children[i].querySelector('input').checked);
-			if (!gate.countries.length) {
-				box.checked = true;
-				gate.countries = [code];
-			}
-			exitSave(u, v, 'vpngate', { countries: gate.countries }).catch((e) => u.report(box, e));
-		});
-		return h('label', { class: 'ow-chip-check' }, box, regionFlag(region(code)), region(code)?.name || code);
-	}));
-	const servers = h('div', { class: 'ow-list ow-server-list' });
-	const usedCount = h('small');
-	const drawServers = () => {
-		const list = exits.vpngate?.in_use || [];
-		servers.replaceChildren(...(list.length ? list.map((s) => h('div', { class: 'ow-server' }, regionFlag(region(s.country)), h('span', { class: 'ow-mono' }, s.name), s.ping ? h('span', { class: 'ow-latency', 'data-tone': s.ping < 100 ? 'good' : s.ping < 200 ? 'warn' : 'bad' }, s.ping + ' ms') : h('span'))) : [h('p', { class: 'ow-muted' }, exits.vpngate?.fetched_at ? t('所选国家暂时没有可用的服务器') : t('启用后取公开列表'))]));
-		usedCount.textContent = list.length ? t('在用 {n} 台', { n: list.length }) : '';
-	};
-	const refresh = async () => {
-		const r = await u.run('exit_write', { action: 'vpngate_refresh', args: {} });
-		if (r?.vpngate) exits.vpngate = r.vpngate;
-		drawServers();
-	};
-	const again = u.button(t('立即刷新'), refresh, 'ow-sm');
-	again.prepend(icon('refresh', 14));
-	drawServers();
-	const d = u.dialog(t('VPN Gate 出口'), h('div', { class: 'ow-stack' },
-		h('div', { class: 'ow-banner ow-sm', 'data-tone': 'warning' }, h('span', { class: 'ow-banner-text' }, t('换一个 IP 访问网站，不保护隐私：服务器由志愿者提供，他们能看到访问的网站并保留日志。不要用于大流量下载和视频。'))),
-		h('div', { class: 'ow-option ow-switch-row' }, h('strong', {}, t('启用')), on),
-		h('div', { class: 'ow-field-pair' }, field(t('经由'), viaPick), field(t('服务器数量'), count)),
-		h('div', { class: 'ow-field' }, h('span', {}, t('国家')), chips, h('small', {}, t('一台服务器失效后，分到它的网站可能换到另一个国家的服务器'))),
-		h('label', { class: 'ow-field' }, h('span', {}, t('分配方式')), mode, hint),
-		h('div', { class: 'ow-field ow-stacked' }, h('span', { class: 'ow-row' }, h('span', {}, t('服务器'), ' ', usedCount), h('span', { class: 'ow-spacer' }), again), servers),
-		u.foot(u.button(t('完成'), async () => {
-			d.close();
-			await u.refresh();
-		}, 'ow-primary'))), { size: 'l', description: t('属于方案「{plan}」', { plan: planTitle(u, v.id, v.entry) }) });
-}
-
-const meshKinds = [['tailscale', 'Tailscale'], ['zerotier', 'ZeroTier'], ['easytier', 'EasyTier']];
-function meshRows(u, v, exits) {
-	const rows = (v.plan.mesh || []).map((m) => {
-		const st = exits?.mesh?.[m.id] || {};
-		const b = h('button', { type: 'button', class: 'ow-group-item ow-group-open', 'data-focus-key': 'mesh:' + m.id },
-			h('span', { class: 'ow-group-text' }, h('strong', {}, m.name), h('small', {}, [meshKinds.find(([k]) => k === m.kind)?.[1], st.node_id && t('本机 ID {id}', { id: st.node_id }), m.via && t('经由 {via}', { via: v.name(m.via) })].filter(Boolean).join(' · '))),
-			h('span', { class: 'ow-group-status' }, st.warning ? h('span', { class: 'ow-state ow-warn-text' }, h('i', { class: 'ow-dot warn' }), t('内存偏小')) : h('span', { class: 'ow-muted' }, t('已添加'))));
-		b.addEventListener('click', () => meshDialog(u, v, m.id));
-		return b;
-	});
-	const add = u.button(t('添加网络…'), () => meshDialog(u, v), 'ow-sm');
-	add.dataset.focusKey = 'mesh-add';
-	rows.push(h('div', { class: 'ow-group-item' }, h('span', { class: 'ow-group-text' }, h('small', {}, t('Tailscale、ZeroTier、EasyTier'))), add));
-	return rows;
-}
-export async function meshDialog(u, v, id = '') {
-	const exits = await u.rpc('exits').catch(() => ({}));
-	const m = (v.plan.mesh || []).find((x) => x.id === id);
-	const via = [['', t('直连')], ...viaChoices(v)];
-	if (m) {
-		const st = exits.mesh?.[m.id] || {};
-		const kindName = meshKinds.find(([k]) => k === m.kind)?.[1];
-		const copy = st.node_id && u.button(t('复制'), () => navigator.clipboard?.writeText(st.node_id), 'ow-sm');
-		copy?.prepend(icon('copy', 12));
-		const facts = h('div', { class: 'ow-list ow-kv-list' },
-			h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('类型'))), h('span', { class: 'ow-kv-value' }, kindName)),
-			m.network && h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, m.kind === 'zerotier' ? t('网络 ID') : t('网络名'))), h('span', { class: 'ow-kv-value ow-mono' }, m.network)),
-			m.hostname && h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('设备名'))), h('span', { class: 'ow-kv-value ow-mono' }, m.hostname)),
-			st.node_id && h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('本机 ID'))), h('span', { class: 'ow-kv-value' }, h('span', { class: 'ow-mono' }, st.node_id), copy)),
-			h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('经由'))), h('span', { class: 'ow-kv-value' }, m.via ? v.name(m.via) : t('直连'))));
-		const note = m.kind === 'zerotier'
-			? t('在 ZeroTier 网络控制台里允许这台路由器加入网络后才能连通；规则里选「{name}」作去向', { name: m.name })
-			: m.kind === 'tailscale' ? t('用授权密钥自动加入；规则里选「{name}」作去向', { name: m.name }) : t('规则里选「{name}」作去向', { name: m.name });
-		const remove = u.button(t('删除网络'), () => u.confirm(t('删除网络「{name}」？', { name: m.name }), t('引用它的规则暂时不生效；路由器上这个网络的身份和密钥一起删掉，无法找回。'), t('删除'), async () => {
-			await savePlan(u, v, (p) => { p.mesh = (p.mesh || []).filter((x) => x.id !== m.id); }, { routing: false });
-			await u.run('exit_write', { action: 'mesh_remove', args: { id: m.id } }).catch(() => {});
-			await u.refresh();
-		}, { within: d }), 'ow-text ow-quiet-danger');
-		const d = u.dialog(m.name, h('div', { class: 'ow-stack' },
-			st.warning && h('div', { class: 'ow-banner ow-sm', 'data-tone': 'warning' }, h('span', { class: 'ow-banner-text' }, meshWarning(st.warning))),
-			facts, h('p', { class: 'ow-hint' }, note),
-			u.foot(remove, u.button(t('完成'), () => d.close(), 'ow-primary'))), { description: [kindName, m.via && t('经由 {via}', { via: v.name(m.via) })].filter(Boolean).join(' · ') });
-		return;
-	}
-	let kind = 'tailscale';
-	const box = h('div', { class: 'ow-stack' });
-	const support = exits.platform || {};
-	const draw = () => {
-		const name = h('input', { required: true, maxlength: 64, placeholder: kind === 'tailscale' ? t('例如 家里') : t('例如 办公室') });
-		const host = h('input', { maxlength: 63, class: 'ow-mono', value: 'openwrt', pattern: '[a-z0-9]([a-z0-9-]*[a-z0-9])?' });
-		const secret = h('input', { type: 'password', required: kind !== 'zerotier', class: 'ow-mono', autocomplete: 'off' });
-		const network = h('input', { required: kind !== 'tailscale', class: 'ow-mono', maxlength: 128, ...(kind === 'zerotier' ? { pattern: '[0-9a-fA-F]{16}', placeholder: '8056c2e21c000001' } : {}) });
-		const control = h('input', { type: 'url', class: 'ow-mono', placeholder: 'https://headscale.example' });
-		const peers = h('textarea', { class: 'ow-mono', rows: 2, required: kind === 'easytier', spellcheck: false, placeholder: 'tcp://public.easytier.top:11010' });
-		const viaPick = select(t('经由'), via, '');
-		const blocked = support[kind]?.supported === false;
-		const warning = support[kind]?.warning;
-		const fields = kind === 'tailscale'
-			? [h('div', { class: 'ow-field-pair' }, field(t('名称'), name), field(t('设备名'), host)), field(t('授权密钥'), secret, t('在 Tailscale 后台生成；ZeroTier 填网络 ID，EasyTier 填网络名和密码')), field(t('控制服务器（可选）'), control, t('留空使用 Tailscale；自建的 Headscale 填它的地址'))]
-			: kind === 'zerotier'
-				? [field(t('名称'), name), field(t('网络 ID'), network, t('ZeroTier 网络控制台里的 16 位网络 ID'))]
-				: [h('div', { class: 'ow-field-pair' }, field(t('名称'), name), field(t('设备名'), host)), h('div', { class: 'ow-field-pair' }, field(t('网络名'), network), field(t('网络密码'), secret)),
-					field(t('对等节点'), peers, t('每行一个，例如 tcp://public.easytier.top:11010'))];
-		const tabs = segment(u, t('网络类型'), meshKinds, kind, (x) => {
-			kind = x;
-			draw();
-		}, { full: true });
-		const add = u.button(t('添加'), async (e) => {
-			e?.preventDefault?.();
-			if (!form.reportValidity()) return;
-			const entry = { id: newID('m').slice(0, 12), name: name.value.trim(), kind, via: viaPick.value || undefined };
-			if (kind !== 'zerotier') entry.hostname = host.value.trim() || undefined;
-			if (kind !== 'tailscale') entry.network = network.value.trim();
-			if (kind === 'tailscale' && control.value.trim()) entry.control_url = control.value.trim();
-			if (kind === 'easytier') entry.peers = peers.value.split(/\s+/).filter(Boolean);
-			if (secret.value) await u.run('exit_write', { action: 'mesh_secret', args: { id: entry.id, secret: secret.value } });
-			await savePlan(u, v, (p) => { p.mesh = [...(p.mesh || []), entry]; }, { routing: false });
-			d.close();
-			await u.refresh();
-		}, 'ow-primary');
-		add.type = 'submit';
-		add.disabled = blocked;
-		const form = h('form', { class: 'ow-stack' }, tabs,
-			blocked && h('div', { class: 'ow-banner ow-sm', 'data-tone': 'warning' }, h('span', { class: 'ow-banner-text' }, meshWarning('mesh_arch_unsupported'))),
-			!blocked && warning && h('div', { class: 'ow-banner ow-sm', 'data-tone': 'warning' }, h('span', { class: 'ow-banner-text' }, meshWarning(warning))),
-			...fields, h('label', { class: 'ow-field' }, h('span', {}, t('经由')), viaPick, h('small', {}, t('经节点连接时没有点对点直连，只走中继'))),
-			u.foot(u.button(t('取消'), () => d.close()), add));
-		form.addEventListener('submit', (e) => {
-			e.preventDefault();
-			add.click();
-		});
-		box.replaceChildren(form);
-		name.focus();
-	};
-	const d = u.dialog(t('添加网络'), box, { size: 'l', description: t('属于方案「{plan}」', { plan: planTitle(u, v.id, v.entry) }) });
-	draw();
-}
-const meshWarning = (code) => ({
-	mesh_arch_unsupported: t('EasyTier 在这台路由器的处理器上跑得很慢，只支持 x86_64 和 ARM64 的路由器'),
-	mesh_memory_low: t('这台路由器内存不到 512 MB，Tailscale 和 EasyTier 会占用较多内存，可能影响其他功能'),
-}[code] || code);

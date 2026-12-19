@@ -476,8 +476,8 @@ export async function rules(u) {
     u.memory.rulesTab = tab;
     const current = v.current === v.id;
     const paned = detail.startsWith('rule:') || detail === 'new' || detail.startsWith('group:');
-    const [sizes, exits, live] = await Promise.all([u.rpc('rule_sets').then((r) => r.sets || {}).catch(() => ({})),
-        tab === 'groups' && !paned ? u.rpc('exits').catch(() => ({})) : null, current && (tab === 'groups' || paned) ? liveGroups(u).catch(() => null) : null]);
+    const [sizes, live] = await Promise.all([u.rpc('rule_sets').then((r) => r.sets || {}).catch(() => ({})),
+        current && (tab === 'groups' || paned) ? liveGroups(u).catch(() => null) : null]);
     const policy = u.status.intent?.policy || {};
     const rules = v.plan.rules || [];
     const at = detail === 'rule:final' ? rules.length : detail.startsWith('rule:') ? Number(detail.slice(5)) - 1 : -1;
@@ -520,5 +520,5 @@ export async function rules(u) {
         h('span', { class: 'ow-banner-text' }, t('还没有订阅：方案照样可以编辑，导入订阅后按选中的方案分流。')));
     return h('div', { class: 'ow-stack ow-rules-page' }, head, upgraded,
         h('div', { class: 'ow-plans' }, planList(u, v),
-            h('div', { class: 'ow-plan-main' }, ...(pane ? [pane] : [header, bare, tab === 'groups' ? groupsTab(u, v, exits, live) : rulesTab(u, v, sizes)]))));
+            h('div', { class: 'ow-plan-main' }, ...(pane ? [pane] : [header, bare, tab === 'groups' ? groupsTab(u, v, live) : rulesTab(u, v, sizes)]))));
 }
