@@ -52,9 +52,30 @@ func TestRPCCredentialAccess(t *testing.T) {
 		if err != nil || sent != tc.send || checked != tc.check || !json.Valid(out) || !strings.Contains(string(out), tc.want) {
 			t.Fatal(tc, string(out), err)
 		}
+		if tc.method == "status" {
+			var reply map[string]json.RawMessage
+			if err := json.Unmarshal(out, &reply); err != nil {
+				t.Fatal(err)
+			}
+			flag, present := reply["overrides_hidden"]
+			if present == tc.writer || (!tc.writer && string(flag) != "true") {
+				t.Fatal("unexpected overrides_hidden", string(out))
+			}
+		}
 		if !tc.writer && (strings.Contains(string(out), "password") || strings.Contains(string(out), "token")) {
 			t.Fatal("credentials exposed")
 		}
+	}
+}
+
+func TestRPCReaderWithoutOverrides(t *testing.T) {
+	access := func(context.Context, string) (bool, error) { return false, nil }
+	send := func(context.Context, string, []byte) ([]byte, error) {
+		return []byte(`{"phase":"direct","saved":{"policy":{"overrides":{}}}}`), nil
+	}
+	out, err := rpcCall(t.Context(), "status", strings.NewReader(`{"ubus_rpc_session":"0123456789abcdef0123456789abcdef"}`), access, send)
+	if err != nil || !json.Valid(out) || strings.Contains(string(out), "overrides_hidden") {
+		t.Fatal(string(out), err)
 	}
 }
 

@@ -105,9 +105,13 @@ func rpcCall(ctx context.Context, method string, r io.Reader, access func(contex
 	if err = json.Unmarshal(out, &st); err != nil {
 		return nil, err
 	}
+	hidden := st.Intent.Policy.Override != "" || len(st.Intent.Policy.Overrides) != 0
 	st.Intent.Policy.Override = ""
 	st.Intent.Policy.Overrides = nil
-	return json.Marshal(st)
+	return json.Marshal(struct {
+		router.Status
+		OverridesHidden bool `json:"overrides_hidden,omitempty"`
+	}{st, hidden})
 }
 
 func decodeStream(body *io.LimitedReader, req *request) bool {
