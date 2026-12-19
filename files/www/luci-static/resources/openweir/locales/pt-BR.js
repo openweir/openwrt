@@ -893,6 +893,7 @@ export default {
 	"导入": "Importar",
 	"留空则用订阅名或域名": "Deixe vazio para usar o nome ou domínio da assinatura",
 	"订阅链接": "Link da assinatura",
+	"订阅地址": "Endereço da assinatura",
 	"选择或拖入配置文件": "Escolha ou solte um arquivo de configuração",
 	"YAML 或 JSON，不超过 8 MiB": "YAML ou JSON, até 8 MiB",
 	"留空则用文件名": "Deixe vazio para usar o nome do arquivo",

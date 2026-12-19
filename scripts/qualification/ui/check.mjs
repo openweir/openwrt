@@ -3205,7 +3205,7 @@ try {
 				assert.equal(await external.getAttribute('data-kind'), 'external');
 				await choose(page, rowMore(external), '编辑名称和地址…');
 				// The editor shows the current link; a changed link is verified before it replaces the old one.
-				const address = edit.getByLabel('订阅链接');
+				const address = edit.getByLabel('订阅地址');
 				assert.equal(await address.inputValue(), 'https://fixture.invalid/current');
 				await address.fill('https://fixture.invalid/replacement');
 				await edit.getByRole('button', { name: '保存', exact: true }).click();
