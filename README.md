@@ -9,7 +9,8 @@ A LuCI app that turns an OpenWrt router into a transparent proxy for the whole n
 - Provider accounts, signed in by password, email code or two-factor, with their plans, usage, renewal and devices; subscription URLs, local files and pasted share links in any common format (Clash, sing-box, Surge, Quantumult X, share links and more), converted by [subconv](https://github.com/openweir/subconv)
 - Subscriptions provide the nodes, and several can be used together; routing follows a plan: the default one on the built-in routing template (from dler-io/Rules, updated daily and checked before use), a subscription's own, or your own
 - Smart (rule-based) or global mode, per-device routes, automatic node failover
-- Plans of your own: rules and proxy groups (by hand, by name, with region groups made from where each node's traffic leaves, else its name), chained exits through Cloudflare WARP or VPN Gate, and Tailscale, ZeroTier or EasyTier networks as rule targets
+- Plans of your own: rules and proxy groups (by hand, by name, with region groups made from where each node's traffic leaves, else its name)
+- Tailscale, ZeroTier and EasyTier networks, and chained exits through Cloudflare WARP or VPN Gate, set up once in Settings and open to the rules of every plan
 - YAML overrides for every subscription or one, checked by the core before they are kept
 - Backup and restore of settings, subscriptions, plans and overrides, merged or replacing
 - Each device's traffic for the day, proxied and direct
