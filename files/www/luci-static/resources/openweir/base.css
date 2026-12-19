@@ -521,6 +521,9 @@
 .ow .ow-dot.warn {
 	background: var(--ow-warning);
 }
+.ow .ow-dot.info {
+	background: var(--ow-info);
+}
 .ow .ow-dot.bad {
 	background: var(--ow-danger);
 }
