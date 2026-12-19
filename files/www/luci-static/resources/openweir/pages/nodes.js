@@ -1,4 +1,4 @@
-import { h, icon, nodeLabel, pages, regionFlag, latencyTone, protocolNames } from '../dom.js';
+import { h, fill, icon, nodeLabel, pages, regionFlag, latencyTone, protocolNames } from '../dom.js';
 import { regionOf } from '../regions.js';
 import { t } from '../i18n.js';
 import { write } from './sources.js';
@@ -154,7 +154,7 @@ export async function nodePage(u, detail) {
 		basics.replaceChildren(row(t('协议'), kind), row(t('名称'), name, manual),
 			row(t('服务器地址'), server, true), row(t('端口'), port, true));
 		const shown = visibleFields(protocol, settings.values);
-		groups.replaceChildren(...sections.map(([key, label]) => {
+		fill(groups, ...sections.map(([key, label]) => {
 			const list = shown.filter((f) => f.section === key);
 			if (!list.length) return null;
 			return h('section', { class: 'ow-stack ow-node-section', 'aria-label': label }, h('h3', { class: 'ow-account-label' }, label),
