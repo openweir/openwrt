@@ -347,6 +347,8 @@ export function fixture(empty = false, preparing = false, state = '') {
 		trace.push(m);
 		// controls.fail = { method: 'router error' } makes that call fail as rpcd reports it.
 		if (controls.fail?.[m]) throw Error(controls.fail[m]);
+		// While a package replaces the manager (controls.away), its status reads fail the same way.
+		if (m === 'status' && controls.away?.length) throw Error('RPC call to openweir/status failed with ubus code 5: No data received');
 		switch (m) {
 			case 'status': {
 				if (startSeen && !controls.holdStart) starting = false;
@@ -905,7 +907,14 @@ export function fixture(empty = false, preparing = false, state = '') {
 				controls.closed = [...(controls.closed || []), r.id || '*'];
 				connections = connections.map((c) => (!r.id || c.id === r.id) && !c.closed_at && c.result !== 'failed' && c.outbound !== '@reject' ? { ...c, closed_at: Date.now(), up_rate: 0, down_rate: 0 } : c);
 				return { closed: true };
+			// 更新插件 runs as a task; controls.away fails its next reads as rpcd does while the package
+			// replaces the manager.
+			case 'plugin_check':
+				return { installed: '1.12.2', candidate: '1.12.3-1', available: true };
+			case 'plugin_update':
+				return job({ updated: true });
 			case 'task':
+				if (controls.away?.length) throw Error(controls.away.shift());
 				refreshTasks.delete(r.task);
 				return tasks.get(r.task);
 			default:

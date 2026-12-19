@@ -140,6 +140,11 @@ export function mount(root, invoke) {
 	const name = (id) => names.get(id) || knownNames[id] || id || '—';
 	nameMembers((id) => names.get(id) || '');
 	const transient = (e) => /aborted|timed? ?out|network|xhr/i.test(e?.message || '');
+	// While a package replaces the manager, rpcd answers a call to it with no data, or has no openweir
+	// object until it loads the new one.
+	const managerAway = (e) => transient(e) || /ubus code (?:4|5|10):|Object not found/.test(e?.message || '');
+	// Plugin updates under way: the page's polls fail with their task's reads and wait with them.
+	let replacing = 0;
 	const tries = (e) => (/timed? ?out/i.test(e?.message || '') ? 2 : 6);
 	const rereadable = new Set(['task', 'status', 'traffic', 'groups', 'live_groups', 'latencies', 'logs',
 		'connections', 'environment', 'devices', 'custom_rules', 'network_preferences', 'plugin_check',
@@ -558,6 +563,15 @@ export function mount(root, invoke) {
 		}
 	}
 	async function run(method, args = {}, onAccepted) {
+		if (method !== 'plugin_update') return follow(method, args, onAccepted);
+		replacing++;
+		try {
+			return await follow(method, args, onAccepted);
+		} finally {
+			replacing--;
+		}
+	}
+	async function follow(method, args, onAccepted) {
 		let accepted;
 		try {
 			accepted = await rpc(method, args);
@@ -578,7 +592,7 @@ export function mount(root, invoke) {
 				info = await rpc('task', { task: id });
 				failedSince = undefined;
 			} catch (e) {
-				if (!transient(e) || disconnected) throw e;
+				if (!managerAway(e) || disconnected) throw e;
 				failedSince ??= Date.now();
 				if (Date.now() - failedSince >= 120000) throw e;
 				continue;
@@ -715,7 +729,7 @@ export function mount(root, invoke) {
 						try {
 							await callback();
 						} catch (e) {
-							if (!controller.signal.aborted) notify(diagnosticMessage(e.message));
+							if (!controller.signal.aborted && !(replacing && managerAway(e))) notify(diagnosticMessage(e.message));
 						}
 					}
 					if (!controller.signal.aborted) timer = setTimeout(tick, interval);

@@ -2324,6 +2324,39 @@ async function checkReadOnly(browser, base) {
 		await page.close();
 	}
 }
+// 更新插件: while the package replaces the manager rpcd answers the task's reads with failures of
+// its own; the page keeps asking until the update reports, then says it is done.
+async function checkPluginUpdate(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		await page.goto(base + '/#settings');
+		const plugin = page.locator('.ow-kv').filter({ has: page.locator('.ow-label > span', { hasText: /^OpenWeir 插件$/ }) });
+		await plugin.getByRole('button', { name: '检查更新' }).click();
+		await plugin.getByRole('button', { name: '更新到 1.12.3-1…' }).click();
+		const confirm = page.getByRole('dialog', { name: '更新插件到 1.12.3-1？' });
+		// Away for longer than the page's status poll, so the poll fails too.
+		await page.evaluate(() => {
+			window.toasts = [];
+			new MutationObserver(() => {
+				for (const x of document.querySelectorAll('.ow-toast')) if (!window.toasts.includes(x.innerText)) window.toasts.push(x.innerText);
+			}).observe(document.documentElement, { childList: true, subtree: true });
+			window.model.controls.away = [
+				'RPC call to openweir/task failed with ubus code 5: No data received',
+				'RPC call to openweir/task failed with error -32000: Object not found',
+				...Array(8).fill('RPC call to openweir/task failed with ubus code 5: No data received'),
+			];
+		});
+		await confirm.getByRole('button', { name: '更新并重启' }).click();
+		await page.locator('.ow-toast').filter({ hasText: '已更新到 1.12.3-1' }).waitFor();
+		assert.equal(await page.evaluate(() => window.model.controls.away.length), 0, 'the page asked through each failure');
+		assert.deepEqual(await page.evaluate(() => window.toasts.filter((x) => !x.startsWith('已更新到'))), [], 'no read failed aloud while the manager was away');
+		await plugin.getByText('已安装 1.12.3-1，刷新页面后生效', { exact: true }).waitFor();
+		await page.screenshot({ path: path.join(output, 'plugin-updated-1280.png') });
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
 async function checkBackup(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	const errors = [];
@@ -3151,7 +3184,8 @@ try {
 	await checkUnreadableList(browser, base);
 	await checkReadOnly(browser, base);
 	await checkBackup(browser, base);
-	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, exits, networks, several subscriptions together, sorting nodes by latency, 活动 and 设置 without the subscription list, a session without admin rights, backups and diagnostics passed');
+	await checkPluginUpdate(browser, base);
+	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, exits, networks, several subscriptions together, sorting nodes by latency, 活动 and 设置 without the subscription list, a session without admin rights, backups and diagnostics, a plugin update while the manager restarts passed');
 	await checkRealStates(browser, base);
 	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in seven router states: the home fits without scrolling, and no page shows null, undefined or NaN passed');
 } finally {
