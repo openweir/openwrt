@@ -111,6 +111,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 	if (state === 'external') saved.source = 'p3';
 	if (state === 'noaccount') saved.source = 'p4';
 	if (state === 'stopped') saved.enabled = false;
+	if (state === 'unchosen') Object.assign(saved, { source: '', enabled: false });
 	const kernel = { target: 'arm64', selected: preparing ? '' : 'openweir-v0.1.3', trust_ready: false };
 	if (preparing) kernel.bootstrap = {id:'initial', action:'kernel/bootstrap', stage:'running'};
 	const installs = [];

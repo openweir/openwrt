@@ -538,6 +538,7 @@ export default {
 	"连接中…": "Conectando…",
 	"全屋未保护": "Sin protección",
 	"还没有订阅": "Aún no hay suscripciones",
+	"还没选订阅": "Aún no has elegido una suscripción",
 	"还没有内核": "Aún no hay núcleo",
 	"正在准备内核": "Preparando el núcleo",
 	"正在断开…": "Desconectando…",

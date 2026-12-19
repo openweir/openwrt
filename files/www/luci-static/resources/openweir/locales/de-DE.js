@@ -538,6 +538,7 @@ export default {
 	"连接中…": "Verbindung wird hergestellt…",
 	"全屋未保护": "Nicht geschützt",
 	"还没有订阅": "Noch keine Abos",
+	"还没选订阅": "Noch kein Abo gewählt",
 	"还没有内核": "Noch kein Kern",
 	"正在准备内核": "Kern wird vorbereitet",
 	"正在断开…": "Verbindung wird getrennt…",
