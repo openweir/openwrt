@@ -1677,7 +1677,7 @@ async function checkAccounts(browser, base) {
 		assert.equal(await card.locator('.ow-plan-name').textContent(), '标准套餐', 'a plan in order shows no state');
 		assert.equal(await value('本期流量').locator('strong').textContent(), '42 GB / 200 GB');
 		assert.equal(await value('下次重置').textContent(), '2026-12-28');
-		assert.equal(await value('到期').textContent(), '2026-12-19');
+		assert.equal(await value('到期').textContent(), '2030-12-19');
 		assert.equal(await value('设备').textContent(), '2 / 3 台在线');
 		assert.equal(await account.getByRole('link', { name: '续费' }).getAttribute('href'), 'https://platform.invalid/subscription?id=1');
 		assert.equal(await account.getByRole('link', { name: '更换套餐' }).getAttribute('href'), 'https://platform.invalid/plans');
@@ -2852,7 +2852,7 @@ try {
 				await partial.getByRole('button', { name: '保留其余分流并应用' }).click();
 				await partial.waitFor({ state: 'detached' });
 				await page.waitForFunction(() => window.model.controls.partialReview === false);
-				await rowLine(account).filter({ hasText: /^↑:5\.00G,↓:37\.00G,总量:200\.00G,到期:2026-12-19$/ }).waitFor();
+				await rowLine(account).filter({ hasText: /^↑:5\.00G,↓:37\.00G,总量:200\.00G,到期:2030-12-19$/ }).waitFor();
 				assert.equal(await account.locator('.ow-sub-title .ow-num').textContent(), '4 个节点');
 				assert.equal(await account.getAttribute('data-kind'), 'platform');
 				// A provider's subscription keeps its own name and link, and leaves with its account.

@@ -33,7 +33,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 		group_count: 2,
 		rule_count: 1,
 		...(i === 0 ? { origin: 'https://platform.invalid', account: 'lin@example.com', updated_at: new Date(Date.now() - 120000).toISOString(), notices: [{code:'platform_routing_warnings', at:'1'}],
-			plan: { id: 1, planName: name, status: 'active', usable: true, total: 200 * 2 ** 30, upload: 5 * 2 ** 30, download: 37 * 2 ** 30, expireAt: '2026-12-19',
+			plan: { id: 1, planName: name, status: 'active', usable: true, total: 200 * 2 ** 30, upload: 5 * 2 ** 30, download: 37 * 2 ** 30, expireAt: '2030-12-19',
 				autoRenew: false, onlineDevices: 2, deviceLimit: 3, resetMode: 'purchase_day', nextResetAt: '2026-12-28' } } : {}),
 		// A link's host, without its credential.
 		...(i > 0 ? { host: 'fixture.invalid' } : {}),
