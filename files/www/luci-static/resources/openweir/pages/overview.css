@@ -254,6 +254,14 @@
 	background: var(--ow-frost-button);
 	box-shadow: inset 0 0 0 1px var(--ow-frost-button-ring);
 }
+.ow button.ow-map-action.ow-map-primary {
+	background: var(--ow-brand);
+	color: #fff;
+	box-shadow: none;
+}
+.ow button.ow-map-action.ow-map-primary:hover {
+	background: var(--ow-brand-hover);
+}
 .ow button.ow-map-action.ow-map-danger {
 	color: var(--ow-danger-text);
 }
