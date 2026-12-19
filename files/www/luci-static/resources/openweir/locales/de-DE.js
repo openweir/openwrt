@@ -1742,4 +1742,6 @@ export default {
 	"只作规则的目标，用来访问自己的设备": "Nur als Ziel von Regeln, um eigene Geräte zu erreichen",
 	"经由代理节点再出去": "Geht über einen Proxy-Knoten hinaus",
 	"复制规则": "Regel duplizieren",
+	"当前账号没有管理权限，无法导出完整的备份": "Dieses Konto hat keine Administratorrechte, daher kann keine vollständige Sicherung exportiert werden",
+	"当前账号没有管理权限": "Dieses Konto hat keine Administratorrechte",
 };

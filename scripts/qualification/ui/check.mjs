@@ -2286,6 +2286,44 @@ async function checkUnreadableList(browser, base) {
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
+async function checkReadOnly(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	const row = (name) => page.locator('.ow-kv').filter({ hasText: name });
+	const reload = async () => {
+		await page.waitForTimeout(3000);
+		await go(page, '活动');
+		await go(page, '设置');
+		await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+	};
+	try {
+		await page.goto(base + '/#settings');
+		await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+		await page.evaluate(() => { window.model.controls.readOnly = true; });
+		await reload();
+		await row('导出到文件').getByText('当前账号没有管理权限，无法导出完整的备份').waitFor();
+		for (const name of ['导出到文件', '从文件恢复'])
+			assert.equal(await row(name).getByRole('button').isDisabled(), true, name + ' needs admin rights');
+		await row('从文件恢复').scrollIntoViewIfNeeded();
+		await page.screenshot({ path: path.join(output, 'settings-read-only-1280.png') });
+		await page.evaluate(() => { window.model.controls.readOnly = false; });
+		await reload();
+		await row('导出到文件').getByRole('button', { disabled: false }).waitFor();
+		// A link the session may not read stops the export with the reason, not a half backup.
+		await page.evaluate(() => { window.model.controls.fail = { source_url: 'Access denied' }; });
+		await row('导出到文件').getByRole('button').click();
+		const dialog = page.getByRole('dialog', { name: '导出到文件' });
+		await dialog.getByRole('button', { name: '导出', exact: true }).click();
+		await dialog.locator('.ow-modal-status').filter({ hasText: '当前账号没有管理权限，无法导出完整的备份' }).waitFor();
+		await page.evaluate(() => { window.model.controls.fail = null; });
+		await dialog.getByRole('button', { name: '取消' }).click();
+		assert.deepEqual(errors, []);
+	} finally {
+		await page.evaluate(() => { window.model.controls.readOnly = false; window.model.controls.fail = null; }).catch(() => {});
+		await page.close();
+	}
+}
 async function checkBackup(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	const errors = [];
@@ -3111,8 +3149,9 @@ try {
 	await checkPlans(browser, base);
 	await checkCombine(browser, base);
 	await checkUnreadableList(browser, base);
+	await checkReadOnly(browser, base);
 	await checkBackup(browser, base);
-	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, exits, networks, several subscriptions together, sorting nodes by latency, 活动 and 设置 without the subscription list, backups and diagnostics passed');
+	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, exits, networks, several subscriptions together, sorting nodes by latency, 活动 and 设置 without the subscription list, a session without admin rights, backups and diagnostics passed');
 	await checkRealStates(browser, base);
 	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in seven router states: the home fits without scrolling, and no page shows null, undefined or NaN passed');
 } finally {

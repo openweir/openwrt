@@ -1742,4 +1742,6 @@ export default {
 	"只作规则的目标，用来访问自己的设备": "Solo como destino de reglas, para llegar a tus dispositivos",
 	"经由代理节点再出去": "Sale a través de un nodo proxy",
 	"复制规则": "Duplicar regla",
+	"当前账号没有管理权限，无法导出完整的备份": "Esta cuenta no tiene permisos de administración, así que no se puede exportar una copia completa",
+	"当前账号没有管理权限": "Esta cuenta no tiene permisos de administración",
 };

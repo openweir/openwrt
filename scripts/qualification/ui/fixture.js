@@ -359,6 +359,8 @@ export function fixture(empty = false, preparing = false, state = '') {
 					...(left > 0 ? { confirmation_seconds: left } : {}),
 					...(controls.problem ? { error: controls.problem } : {}),
 					...(controls.repair ? { repair: controls.repair } : {}),
+					// controls.readOnly: a LuCI session without admin rights, which the router does not show the overrides.
+					...(controls.readOnly ? { saved: { ...saved, policy: { ...saved.policy, override: undefined, overrides: undefined } }, overrides_hidden: true } : {}),
 					// The exit openweird looked up: through the proxy while it runs, else the router's own.
 					...(controls.exit !== null ? { exit: controls.exit || (phase() === 'running'
 						? { ip: '203.0.113.8', country: 'HK', via: 'proxy' }
@@ -438,6 +440,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 				controls.phase = null;
 				return job(r.action === 'rules' ? { repaired: true } : null);
 			case 'source_url': {
+				if (controls.readOnly) return { ok: false, error: 'Access denied' };
 				// A pasted source answers with its links.
 				const pasted = sources.find((x) => x.source === r.source && x.pasted);
 				return { ok: true, data: { url: pasted ? pasted.links || '' : 'https://fixture.invalid/current' } };

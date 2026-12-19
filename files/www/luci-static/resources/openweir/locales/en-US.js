@@ -1742,4 +1742,6 @@ export default {
 	"只作规则的目标，用来访问自己的设备": "Only a rule’s target, to reach your own devices",
 	"经由代理节点再出去": "Out through a proxy node",
 	"复制规则": "Duplicate rule",
+	"当前账号没有管理权限，无法导出完整的备份": "This account has no admin rights, so a complete backup can't be exported",
+	"当前账号没有管理权限": "This account has no admin rights",
 };

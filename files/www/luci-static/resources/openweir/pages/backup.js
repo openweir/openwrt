@@ -11,12 +11,22 @@ const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undef
 const legacy = (p) => !(p?.layout >= 2);
 const plansOf = (p) => (legacy(p) ? 1 + (p?.plans?.length || 0) : 1 + (p.plans || []).filter((x) => x.id !== 'default').length);
 
+const noAdmin = () => new Error(t('当前账号没有管理权限，无法导出完整的备份'));
+
 async function gather(ui) {
 	const [prefs, status] = await Promise.all([ui.rpc('network_preferences'), ui.rpc('status')]);
+	if (status.overrides_hidden) throw noAdmin();
+	const link = async (source) => {
+		try {
+			return (await sourceURL(ui, source)).url;
+		} catch (e) {
+			throw /^(Access|Permission) denied$/.test(e?.message) ? noAdmin() : e;
+		}
+	};
 	const subscriptions = [];
 	for (const s of (ui.sources || []).filter((x) => !x.revoked)) {
-		if (s.kind === 'external') subscriptions.push({ id: s.source, kind: 'external', name: s.name, url: (await sourceURL(ui, s.source)).url });
-		else if (s.kind === 'file' && s.pasted) subscriptions.push({ id: s.source, kind: 'file', pasted: true, name: s.name, links: (await sourceURL(ui, s.source)).url });
+		if (s.kind === 'external') subscriptions.push({ id: s.source, kind: 'external', name: s.name, url: await link(s.source) });
+		else if (s.kind === 'file' && s.pasted) subscriptions.push({ id: s.source, kind: 'file', pasted: true, name: s.name, links: await link(s.source) });
 	}
 	return {
 		format: FORMAT,
