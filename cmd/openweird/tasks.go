@@ -3,13 +3,23 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"github.com/openweir/openwrt/internal/router"
 	"os"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/openweir/openwrt/internal/router"
 )
 
-const taskFile = router.Root + "/private/tasks.json"
+type jobPaths struct {
+	journal, update, lock string
+}
+
+var daemonJobPaths = jobPaths{
+	journal: router.Root + "/private/tasks.json",
+	update:  router.RunDir + "/package-update",
+	lock:    "/var/lock/openweir-package-update",
+}
 
 type journal struct {
 	Schema int   `json:"schema_version"`
@@ -17,7 +27,7 @@ type journal struct {
 }
 
 func (s *app) loadJobs() error {
-	b, e := os.ReadFile(taskFile)
+	b, e := os.ReadFile(s.paths.journal)
 	if os.IsNotExist(e) {
 		return nil
 	}
@@ -28,15 +38,56 @@ func (s *app) loadJobs() error {
 	if json.Unmarshal(b, &saved) != nil || saved.Schema != 1 || len(saved.Tasks) > 128 {
 		return errors.New("unrecognized task journal; state retained")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
 	for _, j := range saved.Tasks {
 		if j.Stage == "running" {
-			j.Stage = "interrupted"
-			j.Error = "manager restarted before completion"
+			if j.Action == "plugin_update" && s.updateRunning() {
+				s.busy["plugin"] = true
+				s.activeJobs.Add(1)
+				go s.watchUpdate(j)
+			} else {
+				j.Stage = "interrupted"
+				j.Error = "manager restarted before completion"
+				if j.Action == "plugin_update" {
+					changed = true
+					s.recoverUpdate(&j)
+				}
+			}
 		}
 		s.jobs[j.ID] = j
 		s.order = append(s.order, j.ID)
 	}
+	if changed {
+		return s.saveJobs()
+	}
 	return nil
+}
+
+func (s *app) watchUpdate(j job) {
+	defer s.activeJobs.Done()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+			if s.updateRunning() {
+				continue
+			}
+			s.recoverUpdate(&j)
+			s.mu.Lock()
+			s.jobs[j.ID] = j
+			delete(s.busy, "plugin")
+			if err := s.saveJobs(); err != nil {
+				s.sys.Records().Log("task", "warn", "task_journal_write_failed")
+			}
+			s.mu.Unlock()
+			return
+		}
+	}
 }
 
 // Job bodies can contain credentials. Only task IDs, operation names and
@@ -56,7 +107,7 @@ func (s *app) saveJobs() error {
 	if e != nil {
 		return e
 	}
-	return router.Atomic(taskFile, b, 0600)
+	return router.Atomic(s.paths.journal, b, 0600)
 }
 func revisionTask(id uint64) map[string]any {
 	return map[string]any{"task": "intent-" + strconv.FormatUint(id, 10), "revision": id}
