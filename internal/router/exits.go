@@ -152,7 +152,7 @@ func addExits(policy Policy, proxies []obj, groups []obj, available, targets map
 			n.NetworkName = m.Network
 		}
 		secret := ReadMeshSecret(m.ID)
-		if m.Kind != exits.KindZeroTier && secret == "" {
+		if m.Kind == exits.KindEasyTier && secret == "" {
 			continue
 		}
 		if o := exits.MeshOutbound(n, secret, exits.MeshStateDir(m.ID)); o != nil {

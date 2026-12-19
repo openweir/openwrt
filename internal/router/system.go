@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -544,6 +545,16 @@ func (s *System) startMonitor(i Intent, n Network, key string) {
 	s.audit = audit
 	s.mu.Unlock()
 	go audit.run(stream)
+	client := control.Client{Secret: key}
+	if slices.ContainsFunc(i.Policy.Mesh, Mesh.On) {
+		go func() {
+			ctx, cancel := context.WithTimeout(stream, 5*time.Second)
+			defer cancel()
+			if err := client.StartMesh(ctx); err != nil && !errors.Is(err, control.ErrNoMeshControl) && stream.Err() == nil {
+				s.records.Log("core", "warn", "mesh_start_failed")
+			}
+		}()
+	}
 	if macs := policyMACs(i); len(macs) > 0 {
 		go s.watchDevices(stream, macs, n)
 	}
@@ -554,7 +565,6 @@ func (s *System) startMonitor(i Intent, n Network, key string) {
 	}
 	gen := s.records.Generation()
 	go func() {
-		client := control.Client{Secret: key}
 		for stream.Err() == nil {
 			observe, wait := s.records.Poller(gen)
 			_ = client.Connections(stream, wait, observe)

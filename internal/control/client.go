@@ -289,3 +289,45 @@ func (c Client) ProxyIDs(ctx context.Context, ids []string) (map[string]bool, er
 	}
 	return present, nil
 }
+
+type MeshStatus struct {
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	State       string   `json:"state"`
+	Error       string   `json:"error,omitempty"`
+	LoginURL    string   `json:"loginUrl,omitempty"`
+	NodeID      string   `json:"nodeId,omitempty"`
+	NetworkName string   `json:"networkName,omitempty"`
+	Addresses   []string `json:"addresses,omitempty"`
+	PeerCount   int      `json:"peerCount,omitempty"`
+}
+
+var ErrNoMeshControl = errors.New("mesh control unavailable")
+
+func (c Client) meshCall(ctx context.Context, method, path string, result any) error {
+	err := c.call(ctx, method, path, nil, result)
+	if err == statusError(http.StatusNotFound) {
+		return ErrNoMeshControl
+	}
+	return err
+}
+
+func (c Client) Mesh(ctx context.Context) ([]MeshStatus, error) {
+	var r struct{ Mesh []MeshStatus }
+	err := c.meshCall(ctx, "GET", "/mesh", &r)
+	return r.Mesh, err
+}
+
+func (c Client) StartMesh(ctx context.Context) error {
+	return c.meshCall(ctx, "POST", "/mesh/start", nil)
+}
+
+func (c Client) MeshLogin(ctx context.Context, name string) (string, error) {
+	name, err := segment(name)
+	if err != nil {
+		return "", err
+	}
+	var r struct{ URL string }
+	err = c.meshCall(ctx, "POST", "/mesh/"+name+"/login", &r)
+	return r.URL, err
+}

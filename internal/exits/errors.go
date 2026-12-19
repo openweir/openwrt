@@ -18,6 +18,7 @@ var (
 	ErrVPNGateList        = errors.New("vpngate_list_invalid")
 
 	ErrMeshKind          = errors.New("mesh_kind_unknown")
+	ErrMeshLogin         = errors.New("mesh_login_failed")
 	ErrMeshID            = errors.New("mesh_id_invalid")
 	ErrMeshName          = errors.New("mesh_name_invalid")
 	ErrMeshDialer        = errors.New("mesh_dialer_invalid")

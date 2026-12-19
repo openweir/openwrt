@@ -45,23 +45,28 @@ func TestExitsAndNetworksCompileAsRuleTargets(t *testing.T) {
 	}
 	c := planConfig(t, i, p, subscription.Routing{})
 	rules := strings.Join(toStrings(c["rules"]), "\n")
-	// The WARP exit has no device and the Tailscale network no key: their rules wait.
-	if !strings.Contains(rules, "gate.example,exit:vpngate") || !strings.Contains(rules, "10.147.0.0/16,mesh:office") || strings.Contains(rules, "exit:warp") || strings.Contains(rules, "mesh:home") {
+	// Only WARP waits for registration. Tailscale can sign in through the browser.
+	if !strings.Contains(rules, "gate.example,exit:vpngate") || !strings.Contains(rules, "10.147.0.0/16,mesh:office") || strings.Contains(rules, "exit:warp") || !strings.Contains(rules, "100.64.0.0/10,mesh:home") {
 		t.Fatal(rules)
 	}
 	gate := groupsOf(c)["exit:vpngate"]
 	if gate == nil || len(proxiesOf(gate)) == 0 || len(proxiesOf(gate)) > 2 {
 		t.Fatal(gate)
 	}
-	var office map[string]any
+	var office, home map[string]any
 	for _, v := range c["proxies"].([]any) {
 		x := v.(map[string]any)
 		if x["name"] == "mesh:office" {
 			office = x
+		} else if x["name"] == "mesh:home" {
+			home = x
 		}
 		if slices.Contains(proxiesOf(gate), x["name"].(string)) && x["dialer-proxy"] != proxyGroup {
 			t.Fatal("a VPN Gate server does not go through its group", x)
 		}
+	}
+	if _, keyed := home["auth-key"]; keyed || home["type"] != "tailscale" {
+		t.Fatal(home)
 	}
 	if office == nil || office["type"] != "zerotier" || office["state-dir"] != "mesh/office" {
 		t.Fatal(office)

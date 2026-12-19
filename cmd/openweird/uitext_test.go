@@ -93,6 +93,7 @@ var unshown = []string{
 	"network could not be restored",   // uninstall, on the command line
 	"conntrack netlink unavailable",   // errNoNetlink: the traffic count reads /proc instead
 	"truncated netlink message",       // a failed traffic count, read again a few seconds later
+	"mesh control unavailable",        // control.ErrNoMeshControl: an older core, whose networks show no live state
 	"expected serve, guard, uninstall, purge, notify-clock, notify-network, notify-source SOURCE or call METHOD",
 }
 
