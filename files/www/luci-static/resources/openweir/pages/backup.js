@@ -5,10 +5,22 @@ import { write, sourceURL, importSource, importLater, ids } from './sources.js';
 const FORMAT = 'openweir-backup';
 const VERSION = 1;
 const settingKeys = ['dns', 'dns_domestic', 'dns_foreign', 'region_bypass', 'fail_open', 'sort_by_latency', 'auto_update', 'update_hours', 'enabled'];
-const policyKeys = ['default_direct', 'auto_failover', 'record_connections', 'devices', 'plan_id', 'plans', 'layout', 'override', 'overrides'];
-const legacyKeys = ['routing', 'plan_name', 'rules', 'groups', 'hidden_regions', 'exits', 'mesh'];
+const policyKeys = ['default_direct', 'auto_failover', 'record_connections', 'devices', 'exits', 'mesh', 'plan_id', 'plans', 'layout', 'override', 'overrides'];
+const legacyKeys = ['routing', 'plan_name', 'rules', 'groups', 'hidden_regions'];
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
 const legacy = (p) => !(p?.layout >= 2);
+// Older releases kept the exits and networks in each plan: they join the router's own, the plan in use's first.
+function settled(p) {
+	const plans = p.plans || [];
+	const inUse = plans.find((x) => x.id === (p.plan_id || 'default')) || plans.find((x) => x.id === 'default');
+	const mesh = [...(p.mesh || [])], exits = { ...(p.exits || {}) };
+	for (const x of [inUse, ...plans.filter((x) => x !== inUse)].filter(Boolean)) {
+		for (const m of x.mesh || []) if (!mesh.some((n) => n.id === m.id)) mesh.push(m);
+		for (const k of ['warp', 'vpngate']) if (x.exits?.[k] && !exits[k]) exits[k] = x.exits[k];
+	}
+	return { ...p, mesh: mesh.length ? mesh : undefined, exits: Object.keys(exits).length ? exits : undefined,
+		plans: p.plans && plans.map((x) => Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'mesh' && k !== 'exits'))) };
+}
 const plansOf = (p) => (legacy(p) ? 1 + (p?.plans?.length || 0) : 1 + (p.plans || []).filter((x) => x.id !== 'default').length);
 
 const noAdmin = () => new Error(t('当前账号没有管理权限，无法导出完整的备份'));
@@ -53,9 +65,9 @@ export function backupDialog(ui) {
 	}, 'ow-primary');
 	const d = ui.dialog(t('导出到文件'), h('div', { class: 'ow-stack' },
 		h('div', { class: 'ow-list ow-backup-list' },
-			item(t('插件设置'), t('DNS、区域绕过、故障与恢复、设备的去向')),
+			item(t('插件设置'), t('DNS、区域绕过、故障与恢复、设备的去向、组网和链式出口')),
 			item(t('订阅'), t('{n} 份外部订阅，和服务商订阅的覆写', { n: links })),
-			item(t('我的方案'), t('{n} 套：规则、策略组、链式出口和组网', { n: plansOf(p) })),
+			item(t('我的方案'), t('{n} 套：规则和策略组', { n: plansOf(p) })),
 			item(t('覆写'), p.override ? t('全局覆写和 {n} 份订阅的覆写', { n: overrides }) : t('{n} 份订阅的覆写', { n: overrides }))),
 		h('p', { class: 'ow-hint' }, t('不含服务商的登录凭据、组网密钥和 WARP 账户；恢复后重新登录、重新填写。保存为 {file}', { file })),
 		ui.foot(ui.button(t('取消'), () => d.close()), go)));
@@ -147,7 +159,7 @@ async function apply(ui, backup, mode) {
 	const status = await ui.rpc('status');
 	const newer = Date.parse(backup.created_at) > (status.saved?.saved_at || 0);
 	const before = status.saved?.policy || {};
-	let theirs = backup.policy || {};
+	let theirs = settled(backup.policy || {});
 	if (legacy(theirs)) {
 		await ui.savePolicy(() => pick(theirs, [...policyKeys, ...legacyKeys]));
 		theirs = (await ui.rpc('status')).saved?.policy || {};
@@ -213,6 +225,12 @@ function mergePolicy(now, theirs, newer) {
 	const devices = new Map((now.devices || []).map((d) => [d.address, d]));
 	for (const d of theirs.devices || []) if (!devices.has(d.address) || newer) devices.set(d.address, d);
 	if (devices.size) out.devices = [...devices.values()];
+	const mesh = new Map((now.mesh || []).map((m) => [m.id, m]));
+	for (const m of theirs.mesh || []) if (!mesh.has(m.id) || newer) mesh.set(m.id, m);
+	if (mesh.size) out.mesh = [...mesh.values()];
+	const exits = { ...(now.exits || {}) };
+	for (const [k, x] of Object.entries(theirs.exits || {})) if (x && (!exits[k] || newer)) exits[k] = x;
+	if (Object.keys(exits).length) out.exits = exits;
 	if (theirs.override && (!now.override || newer)) out.override = theirs.override;
 	const overrides = { ...(now.overrides || {}) };
 	for (const [k, v] of Object.entries(theirs.overrides || {})) if (!overrides[k] || newer) overrides[k] = v;
