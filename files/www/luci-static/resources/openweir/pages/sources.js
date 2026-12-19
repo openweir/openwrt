@@ -602,7 +602,7 @@ export async function editSource(u, s) {
     fallback.checked = !!s.local_fallback;
     const controls = [];
     if (s.kind !== 'platform') controls.push(field(u, t('名称'), name));
-    if (s.kind === 'external') controls.push(field(u, t('订阅链接'), url));
+    if (s.kind === 'external') controls.push(field(u, t('订阅地址'), url));
     controls.push(u.h('label', { class: 'ow-check' }, fallback, t('可转换时允许使用本地分流')));
     const rollback = s.has_history && u.button(t('恢复上一份快照'), () => u.confirm(
         t('恢复上一份快照？'),
