@@ -1081,7 +1081,7 @@ const missing = () => {
 	return found;
 };
 async function checkRealStates(browser, base) {
-	const states = ['', 'noplan', 'unlimited', 'usageonly', 'external', 'noaccount', 'stopped'];
+	const states = ['', 'noplan', 'unlimited', 'usageonly', 'external', 'noaccount', 'stopped', 'unchosen'];
 	for (const theme of ['bootstrap', 'argon'])
 		for (const [width, height] of [[1280, 720], [1366, 768], [1440, 900], [1920, 1080]])
 			for (const state of states) {
@@ -2357,6 +2357,37 @@ async function checkReadOnly(browser, base) {
 		await page.close();
 	}
 }
+// The home without a subscription says so and offers 添加订阅; with subscriptions but none chosen it
+// says that instead and offers 选择订阅, which opens 订阅. Either way the router stays direct.
+async function checkHomeWithoutSubscription(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	try {
+		const direct = /^全屋流量直连 · \d+ 台局域网设备$/;
+		await page.goto(base + '/?empty#overview');
+		const setup = page.getByRole('dialog', { name: '启用全屋代理' });
+		await setup.waitFor();
+		await page.keyboard.press('Escape');
+		await setup.waitFor({ state: 'detached' });
+		await stateTitle(page, '还没有订阅').waitFor();
+		assert.match(await page.locator('.ow-map-line').innerText(), direct);
+		await page.locator('.ow-panel-title').getByText('还没有订阅', { exact: true }).waitFor();
+		await primaryAction(page, '添加订阅', 'home-empty-1280.png');
+		await page.screenshot({ path: path.join(output, 'home-empty-page-1280.png') });
+
+		await page.goto(base + '/?state=unchosen#overview');
+		await stateTitle(page, '还没选订阅').waitFor();
+		assert.match(await page.locator('.ow-map-line').innerText(), direct);
+		await page.locator('.ow-panel').getByText('选择订阅后可查看节点', { exact: true }).waitFor();
+		assert.equal(await page.locator('dialog[open]').count(), 0, 'with subscriptions the setup does not open');
+		await primaryAction(page, '选择订阅', 'home-unchosen-1280.png');
+		await page.screenshot({ path: path.join(output, 'home-unchosen-page-1280.png') });
+		await page.locator('.ow-map-action').click();
+		await rail(page).locator('a[aria-current="page"]').filter({ hasText: /^订阅/ }).waitFor();
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
 async function checkBackup(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	const errors = [];
@@ -3184,9 +3215,10 @@ try {
 	await checkUnreadableList(browser, base);
 	await checkReadOnly(browser, base);
 	await checkBackup(browser, base);
-	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, exits, networks, several subscriptions together, sorting nodes by latency, 活动 and 设置 without the subscription list, a session without admin rights, backups and diagnostics passed');
+	await checkHomeWithoutSubscription(browser, base);
+	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, exits, networks, several subscriptions together, sorting nodes by latency, 活动 and 设置 without the subscription list, a session without admin rights, backups and diagnostics, the home with no subscription and with none chosen passed');
 	await checkRealStates(browser, base);
-	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in seven router states: the home fits without scrolling, and no page shows null, undefined or NaN passed');
+	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in eight router states: the home fits without scrolling, and no page shows null, undefined or NaN passed');
 } finally {
 	await browser.close();
 	await new Promise((resolve) => server.close(resolve));

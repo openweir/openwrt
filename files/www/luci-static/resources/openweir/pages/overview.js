@@ -26,6 +26,7 @@ const looks = {
 	connecting: [t('连接中…'), 'info', 'info'],
 	off: [t('全屋未保护'), 'bad', 'bad'],
 	empty: [t('还没有订阅'), 'neutral', 'neutral'],
+	unchosen: [t('还没选订阅'), 'neutral', 'neutral'],
 	kernel: [t('还没有内核'), 'neutral', 'neutral'],
 	preparing: [t('正在准备内核'), 'info', 'neutral'],
 	releasing: [t('正在断开…'), 'neutral', 'neutral'],
@@ -102,7 +103,7 @@ export async function overview(ui) {
 		if (phase === 'release_failed') return 'release_failed';
 		if (look === 'connecting') return 'connecting';
 		if (look === 'on') return phase === 'fail_open' || phase === 'protected' ? phase : phase === 'direct' ? 'direct' : 'running';
-		if (!cat.primary) return 'empty';
+		if (!cat.primary) return ui.sources.some((s) => !s.revoked) ? 'unchosen' : 'empty';
 		if (!kernel.selected) return preparing || kernel.bootstrap?.stage === 'running' ? 'preparing' : 'kernel';
 		return 'off';
 	}
@@ -173,6 +174,7 @@ export async function overview(ui) {
 			case 'off':
 				return [dotted(t('本机 IP {ip}', { ip: ip('direct') }), exit?.via === 'direct' && (exit.city || region(exit.country)?.name), t('全屋流量直连'))];
 			case 'empty':
+			case 'unchosen':
 				return [dotted(t('全屋流量直连'), !devices.unavailable && t('{n} 台局域网设备', { n: devices.items.length }))];
 			case 'kernel':
 				return [t('连接前先下载内核')];
@@ -213,6 +215,7 @@ export async function overview(ui) {
 			preparing: [t('准备中…'), '', '', true],
 			off: [t('快速连接'), 'primary', 'power'],
 			empty: [t('添加订阅'), 'primary', 'plus'],
+			unchosen: [t('选择订阅'), 'primary', 'link'],
 			kernel: [t('下载内核并连接'), 'primary', 'download'],
 			mend: [t('查看日志'), '', ''],
 		}[now];
@@ -228,7 +231,7 @@ export async function overview(ui) {
 		const now = state();
 		if (now === 'releasing' || now === 'release_failed' || now === 'preparing') return;
 		if (now === 'mend') return ui.go('logs');
-		if (now === 'empty') return setup ? setup() : ui.go('subscriptions');
+		if (now === 'empty' || now === 'unchosen') return setup ? setup() : ui.go('subscriptions');
 		if (look === 'connecting' || look === 'on') {
 			const before = look;
 			look = 'disconnecting';
@@ -279,7 +282,7 @@ export async function overview(ui) {
 	const shown = () => {
 		const ownPlace = region(exit?.country);
 		const nodePlace = spotOf(nodeId);
-		const place = (look === 'off' || state() === 'empty' || state() === 'kernel' ? ownPlace : nodePlace || ownPlace) || null;
+		const place = (look === 'off' || ['empty', 'unchosen', 'kernel'].includes(state()) ? ownPlace : nodePlace || ownPlace) || null;
 		return place?.lon != null ? place : null;
 	};
 	const hongKong = { lon: 114.17, lat: 22.32 };
