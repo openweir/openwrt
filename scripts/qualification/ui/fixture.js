@@ -880,13 +880,15 @@ export function fixture(empty = false, preparing = false, state = '') {
 				else connections = [];
 				return { cleared: true };
 			// The router's chained exits and networks: WARP's device, VPN Gate's list, whether each network's
-			// key is kept and what the platform allows.
+			// key is kept and what the platform allows. controls.meshLive is what a core that reports its
+			// networks says of each, by ID; a network that is on and missing from it is connecting.
 			case 'exits':
 				return {
 					warp: controls.warp || { registered: false },
 					vpngate: controls.vpngate || { in_use: [], servers: 0 },
 					mesh: Object.fromEntries((saved.policy.mesh || []).map((m) => [m.id,
-						{ has_secret: !!controls.meshSecrets?.includes(m.id), ...(m.kind === 'zerotier' ? { node_id: '8f2a91c3d0' } : {}) }])),
+						{ has_secret: !!controls.meshSecrets?.includes(m.id), ...(m.kind === 'zerotier' ? { node_id: '8f2a91c3d0' } : {}),
+							...(controls.meshLive && m.enabled !== false ? { state: 'connecting', ...controls.meshLive[m.id] } : {}) }])),
 					platform: { tailscale: { supported: true }, zerotier: { supported: true }, easytier: controls.easytier || { supported: true } },
 				};
 			case 'exit_write':
@@ -896,6 +898,11 @@ export function fixture(empty = false, preparing = false, state = '') {
 					return job({ warp: controls.warp });
 				}
 				if (r.action === 'mesh_secret') controls.meshSecrets = [...(controls.meshSecrets || []), r.args.id];
+				if (r.action === 'mesh_login') {
+					const m = (saved.policy.mesh || []).find((x) => x.id === r.args.id);
+					if (!m || m.enabled === false || m.kind === 'easytier') throw Error('mesh_login_failed');
+					return { url: 'https://login.tailscale.invalid/a/' + m.id };
+				}
 				if (r.action === 'mesh_remove') {
 					if ((saved.policy.mesh || []).some((m) => m.id === r.args.id)) throw Error('network still in use');
 					controls.meshSecrets = (controls.meshSecrets || []).filter((id) => id !== r.args.id);

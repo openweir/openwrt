@@ -2353,6 +2353,123 @@ async function checkNetworks(browser, base) {
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
+// A core that reports its networks: each row and dialog follows it, as on the other clients. Online
+// shows the address and the devices, a ZeroTier node waiting for approval its ID to copy, a Tailscale
+// one waiting for its sign-in 登录…, which opens the page the core gives in a new tab.
+async function checkNetworkStates(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light', permissions: ['clipboard-read', 'clipboard-write'] });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await page.context().route('https://login.tailscale.invalid/**', (r) => r.fulfill({ contentType: 'text/html', body: '<title>Tailscale</title>' }));
+	const live = (states) => page.evaluate((x) => { window.model.controls.meshLive = x; }, states);
+	const row = (name) => page.locator('button.ow-kv-link').filter({ has: page.locator('.ow-label > span', { hasText: new RegExp('^' + name + '$') }) });
+	const value = (name, text) => row(name).locator('.ow-kv-value').filter({ hasText: new RegExp('^' + text + '$') });
+	const fact = (dialog, label) => dialog.locator('.ow-kv').filter({ has: page.locator('.ow-label', { hasText: new RegExp('^' + label + '$') }) }).locator('.ow-kv-value');
+	const open = async (name) => {
+		await row(name).click();
+		const dialog = page.getByRole('dialog', { name });
+		await dialog.getByRole('switch', { name: '启用' }).waitFor();
+		return dialog;
+	};
+	const shut = async (dialog) => {
+		await page.keyboard.press('Escape');
+		await dialog.waitFor({ state: 'detached' });
+	};
+	const shots = async (name, at) => {
+		for (const scheme of ['light', 'dark']) {
+			await page.emulateMedia({ colorScheme: scheme });
+			await at?.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+			await page.screenshot({ path: path.join(output, name + (scheme === 'dark' ? '-dark' : '') + '-1280.png') });
+		}
+		await page.emulateMedia({ colorScheme: 'light' });
+	};
+	try {
+		await page.goto(base + '/#settings');
+		await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+		await page.evaluate(() => {
+			const m = window.model;
+			m.saved.policy.mesh = [{ id: 'mts', name: 'Tailscale', kind: 'tailscale', hostname: 'openwrt' },
+				{ id: 'mzt', name: 'ZeroTier', kind: 'zerotier', network: '8056c2e21c000001' },
+				{ id: 'met', name: 'EasyTier', kind: 'easytier', hostname: 'openwrt', network: 'home', peers: ['tcp://public.easytier.top:11010'] }];
+			m.controls.meshSecrets = ['met'];
+		});
+		await live({ mts: { state: 'online', address: '100.101.12.4/32', devices: 4 }, mzt: { state: 'waiting', address: '8f2a91c3d0' } });
+		await go(page, '首页');
+		await go(page, '设置');
+		const meshGroup = page.getByRole('region', { name: '组网' });
+		await value('EasyTier', '正在连接').waitFor();
+		assert.deepEqual(await meshGroup.locator('.ow-kv-value').allTextContents(), ['在线', '等待授权', '正在连接']);
+		assert.deepEqual(await meshGroup.locator('.ow-kv-value .ow-dot').evaluateAll((els) => els.map((el) => el.className.replace('ow-dot ', ''))), ['good', 'warn', 'info']);
+		await shots('settings-networks-live', meshGroup);
+		// Online: where it is and how many devices it sees.
+		const tailscale = await open('Tailscale');
+		assert.equal(await fact(tailscale, '状态').textContent(), '在线');
+		assert.equal(await fact(tailscale, '地址').textContent(), '100.101.12.4/32');
+		assert.equal(await fact(tailscale, '设备').textContent(), '4 台');
+		assert.equal(await tailscale.getByRole('button', { name: '登录…' }).count(), 0);
+		assert.equal(await tailscale.locator('.ow-hint:not([hidden])').count(), 0);
+		await shots('network-tailscale-online');
+		await shut(tailscale);
+		// ZeroTier waiting for the network's admin: its node ID to copy, and what it waits for.
+		const zerotier = await open('ZeroTier');
+		assert.equal(await fact(zerotier, '状态').textContent(), '等待授权');
+		await fact(zerotier, '本机节点 ID').getByText('8f2a91c3d0', { exact: true }).waitFor();
+		await zerotier.getByText('在 ZeroTier 的管理页里授权这台设备后连上。', { exact: true }).waitFor();
+		assert.equal(await fact(zerotier, '地址').count(), 0, 'no address before it joins');
+		await shots('network-zerotier-waiting');
+		await fact(zerotier, '本机节点 ID').getByRole('button', { name: '复制' }).click();
+		const copied = page.locator('.ow-toast').filter({ hasText: '已复制本机 ID，请网络管理员授权这台设备' });
+		await copied.waitFor();
+		assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '8f2a91c3d0');
+		await copied.waitFor({ state: 'detached' });
+		await shut(zerotier);
+		// EasyTier while the core starts it.
+		const easytier = await open('EasyTier');
+		assert.equal(await fact(easytier, '状态').textContent(), '正在连接');
+		await shots('network-easytier-connecting');
+		await shut(easytier);
+		// Tailscale without a key waits for its sign-in: 登录… opens the core's page, without a way back.
+		await live({ mts: { state: 'waiting' }, mzt: { state: 'waiting', address: '8f2a91c3d0' } });
+		const signing = await open('Tailscale');
+		assert.equal(await fact(signing, '状态').innerText(), '登录…\n等待登录');
+		await signing.getByText('在浏览器里登录 Tailscale 后连上。', { exact: true }).waitFor();
+		await shots('network-tailscale-signin');
+		const [tab] = await Promise.all([page.waitForEvent('popup'), signing.getByRole('button', { name: '登录…' }).click()]);
+		await page.locator('.ow-toast').filter({ hasText: '已在浏览器里打开登录页，登录后连上' }).waitFor();
+		await tab.waitForURL('https://login.tailscale.invalid/a/mts');
+		assert.equal(await tab.evaluate(() => window.opener), null, 'the page cannot reach back');
+		await tab.close();
+		assert.ok((await page.evaluate(() => window.model.controls.exitWrites)).includes('mesh_login'));
+		// Signed in, the dialog and the row follow the core on their own.
+		await live({ mts: { state: 'online', address: '100.101.12.4/32', devices: 1 }, mzt: { state: 'online', address: '8f2a91c3d0' }, met: { state: 'online', address: '10.144.0.2/32' } });
+		await fact(signing, '状态').filter({ hasText: /^在线$/ }).waitFor({ timeout: 8000 });
+		assert.equal(await fact(signing, '设备').textContent(), '1 台');
+		assert.equal(await signing.locator('.ow-hint:not([hidden])').count(), 0);
+		await shut(signing);
+		await value('ZeroTier', '在线').waitFor({ timeout: 8000 });
+		await value('EasyTier', '在线').waitFor({ timeout: 8000 });
+		// Off is off whatever the core said last.
+		const off = await open('EasyTier');
+		await off.getByRole('switch', { name: '启用' }).click();
+		await fact(off, '状态').filter({ hasText: /^已停用$/ }).waitFor();
+		assert.equal(await fact(off, '地址').count(), 0);
+		await shut(off);
+		// The form offers a browser sign-in in place of a key.
+		await page.evaluate(() => { window.model.saved.policy.mesh = window.model.saved.policy.mesh.filter((m) => m.kind !== 'tailscale'); });
+		await go(page, '首页');
+		await go(page, '设置');
+		const form = await open('Tailscale');
+		await form.getByRole('combobox', { name: '登录方式' }).selectOption('browser');
+		assert.equal(await form.getByLabel('授权密钥').isVisible(), false);
+		await form.getByRole('switch', { name: '启用' }).click();
+		await form.getByRole('button', { name: '删除网络' }).waitFor();
+		assert.equal((await page.evaluate(() => window.model.controls.exitWrites)).filter((x) => x === 'mesh_secret').length, 0, 'no key to keep');
+		await fact(form, '状态').filter({ hasText: /^正在连接$/ }).waitFor();
+		await shut(form);
+		assert.doesNotMatch(await page.locator('.ow-settings').innerText(), /undefined|null|NaN/);
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
 // 订阅 › 同时使用多个订阅: on, a tap on a subscription adds it to the ones in use or takes it out, each
 // in use checked; one always stays; off, only the first stays in use. 节点按延迟排序 beside it saves on
 // its own.
@@ -3311,11 +3428,12 @@ try {
 	await checkActivity(browser, base);
 	await checkPlans(browser, base);
 	await checkNetworks(browser, base);
+	await checkNetworkStates(browser, base);
 	await checkCombine(browser, base);
 	await checkUnreadableList(browser, base);
 	await checkReadOnly(browser, base);
 	await checkBackup(browser, base);
-	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, networks and exits on 设置 with boxless inputs, several subscriptions together, sorting nodes by latency, 活动 and 设置 without the subscription list, a session without admin rights, backups and diagnostics passed');
+	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, networks and exits on 设置 with boxless inputs, the networks\' live states and Tailscale sign-in, several subscriptions together, sorting nodes by latency, 活动 and 设置 without the subscription list, a session without admin rights, backups and diagnostics passed');
 	await checkRealStates(browser, base);
 	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in seven router states: the home fits without scrolling, and no page shows null, undefined or NaN passed');
 } finally {
