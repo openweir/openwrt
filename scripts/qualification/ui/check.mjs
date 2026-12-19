@@ -234,12 +234,14 @@ async function checkKernelPreparation(browser, base, viewport) {
 		await page.clock.runFor(4000);
 		await page.getByRole('button', { name: '使用 v0.1.5' }).click();
 		await kernelRow(page).getByText('当前 v0.1.5', { exact: true }).waitFor();
-		// Without a kernel and without a download, the page asks the router at most every 30 seconds.
+		// Without a kernel and without a download, the page asks the router at most every 30 seconds;
+		// on the home page an idle router offers 下载内核并连接.
 		await page.evaluate(() => {
 			const kernel = window.model.kernel;
 			kernel.selected = '';
 			delete kernel.staged;
 			delete kernel.bootstrap;
+			window.model.saved.enabled = false;
 		});
 		await go(page, '首页');
 		await go(page, '设置');
@@ -1961,6 +1963,20 @@ async function checkSubscriptions(browser, base) {
 		assert.ok(await gone.isVisible(), 'the undo stays for five seconds');
 		await gone.waitFor({ state: 'detached', timeout: 3000 });
 		await nodeCount(0);
+		// Each choice offers its list: VLESS's 流控 is none or Vision; UDP 封装 is XUDP, the core's
+		// default, or packetaddr.
+		await go(page, '订阅');
+		await addWay(page, 'VLESS');
+		await node.getByRole('heading', { name: '添加 VLESS 节点', level: 1 }).waitFor();
+		const choice = (label) => node.locator('label.ow-field').filter({ has: page.getByText(label, { exact: true }) }).locator('select');
+		await choice('流控').waitFor();
+		assert.deepEqual(await choice('流控').locator('option').allTextContents(), ['默认', 'xtls-rprx-vision']);
+		assert.deepEqual(await choice('UDP 封装').locator('option').allTextContents(), ['xudp', 'packetaddr']);
+		await choice('流控').selectOption('xtls-rprx-vision');
+		await choice('UDP 封装').selectOption('packetaddr');
+		assert.deepEqual([await choice('流控').inputValue(), await choice('UDP 封装').inputValue()], ['xtls-rprx-vision', 'packetaddr']);
+		await page.screenshot({ path: path.join(output, 'vless-form-1280.png') });
+		await node.locator('section[aria-label="高级"]').screenshot({ path: path.join(output, 'vless-advanced-1280.png') });
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
