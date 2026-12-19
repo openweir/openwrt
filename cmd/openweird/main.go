@@ -73,6 +73,7 @@ type job struct {
 	Error  string          `json:"error,omitempty"`
 }
 type app struct {
+	paths           jobPaths
 	edits           sync.Mutex
 	sequence        uint64
 	mutation        sync.Mutex
@@ -135,7 +136,7 @@ func serve(ctx context.Context) error {
 	m := router.New(router.Disk{Path: router.Root + "/private/intent.json"}, sys, router.DefaultTiming)
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	defer stopJobs()
-	s := &app{clockEvents: make(chan struct{}, 1), m: m, sys: sys, usage: router.NewUsage(), ctx: jobsCtx, stopJobs: stopJobs, busy: map[string]bool{}, jobs: map[string]job{}, exits: exitCache{lookup: lookupExit}}
+	s := &app{paths: daemonJobPaths, clockEvents: make(chan struct{}, 1), m: m, sys: sys, usage: router.NewUsage(), ctx: jobsCtx, stopJobs: stopJobs, busy: map[string]bool{}, jobs: map[string]job{}, exits: exitCache{lookup: lookupExit}}
 	s.sizes.open(router.Root + "/private/rule_sets.json")
 	if err := s.tests.open(router.Root+"/private/latencies.json", router.Sources()); err != nil {
 		sys.Records().Log("subscription", "warn", "node probe failed")
@@ -550,24 +551,18 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 	case "repair":
 		return s.repair(s.m.Status(), r.Action)
 	case "plugin_check", "plugin_update":
-		action := "check"
 		if method == "plugin_update" {
-			action = "apply"
+			return s.runJob("plugin", method, s.applyUpdate)
 		}
 		return s.runJob("plugin", method, func(ctx context.Context) (json.RawMessage, error) {
-			cmd := exec.CommandContext(ctx, "/usr/libexec/openweir/package-update", action)
+			cmd := exec.CommandContext(ctx, "/usr/libexec/openweir/package-update", "check")
 			out, e := cmd.Output()
 			if e != nil {
 				var exit *exec.ExitError
 				if errors.As(e, &exit) {
-					// The updater ends with one of its own fixed reasons; package-manager output
-					// before it stays private.
-					lines := strings.Split(strings.TrimSpace(string(exit.Stderr)), "\n")
-					if last := strings.TrimSpace(lines[len(lines)-1]); updaterReasons[last] {
-						return nil, errors.New(last)
-					}
+					return updateOutcome(out, exit.Stderr, e)
 				}
-				return nil, errors.New("verified plugin update failed")
+				return nil, errUpdateFailed
 			}
 			if json.Valid(out) {
 				return out, nil
@@ -725,6 +720,14 @@ func (s *app) runJob(lane, action string, fn func(context.Context) (json.RawMess
 	if lane == "" {
 		lane = id
 	}
+	if action == "plugin_update" {
+		for _, name := range []string{"/out", "/err"} {
+			if e := os.Remove(s.paths.update + name); e != nil && !os.IsNotExist(e) {
+				s.mu.Unlock()
+				return nil, e
+			}
+		}
+	}
 	s.busy[lane] = true
 	j := job{ID: id, Stage: "running", Action: action}
 	s.jobs[id] = j
@@ -749,9 +752,16 @@ func (s *app) runJob(lane, action string, fn func(context.Context) (json.RawMess
 	s.mu.Unlock()
 	go func() {
 		defer s.activeJobs.Done()
-		c, end := context.WithTimeout(s.ctx, 10*time.Minute)
-		defer end()
+		c := s.ctx
+		if action != "plugin_update" {
+			var end context.CancelFunc
+			c, end = context.WithTimeout(c, 10*time.Minute)
+			defer end()
+		}
 		out, e := fn(c)
+		if action == "plugin_update" && c.Err() != nil {
+			return
+		}
 		j.Stage = "done"
 		if len(out) <= 64<<10 {
 			j.Result = out

@@ -570,9 +570,19 @@ export function mount(root, invoke) {
 		if (!accepted.task || accepted.task.startsWith('intent-')) return accepted;
 		const id = accepted.task;
 		track([...new Set([...pending(), id])]);
+		let failedSince;
 		for (let pause = 250; !disconnected; pause = Math.min(1600, pause + 150)) {
 			await delay(pause);
-			const info = await rpc('task', { task: id });
+			let info;
+			try {
+				info = await rpc('task', { task: id });
+				failedSince = undefined;
+			} catch (e) {
+				if (!transient(e) || disconnected) throw e;
+				failedSince ??= Date.now();
+				if (Date.now() - failedSince >= 120000) throw e;
+				continue;
+			}
 			if (info.stage === 'running') continue;
 			track(pending().filter((x) => x !== id));
 			if (info.stage !== 'done') {
