@@ -496,7 +496,6 @@ export async function records(ui) {
 				h('div', { class: 'ow-rule-preview' }, h('small', {}, t('规则预览')), preview),
 				add,
 				line,
-				h('p', { class: 'ow-hint' }, t('加在正在用的方案最前面，立即生效；之后在规则页调整顺序或删除')),
 			),
 		);
 		drawPreview();

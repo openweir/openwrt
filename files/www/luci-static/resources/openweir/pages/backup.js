@@ -107,7 +107,7 @@ export function restoreDialog(ui) {
 				? ['OpenWrt', datetime(backup.created_at).slice(0, 16), t('{n} 份订阅、{plans} 套方案', { n: (backup.subscriptions || []).length, plans: plansOf(backup.policy) })].join(' · ')
 				: bytes(file.size))), pickFile)
 			: (() => {
-				const drop = h('button', { type: 'button', class: 'ow-drop' }, icon('upload', 20), h('strong', {}, t('选择备份文件')), h('small', {}, t('openweir-backup 开头的 JSON 文件')));
+				const drop = h('button', { type: 'button', class: 'ow-drop' }, icon('upload', 20), h('strong', {}, t('选择备份文件')));
 				drop.addEventListener('click', () => input.click());
 				return drop;
 			})();

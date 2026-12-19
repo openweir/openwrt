@@ -51,19 +51,10 @@ export async function installLatest(ui, updates, mode = ui.memory?.kernelMode ||
 
 export function kernelStorage(ui, status, updates, segment) {
 	const note = h('small', { role: 'status' });
-	const describe = (mode) => {
-		note.textContent = mode === 'tmp'
-			? t('内存：不占闪存，重启后重新下载')
-			: t('闪存：重启保留，可回退上一版');
-		delete note.dataset.tone;
-	};
 	const shown = status.selected ? storageOf(status) : ui.memory.kernelMode || storageOf(status);
-	describe(shown);
 	const control = segment(ui, t('内核存储位置'), storageModes, shown, async (mode) => {
 		if (!status.selected) {
 			ui.memory.kernelMode = mode;
-			describe(mode);
-			note.textContent = t('{storage}；下载内核时生效', { storage: note.textContent });
 			return;
 		}
 		note.textContent = t('正在切换…');
@@ -71,7 +62,7 @@ export function kernelStorage(ui, status, updates, segment) {
 		try {
 			await ui.run('kernel_write', { action: 'install-json', args: { tag: status.selected, mode } });
 			status = await refresh(ui, updates);
-			describe(storageOf(status));
+			note.textContent = '';
 		} catch (error) {
 			note.textContent = diagnosticMessage(error.message);
 			note.dataset.tone = 'error';

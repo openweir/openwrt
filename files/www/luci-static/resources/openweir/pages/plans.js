@@ -150,8 +150,7 @@ export function nameDialog(u, v, mode) {
 	});
 	const fields = [field(t('名称'), input), h('div', { class: 'ow-field' }, h('span', {}, t('图标')), icons)];
 	if (mode === 'new') fields.push(h('div', { class: 'ow-field' }, h('span', {}, t('基于')),
-		segment(u, t('基于'), [['default', t('默认')], ['blank', t('空白方案')]], base, (x) => { base = x; input.placeholder = unnamed(); }, { full: true }),
-		h('small', {}, t('空白方案只有 Proxy、Auto 和按地区自动生成的组'))));
+		segment(u, t('基于'), [['default', t('默认')], ['blank', t('空白方案')]], base, (x) => { base = x; input.placeholder = unnamed(); }, { full: true })));
 	if (mode !== 'rename') fields.push(h('label', { class: 'ow-check' }, use, t('创建后改用这套方案')));
 	const save = u.button(mode === 'rename' ? t('重命名') : mode === 'duplicate' ? t('复制') : t('创建'), async (e) => {
 		e?.preventDefault?.();
@@ -194,7 +193,6 @@ function removePlan(u, v) {
 
 const kinds = [['selector', t('手选')], ['urltest', t('自动测速')], ['fallback', t('故障转移')], ['loadbalance', t('负载均衡')]];
 export const kindNames = Object.fromEntries(kinds);
-const kindHint = { selector: t('在首页的节点里手动选'), urltest: t('定时测速，用延迟最低的'), fallback: t('按顺序用第一个可用的'), loadbalance: t('把连接分到多个成员') };
 const intervals = [['60', t('每 1 分钟')], ['300', t('每 5 分钟')], ['600', t('每 10 分钟')], ['1800', t('每 30 分钟')]];
 const base = [PROXY, AUTO];
 function membersLine(v, g) {
@@ -359,7 +357,7 @@ export function groupsTab(u, v, live = null) {
 			listOf(t('服务'), services)),
 		h('div', { class: 'ow-stack' },
 			h('section', { class: 'ow-group-section', 'aria-label': t('地区') },
-				h('div', { class: 'ow-group-section-head' }, h('strong', {}, t('地区')), h('small', {}, t('按节点名称自动生成'))),
+				h('div', { class: 'ow-group-section-head' }, h('strong', {}, t('地区'))),
 				regionRows.length ? h('div', { class: 'ow-card ow-group-card' }, ...regionRows) : h('p', { class: 'ow-muted' }, t('节点名称里没有认得出的地区')))));
 }
 // The router's networks, and the exits that are on, are ways out of every plan.
@@ -381,7 +379,6 @@ export async function groupDialog(u, v, id = '') {
 	const speeds = await latencies;
 	const title = h('input', { required: true, maxlength: 128, placeholder: t('例如 游戏加速') }),
 		kind = select(t('类型'), kinds, g?.kind || 'selector', () => counted()),
-		hint = h('small', {}),
 		url = h('input', { type: 'url', class: 'ow-mono', maxlength: 256, placeholder: 'https://www.gstatic.com/generate_204', value: g?.options?.url || '' }),
 		interval = select(t('测速间隔'), intervals, String(g?.options?.interval || 300)),
 		probe = h('div', { class: 'ow-field-pair' }, field(t('测试地址'), url), field(t('测速间隔'), interval)),
@@ -448,7 +445,6 @@ export async function groupDialog(u, v, id = '') {
 	let matchers = null;
 	function counted() {
 		const n = choices.filter((c) => c.checked).length;
-		hint.textContent = kindHint[kind.value];
 		probe.hidden = kind.value === 'selector';
 		count.textContent = n ? t('已选 {n} 个', { n }) : '';
 		blocks.forEach((r, i) => (heads[i].lastChild.textContent = t('已选 {picked} / {total}', { picked: r.rows.filter((c) => c.checked).length, total: r.rows.length })));
@@ -522,8 +518,8 @@ export async function groupDialog(u, v, id = '') {
 	}, 'ow-primary');
 	const body = h('div', { class: 'ow-stack' },
 		h('div', { class: 'ow-field-pair' }, field(t('名称'), title), field(t('类型'), kind)),
-		hint, probe,
-		h('div', { class: 'ow-field' }, h('span', {}, t('其他成员')), otherList, h('small', {}, t('按勾选的顺序排在节点前面；手动选择的组默认用第一项'))),
+		probe,
+		h('div', { class: 'ow-field' }, h('span', {}, t('其他成员')), otherList),
 		h('label', { class: 'ow-check' }, everyNode, t('包含所有节点')),
 		h('div', { class: 'ow-field-pair' }, field(t('按名称匹配（可选）'), filter), field(t('排除（可选）'), exclude)),
 		filterHint,
