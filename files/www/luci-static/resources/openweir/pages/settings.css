@@ -369,3 +369,25 @@
 	border-radius: 8px;
 	font-size: 12px;
 }
+.ow .ow-switch-row {
+	justify-content: space-between;
+}
+.ow .ow-server-list {
+	gap: 0;
+	padding: 0 12px;
+	border-radius: 10px;
+	box-shadow: inset 0 0 0 1px var(--ow-line);
+}
+.ow .ow-server {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 44px;
+	border-top: 1px solid var(--ow-hair);
+}
+.ow .ow-server:first-child {
+	border-top: 0;
+}
+.ow .ow-server > .ow-mono {
+	flex: 1;
+}

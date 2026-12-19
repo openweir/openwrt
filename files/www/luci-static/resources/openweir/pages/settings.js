@@ -2,6 +2,7 @@ import { h, icon, kv, segment, day, say, hush, diagnosticMessage } from '../dom.
 import { kernelStorage, kernelSummary, kernelVersion, watchKernel } from './versions.js';
 import { backupDialog, restoreDialog, exportDiagnostics } from './backup.js';
 import { autoUpdate } from './sources.js';
+import { networkRows, exitRows } from './networks.js';
 import { firewallName, firewallDetails, environmentNeeds, environmentRows, environmentReady } from './environment.js';
 import { t, tc } from '../i18n.js';
 
@@ -25,10 +26,11 @@ const onward = (ui, text, fn) => {
 export async function settings(ui) {
 	const intent = ui.status.intent,
 		running = ui.status.phase === 'running';
-	const [prefs, env, kernel] = await Promise.all([
+	const [prefs, env, kernel, exits] = await Promise.all([
 		ui.rpc('network_preferences'),
 		ui.rpc('environment').catch(() => null),
 		ui.kernelStatus(),
+		ui.rpc('exits').catch(() => null),
 	]);
 	const kernelUpdates = new EventTarget();
 	watchKernel(ui, kernel, kernelUpdates);
@@ -84,6 +86,8 @@ export async function settings(ui) {
 		kv(t('大陆域名与 IP 列表'), t('每周自动更新'),
 			h('span', { class: 'ow-kv-value ow-num' }, ui.status.china_lists ? t('更新于 {date}', { date: day(ui.status.china_lists) }) : t('插件内置版本'))),
 	);
+	const meshGroup = group(t('组网'), ...networkRows(ui, exits));
+	const exitGroup = group(t('链式出口'), ...exitRows(ui, exits));
 	const restore = ui.button(t('恢复默认…'), () => ui.confirm(
 		t('恢复默认设置？'),
 		t('DNS、区域绕过、故障回退和节点自动切换恢复默认，代理重启一次，约 5 秒；改过的这些设置无法找回。订阅、规则和设备设置不变。'),
@@ -114,7 +118,7 @@ export async function settings(ui) {
 		lined(kv(t('恢复默认设置'), t('DNS、区域绕过、故障回退和自动切换恢复默认，代理重启一次；订阅、规则和设备设置不变'), restore), 'repair'));
 	return h('div', { class: 'ow-stack ow-settings-page' },
 		h('div', { class: 'ow-page-head' }, h('div', { class: 'ow-page-title' }, h('h1', {}, t('设置')))),
-		h('div', { class: 'ow-settings' }, proxyGroup, latencyGroup, dnsGroup, checkGroup(ui, env, kernel, prefs), faultGroup, updateGroup, restoreGroup));
+		h('div', { class: 'ow-settings' }, proxyGroup, latencyGroup, updateGroup, dnsGroup, meshGroup, exitGroup, faultGroup, checkGroup(ui, env, kernel, prefs), restoreGroup));
 }
 const sites = [['baidu', t('百度')], ['google', 'Google'], ['youtube', 'YouTube'], ['github', 'GitHub']];
 function checkGroup(ui, firstEnv, kernel, prefs) {
