@@ -47,7 +47,7 @@ type LocalGroup struct {
 }
 
 // Plan is a routing plan (分流方案): its groups, its rules in order and the default route, and the
-// regions, chained exits and networks it routes by.
+// regions it hides.
 type Plan struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
@@ -61,8 +61,6 @@ type Plan struct {
 	Rules    []CustomRule `json:"rules,omitempty"`
 	Final    string       `json:"final,omitempty"`
 	Hidden   []string     `json:"hidden_regions,omitempty"`
-	Exits    *Exits       `json:"exits,omitempty"`
-	Mesh     []Mesh       `json:"mesh,omitempty"`
 }
 
 func (p Plan) followsTemplate() bool { return p.ID == DefaultPlan && !p.Edited }

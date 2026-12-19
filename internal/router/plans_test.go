@@ -1,6 +1,7 @@
 package router
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -247,11 +248,11 @@ func TestPlansAreChecked(t *testing.T) {
 		"option": plan(func(x *Plan) {
 			x.Groups = []LocalGroup{{ID: "local:a", Name: "A", Options: map[string]any{"dialer-proxy": "x"}}}
 		}),
-		"mesh": plan(func(x *Plan) { x.Mesh = []Mesh{{ID: "home", Name: "Home", Kind: "wireguard"}} }),
-		"control": plan(func(x *Plan) {
+		"mesh": func(x *Policy) { x.Mesh = []Mesh{{ID: "home", Name: "Home", Kind: "wireguard"}} },
+		"control": func(x *Policy) {
 			x.Mesh = []Mesh{{ID: "home", Name: "Home", Kind: "tailscale", ControlURL: "http://hs.example"}}
-		}),
-		"exit":     plan(func(x *Plan) { x.Exits = &Exits{VPNGate: &VPNGateExit{Count: 11}} }),
+		},
+		"exit":     func(x *Policy) { x.Exits = &Exits{VPNGate: &VPNGateExit{Count: 11}} },
 		"override": func(p *Policy) { p.Override = strings.Repeat("a", 65<<10) },
 		"region":   plan(func(x *Plan) { x.Hidden = []string{"hk"} }),
 	}
@@ -264,10 +265,10 @@ func TestPlansAreChecked(t *testing.T) {
 	}
 	good := base
 	good.PlanID = "games"
+	good.Mesh = []Mesh{{ID: "home", Name: "家里", Kind: "tailscale", Hostname: "openwrt", ControlURL: "https://hs.example"}}
+	good.Exits = &Exits{WARP: &WARPExit{Enabled: true, Via: "local:pick", Protocol: "masque"}, VPNGate: &VPNGateExit{Countries: []string{"JP", "KR"}, Count: 3, Mode: "site"}}
 	good.Plans = []Plan{{ID: "games", Name: "游戏", Final: "local:pick",
 		Groups: []LocalGroup{{ID: "local:pick", Name: "Pick", All: true, Others: []string{regionAll}, Options: map[string]any{"interval": 300.0, "lazy": true}}},
-		Mesh:   []Mesh{{ID: "home", Name: "家里", Kind: "tailscale", Hostname: "openwrt", ControlURL: "https://hs.example"}},
-		Exits:  &Exits{WARP: &WARPExit{Enabled: true, Via: "local:pick", Protocol: "masque"}, VPNGate: &VPNGateExit{Countries: []string{"JP", "KR"}, Count: 3, Mode: "site"}},
 		Rules: []CustomRule{{ID: "w", Rule: subscription.Rule{Match: obj{"domain": "a.example"}, Target: "exit:warp"}},
 			{ID: "s", Rule: subscription.Rule{Match: obj{"clash": "RULE-SET,AdBlock (IP)", "no_resolve": true}, RuleSet: "AdBlock (IP)", Target: "@reject"}}}}}
 	if e := ValidatePolicy(good); e != nil {
@@ -279,7 +280,8 @@ const legacyIntent = `{"schema_version":1,"revision":4,"mode":"smart","source":"
 "rules":[{"id":"r","match":{"domain":"a.example"},"target":"@direct"},{"id":"t1","match":{"domain":"b.example"},"target":"group:%s"}],
 "groups":[{"id":"local:mine","name":"Mine","members":[],"others":["group:%s","@direct"]}],
 "devices":[{"address":"192.168.1.9/32","target":"group:%s"}],
-"plans":[{"id":"bare","name":"空"}]},
+"exits":{"warp":{"via":"group:missing"}},"mesh":[{"id":"home","kind":"tailscale","name":"Home","via":"group:missing"}],
+"plans":[{"id":"bare","name":"空","exits":{"vpngate":{"via":"group:missing"}}}]},
 "choices":{"alpha":{"local:mine":"@direct","group:%s":"%s","@global":"%s"}}}`
 
 // An older release's plans move into plans that hold the routing whole: laid over the template,
@@ -298,6 +300,9 @@ func TestOlderPlansMoveIntoWholePlans(t *testing.T) {
 	v = upgradeIntent(v, profiles{p.Source: p}, r)
 	if e := ValidatePolicy(v.Policy); e != nil || v.Policy.Layout != planLayout || !v.Policy.Upgraded || v.Policy.PlanID != "daily" || len(v.Policy.Plans) != 2 {
 		t.Fatal(e, v.Policy.PlanID, len(v.Policy.Plans))
+	}
+	if x := v.Policy.Exits; x == nil || x.WARP == nil || x.WARP.Via != proxyGroup || x.VPNGate == nil || x.VPNGate.Via != proxyGroup || len(v.Policy.Mesh) != 1 || v.Policy.Mesh[0].Via != proxyGroup {
+		t.Fatal(x, v.Policy.Mesh)
 	}
 	daily, bare := v.Policy.Plans[0], v.Policy.Plans[1]
 	if daily.Name != "日常" || !daily.Edited || daily.Template != r.Version || daily.Final != groupID("Others") || daily.Rules[0].ID != "r" ||
@@ -355,5 +360,47 @@ func TestOlderPlansOverOwnRulesCopyThem(t *testing.T) {
 	v = upgradeIntent(v, profiles{p.Source: p}, bundledRouting(t))
 	if daily := v.Policy.Plans[0]; ValidatePolicy(v.Policy) != nil || daily.Template == 0 || daily.Rules[0].Target != proxyGroup {
 		t.Fatal(ValidatePolicy(v.Policy), daily.Template)
+	}
+}
+
+func TestPlanExitsMoveToPolicy(t *testing.T) {
+	i, err := decodeIntent([]byte(`{"schema_version":1,"mode":"smart","policy":{"layout":2,"plan_id":"work","plans":[
+ {"id":"default","mesh":[{"id":"a","name":"Other"},{"id":"b"}],"exits":{"vpngate":{"count":3}}},
+ {"id":"work","mesh":[{"id":"a","name":"Active"}],"exits":{"warp":{"enabled":true}}}
+ ]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := i.Policy
+	if len(p.Mesh) != 2 || p.Mesh[0].ID != "a" || p.Mesh[0].Name != "Active" || p.Mesh[1].ID != "b" || p.Exits == nil || p.Exits.WARP == nil || !p.Exits.WARP.Enabled || p.Exits.VPNGate == nil || p.Exits.VPNGate.Count != 3 {
+		t.Fatal(p)
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		Plans []map[string]json.RawMessage `json:"plans"`
+	}
+	if err := json.Unmarshal(b, &saved); err != nil || len(saved.Plans) != 2 {
+		t.Fatal(err, string(b))
+	}
+	for _, pl := range saved.Plans {
+		if pl["mesh"] != nil || pl["exits"] != nil {
+			t.Fatal(string(b))
+		}
+	}
+}
+
+func TestGlobalSettingsPrecedeDefaultPlanFallback(t *testing.T) {
+	for _, id := range []string{"", "gone"} {
+		var p Policy
+		err := json.Unmarshal(fmt.Appendf(nil, `{"layout":2,"plan_id":%q,"exits":{"warp":{"enabled":false}},"mesh":[{"id":"home","enabled":false}],"plans":[
+ {"id":"other","mesh":[{"id":"a"},{"id":"b","name":"Other"}]},
+ {"id":"default","exits":{"warp":{"enabled":true}},"mesh":[{"id":"home"},{"id":"b","name":"Default"}]}
+ ]}`, id), &p)
+		if err != nil || p.Exits == nil || p.Exits.WARP == nil || p.Exits.WARP.Enabled || len(p.Mesh) != 3 || p.Mesh[0].On() || p.Mesh[1].Name != "Default" || p.Mesh[2].ID != "a" {
+			t.Fatal(id, err, p)
+		}
 	}
 }

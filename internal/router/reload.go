@@ -29,10 +29,10 @@ type applied struct {
 }
 
 // routingKey covers the choices that decide where a connection goes: the mode, the
-// subscription, the plan and the rules it routes by, and the device routes. A subscription
-// refresh with the same choices keeps it, so open connections survive periodic updates of its
-// nodes, plan and traffic. Group choices are applied by Select, which closes only the
-// connections through that group.
+// subscription, the plan and the rules it routes by, the device routes, the exits and the
+// networks. A subscription refresh with the same choices keeps it, so open connections survive
+// periodic updates of its nodes, plan and traffic. Group choices are applied by Select, which
+// closes only the connections through that group.
 func routingKey(i Intent, p subscription.Profile) string {
 	plan := i.CurrentPlan()
 	routes := profileRouting(p)
@@ -50,9 +50,11 @@ func routingKey(i Intent, p subscription.Profile) string {
 		DefaultDirect         bool
 		Plan                  Plan
 		Devices               []DeviceRule
+		Exits                 *Exits
+		Mesh                  []Mesh
 		Override              string
 		Overrides             map[string]string
-	}{i.Mode, i.Source, routes, i.Pool, i.Policy.DefaultDirect, plan, i.Policy.Devices, i.Policy.Override, i.Policy.Overrides})
+	}{i.Mode, i.Source, routes, i.Pool, i.Policy.DefaultDirect, plan, i.Policy.Devices, i.Policy.Exits, i.Policy.Mesh, i.Policy.Override, i.Policy.Overrides})
 	return string(b)
 }
 
