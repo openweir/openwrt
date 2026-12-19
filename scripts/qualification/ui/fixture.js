@@ -882,12 +882,14 @@ export function fixture(empty = false, preparing = false, state = '') {
 				if (r.page === 'logs') logs = [];
 				else connections = [];
 				return { cleared: true };
-			// The chained exits and networks: WARP's device, VPN Gate's list and what the platform allows.
+			// The router's chained exits and networks: WARP's device, VPN Gate's list, whether each network's
+			// key is kept and what the platform allows.
 			case 'exits':
 				return {
 					warp: controls.warp || { registered: false },
 					vpngate: controls.vpngate || { in_use: [], servers: 0 },
-					mesh: Object.fromEntries((saved.policy.plans || []).flatMap((p) => p.mesh || []).map((m) => [m.id, m.kind === 'zerotier' ? { node_id: '8f2a91c3d0' } : {}])),
+					mesh: Object.fromEntries((saved.policy.mesh || []).map((m) => [m.id,
+						{ has_secret: !!controls.meshSecrets?.includes(m.id), ...(m.kind === 'zerotier' ? { node_id: '8f2a91c3d0' } : {}) }])),
 					platform: { tailscale: { supported: true }, zerotier: { supported: true }, easytier: controls.easytier || { supported: true } },
 				};
 			case 'exit_write':
@@ -895,6 +897,12 @@ export function fixture(empty = false, preparing = false, state = '') {
 				if (r.action === 'warp_register') {
 					controls.warp = { registered: true, registered_at: '2026-12-03T08:00:00Z', short_id: '4f2c91', protocol: r.args.protocol || 'masque' };
 					return job({ warp: controls.warp });
+				}
+				if (r.action === 'mesh_secret') controls.meshSecrets = [...(controls.meshSecrets || []), r.args.id];
+				if (r.action === 'mesh_remove') {
+					if ((saved.policy.mesh || []).some((m) => m.id === r.args.id)) throw Error('network still in use');
+					controls.meshSecrets = (controls.meshSecrets || []).filter((id) => id !== r.args.id);
+					return { removed: true };
 				}
 				if (r.action === 'vpngate_refresh') {
 					controls.vpngate = { fetched_at: new Date().toISOString(), countries: ['JP', 'KR', 'US', 'TH'], servers: 120,

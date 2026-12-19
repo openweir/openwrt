@@ -269,7 +269,7 @@ async function checkKernelPreparation(browser, base, viewport) {
 		// Without a kernel, the storage chosen is where the download goes.
 		const installs = await page.evaluate(() => window.model.installs.length);
 		await page.getByRole('group', { name: '内核存储位置' }).getByRole('button', { name: '内存' }).click();
-		await page.getByText(/下载内核时生效$/).waitFor();
+		await page.getByRole('group', { name: '内核存储位置' }).getByRole('button', { name: '内存', pressed: true }).waitFor();
 		assert.equal(await page.evaluate(() => window.model.installs.length), installs, 'choosing storage without a kernel installs nothing');
 		await kernelRow(page).getByRole('button', { name: '下载内核' }).click();
 		await page.waitForFunction((n) => window.model.installs.length > n, installs);
@@ -1524,7 +1524,7 @@ async function checkRedesign(browser, base) {
 		await fresh.getByText('加进方案「日常」').waitFor();
 		await fresh.getByLabel('名称', { exact: true }).fill('LAN QA');
 		await fresh.getByRole('combobox', { name: '类型' }).selectOption('fallback');
-		await fresh.getByText('按顺序用第一个可用的').waitFor();
+		await fresh.getByLabel('测试地址').waitFor();
 		await fresh.locator('.ow-region-head').filter({ hasText: '香港' }).getByText(/^已选 0 \/ \d+$/).waitFor();
 		assert.equal(await fresh.locator('.ow-region-head .ow-flag').count() > 0, true, 'regions show their flags');
 		await fresh.getByRole('searchbox', { name: '搜索节点或地区' }).fill('JP');
@@ -1784,7 +1784,7 @@ async function checkSubscriptions(browser, base) {
 		await page.goto(base + '/#subscriptions');
 		await page.locator('.ow-sub').first().waitFor();
 		assert.deepEqual(await page.locator('.ow-source-group-head > strong').allTextContents(), ['示例服务商', '订阅', '覆写']);
-		assert.equal(await page.locator('.ow-source-group-head > small').textContent(), '订阅运行前合并的一段 YAML');
+		assert.equal(await page.locator('.ow-source-group-head > small').count(), 0, 'no note under a group');
 		// Each subscription is a card of its own, a pill while it is one row.
 		assert.equal(await sourceRow(page, '外部订阅').evaluate((el) => getComputedStyle(el).borderTopLeftRadius), '999px');
 		// A tap uses a subscription: the check moves to it.
@@ -1828,13 +1828,13 @@ async function checkSubscriptions(browser, base) {
 		assert.equal(await page.evaluate(() => window.model.saved.policy.overrides?.p1), 'prepend-rules:\n  - DOMAIN,a.example,DIRECT\n');
 		// 全局覆写 has a row of its own under 覆写.
 		const global = page.getByRole('region', { name: '覆写' }).locator('.ow-kv').filter({ hasText: '全局覆写' });
-		await global.getByText('对所有订阅生效，在各订阅自己的覆写之前合并 · 未设置', { exact: true }).waitFor();
+		await global.getByText('未设置', { exact: true }).waitFor();
 		await global.getByRole('button', { name: '编辑…', exact: true }).click();
 		const globalEditor = page.getByRole('dialog', { name: '编辑全局覆写' });
 		await globalEditor.getByLabel('覆写').fill('dns:\n  nameserver:\n    - https://dns.example/dns-query\n');
 		await globalEditor.getByRole('button', { name: '保存', exact: true }).click();
 		await globalEditor.waitFor({ state: 'detached' });
-		await global.getByText('对所有订阅生效，在各订阅自己的覆写之前合并 · 已设置 3 行', { exact: true }).waitFor();
+		await global.getByText('已设置 3 行', { exact: true }).waitFor();
 		assert.match(await page.evaluate(() => window.model.saved.policy.override), /^dns:/);
 		// A double tap opens its page without using it: what it is on the left, its nodes on the
 		// right, 更新 and ⋯ above.
@@ -1949,6 +1949,12 @@ async function checkSubscriptions(browser, base) {
 		await node.getByLabel('服务器地址', { exact: true }).fill('home.example.com');
 		await node.getByLabel('端口', { exact: true }).fill('8388');
 		await node.locator('.ow-password input').first().fill('fixture');
+		assert.equal(await node.getByLabel('端口', { exact: true }).evaluate((el) => getComputedStyle(el).textAlign), 'right', 'a port on the right, like the values');
+		assert.doesNotMatch(await node.locator('.ow-node-form').innerText(), /\bnull\b|undefined/, 'a section without fields leaves nothing behind');
+		for (const scheme of ['dark', 'light']) {
+			await page.emulateMedia({ colorScheme: scheme });
+			await page.screenshot({ path: path.join(output, 'node-form' + (scheme === 'dark' ? '-dark' : '') + '-1280.png') });
+		}
 		await node.locator('.ow-page-head').getByRole('button', { name: '添加', exact: true }).click();
 		await toast('已添加节点').filter({ hasText: '家里 01' }).waitFor();
 		await detail.getByRole('heading', { name: '手动添加的节点', level: 1 }).waitFor();
@@ -2029,8 +2035,8 @@ async function checkActivity(browser, base) {
 	} finally { await page.close(); }
 }
 // 规则: the plans beside the plan shown: the default one on the routing template, the subscription's
-// own to look at and copy, the user's; the groups tab with the regions, groups, chained exits and
-// networks; and the one-time note about the upgrade.
+// own to look at and copy, the user's; the groups tab with the groups and the regions; and the
+// one-time note about the upgrade.
 async function checkPlans(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	const errors = [];
@@ -2063,7 +2069,7 @@ async function checkPlans(browser, base) {
 		const adding = page.getByRole('region', { name: '新建规则' });
 		await adding.locator('.ow-target-group > h3').first().waitFor();
 		const heads = await adding.locator('.ow-target-group > h3').allTextContents();
-		assert.deepEqual(heads, ['策略组', '地区', '链式出口'], 'targets under their heads');
+		assert.deepEqual(heads, ['策略组', '地区'], 'targets under their heads, no exit while none is on');
 		await adding.getByRole('button', { name: '取消', exact: true }).click();
 		await adding.waitFor({ state: 'detached' });
 		// 检查模板更新, in the default plan's menu, says in a toast when the template is the newest.
@@ -2135,12 +2141,12 @@ async function checkPlans(browser, base) {
 		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'default' && !window.model.saved.policy.plans.some((p) => p.name === '游戏'));
 		await planItem('日常').locator('.ow-plan-row').click();
 		await page.waitForFunction(() => window.model.saved.policy.plan_id === 'daily');
-		// 策略组: the basics and the services, the regions, the networks and chained exits.
+		// 策略组: the basics and the services, then the regions; the networks and exits are the router's, on 设置.
 		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: /^策略组/ }).click();
 		const tab = page.locator('.ow-groups-tab');
 		await tab.waitFor();
-		assert.deepEqual(await tab.locator('.ow-group-section-head > strong').allTextContents(), ['基础', '服务', '地区', '组网', '链式出口']);
-		assert.deepEqual(await tab.locator('.ow-group-section-head > small').allTextContents(), ['按节点名称自动生成', '只作规则的目标，用来访问自己的设备', '经由代理节点再出去']);
+		assert.deepEqual(await tab.locator('.ow-group-section-head > strong').allTextContents(), ['基础', '服务', '地区']);
+		assert.equal(await tab.locator('.ow-group-section-head > small').count(), 0, 'no notes under the heads');
 		assert.deepEqual(await tab.locator('section[aria-label="基础"] .ow-group-open-text > strong').allTextContents(), ['Proxy', 'Auto'], 'Proxy and Auto are there in every plan');
 		// In the plan in use a group's row says how it picks and the node it uses now, with that node's
 		// latency; it opens to its nodes, as the home panel shows them.
@@ -2183,47 +2189,200 @@ async function checkPlans(browser, base) {
 		await group.waitFor({ state: 'detached' });
 		const made = (await daily()).groups.find((g) => g.name === '香港节点');
 		assert.deepEqual([made.filter, made.members.length], ['(?i)香港', 0]);
+		assert.deepEqual(errors, []);
+	} finally { await page.close(); }
+}
+// 设置 › 组网 and 链式出口: the router's networks and exits, shared by every plan, among the other
+// settings as the apps order them. A row opens its item, 启用 first: without a network of its kind the
+// row's dialog is the form, and 启用 adds the network once the form is complete; 删除网络 empties it
+// again. Rules of every plan can go to the networks and to the exits that are on.
+async function checkNetworks(browser, base) {
+	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+	const errors = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	const policy = () => page.evaluate(() => window.model.saved.policy);
+	const writes = () => page.evaluate(() => window.model.controls.exitWrites || []);
+	const row = (name) => page.locator('button.ow-kv-link').filter({ has: page.locator('.ow-label > span', { hasText: new RegExp('^' + name + '$') }) });
+	const value = (name, text) => row(name).locator('.ow-kv-value').filter({ hasText: new RegExp('^' + text + '$') });
+	const status = (dialog) => dialog.locator('.ow-kv').filter({ has: page.locator('.ow-label', { hasText: /^状态$/ }) }).locator('.ow-kv-value');
+	const open = async (name) => {
+		await row(name).click();
+		const dialog = page.getByRole('dialog', { name });
+		await dialog.getByRole('switch', { name: '启用' }).waitFor();
+		return dialog;
+	};
+	const shut = async (dialog) => {
+		await page.keyboard.press('Escape');
+		await dialog.waitFor({ state: 'detached' });
+	};
+	try {
+		await page.goto(base + '/#settings');
+		await page.getByRole('heading', { name: '设置', exact: true }).waitFor();
+		assert.deepEqual(await page.locator('.ow-set-group').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label'))),
+			['代理', '测速', '更新', 'DNS', '组网', '链式出口', '故障与恢复', '检查', '备份与恢复'], 'the groups in the apps\' order');
+		const hours = page.getByRole('spinbutton', { name: '更新间隔（小时）' });
+		assert.deepEqual(await hours.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).boxShadow]), ['rgba(0, 0, 0, 0)', 'none'], 'a settings row\'s input draws no box');
+		assert.equal(await page.getByRole('textbox', { name: '测试 URL' }).evaluate((el) => getComputedStyle(el).textAlign), 'right', 'its text on the right');
+		const meshGroup = page.getByRole('region', { name: '组网' });
+		const exitGroup = page.getByRole('region', { name: '链式出口' });
+		for (const g of [meshGroup, exitGroup]) assert.equal(await g.locator('.ow-set-head, :scope > small').count(), 0, 'a group without a note');
+		assert.deepEqual(await meshGroup.locator('.ow-label > span').allTextContents(), ['Tailscale', 'ZeroTier', 'EasyTier']);
+		assert.deepEqual(await meshGroup.locator('.ow-kv-value').allTextContents(), ['关闭', '关闭', '关闭']);
+		assert.deepEqual(await exitGroup.locator('.ow-label > span').allTextContents(), ['WARP', 'VPN Gate']);
+		assert.deepEqual(await exitGroup.locator('.ow-kv-value').allTextContents(), ['未启用', '未启用']);
+		// A row says what it is set to, not what it does: of 代理 and 测速, only 区域绕过 has a line
+		// under it, that global mode ignores it.
+		assert.deepEqual(await page.getByRole('region', { name: '代理' }).locator('.ow-label > small').allTextContents(), ['全局模式下不生效']);
+		assert.deepEqual(await page.getByRole('region', { name: '测速' }).locator('.ow-label > small').allTextContents(), []);
+		for (const scheme of ['light', 'dark']) {
+			await page.emulateMedia({ colorScheme: scheme });
+			for (const [part, at, block] of [['top', page.getByRole('heading', { name: '设置', exact: true }), 'start'], ['middle', meshGroup, 'center'], ['bottom', page.getByRole('region', { name: '备份与恢复' }), 'end']]) {
+				await at.evaluate((el, b) => el.scrollIntoView({ block: b }), block);
+				await page.screenshot({ path: path.join(output, 'settings-' + part + (scheme === 'dark' ? '-dark' : '') + '-1280.png') });
+			}
+		}
+		await page.emulateMedia({ colorScheme: 'light' });
+		for (const scheme of ['dark', 'light']) {
+			await page.emulateMedia({ colorScheme: scheme });
+			for (const name of ['Tailscale', 'ZeroTier']) {
+				const dialog = await open(name);
+				await page.screenshot({ path: path.join(output, 'network-' + name.toLowerCase() + '-form' + (scheme === 'dark' ? '-dark' : '') + '-1280.png') });
+				await shut(dialog);
+			}
+		}
+		// Tailscale: the form, named after its kind, 启用 first, no kind to pick and no hints.
+		const tailscale = await open('Tailscale');
+		const on = tailscale.getByRole('switch', { name: '启用' });
+		assert.equal(await tailscale.locator('form > :first-child [role=switch]').count(), 1, '启用 comes first');
+		assert.equal(await tailscale.getByRole('group', { name: '网络类型' }).count(), 0, 'no kind to pick');
+		assert.equal(await tailscale.getByLabel('名称', { exact: true }).inputValue(), 'Tailscale');
+		const fields = await tailscale.locator('form .ow-field').evaluateAll((els) => els.map((el) => {
+			const [label, input] = [el.firstElementChild, el.querySelector('input, select, textarea')];
+			const a = label.getBoundingClientRect(), b = input.getBoundingClientRect(), form = el.closest('form').getBoundingClientRect();
+			return { label: label.textContent, beside: b.left >= a.right && Math.abs(b.top - a.top) < 12, fills: Math.abs(b.right - form.right) < 1 };
+		}));
+		assert.deepEqual(fields.filter((f) => !f.beside || !f.fills), [], 'each input fills the space right of its label');
+		// A one-line input after its label draws no box and puts its text on the right; in a dialog the
+		// label and the input share one card row, which the keyboard's focus rings.
+		const looks = (input) => input.evaluate((el) => {
+			const style = getComputedStyle(el), row = getComputedStyle(el.closest('.ow-field'), '::before');
+			return { background: style.backgroundColor, box: style.boxShadow, align: style.textAlign, card: row.content, ring: row.boxShadow, tall: row.height === style.height };
+		});
+		const host = await looks(tailscale.getByLabel('设备名'));
+		assert.deepEqual([host.background, host.box, host.align, host.card, host.tall], ['rgba(0, 0, 0, 0)', 'none', 'right', '""', true]);
+		const via = await looks(tailscale.getByRole('combobox', { name: '经由' }));
+		assert.ok(via.box !== 'none' && via.card === 'none', 'a select keeps its box, without a card row');
+		await tailscale.getByLabel('名称', { exact: true }).focus();
+		await page.keyboard.press('Tab');
+		assert.match((await looks(tailscale.getByLabel('设备名'))).ring, / 0px 0px 0px 1.5px inset$/, 'the focus rings the row');
+		assert.equal(await tailscale.locator('.ow-field > small, .ow-hint, .ow-modal-head p').count(), 0, 'no explanatory text');
+		// Incomplete, 启用 says what is missing and stays off.
+		await on.click();
+		await page.waitForFunction(() => document.activeElement?.matches('dialog input[type=password]:invalid'));
+		assert.equal(await on.getAttribute('aria-checked'), 'false');
+		assert.equal((await policy()).mesh, undefined);
+		// Complete, it adds the network to the router, its key apart.
+		await tailscale.getByLabel('授权密钥').fill('tskey-auth-abc');
+		await on.click();
+		await tailscale.getByRole('button', { name: '删除网络' }).waitFor();
+		let saved = await policy();
+		assert.deepEqual([saved.mesh.length, saved.mesh[0].name, saved.mesh[0].kind, saved.mesh[0].hostname], [1, 'Tailscale', 'tailscale', 'openwrt']);
+		assert.equal(JSON.stringify(saved).includes('tskey'), false, 'the key stays out of the settings');
+		assert.ok(saved.plans.every((p) => !('mesh' in p) && !('exits' in p)), 'no plan holds it');
+		assert.ok((await writes()).includes('mesh_secret'));
+		assert.equal(await status(tailscale).textContent(), '已就绪');
+		assert.doesNotMatch(await tailscale.innerText(), /undefined|null|NaN|false/);
+		assert.equal(await tailscale.getByRole('switch', { name: '启用' }).getAttribute('aria-checked'), 'true');
+		await page.screenshot({ path: path.join(output, 'network-tailscale-1280.png') });
+		// Off, the network stays and its rules wait.
+		await tailscale.getByRole('switch', { name: '启用' }).click();
+		await page.waitForFunction(() => window.model.saved.policy.mesh?.[0]?.enabled === false);
+		await status(tailscale).filter({ hasText: /^已停用$/ }).waitFor();
+		await tailscale.getByRole('button', { name: '完成' }).click();
+		await tailscale.waitFor({ state: 'detached' });
+		await value('Tailscale', '已停用').waitFor();
+		// 删除网络 asks first, then the form is there again, off.
+		await open('Tailscale');
+		await tailscale.getByRole('button', { name: '删除网络' }).click();
+		await page.getByRole('dialog', { name: '删除网络「Tailscale」？' }).getByRole('button', { name: '删除', exact: true }).click();
+		await tailscale.getByLabel('授权密钥').waitFor();
+		assert.equal(await tailscale.getByRole('switch', { name: '启用' }).getAttribute('aria-checked'), 'false');
+		assert.equal(await tailscale.getByLabel('名称', { exact: true }).inputValue(), 'Tailscale');
+		assert.equal((await policy()).mesh, undefined);
+		assert.ok((await writes()).includes('mesh_remove'));
+		// Enter in the form turns it on as 启用 does.
+		await tailscale.getByLabel('授权密钥').fill('tskey-auth-abc');
+		await tailscale.getByLabel('授权密钥').press('Enter');
+		await tailscale.getByRole('button', { name: '删除网络' }).waitFor();
+		await tailscale.getByRole('button', { name: '完成' }).click();
+		await value('Tailscale', '已就绪').waitFor();
+		// ZeroTier needs no key; its node ID shows once the network has started.
+		const zerotier = await open('ZeroTier');
+		await zerotier.getByLabel('网络 ID').fill('8056c2e21c000001');
+		await zerotier.getByRole('switch', { name: '启用' }).click();
+		await zerotier.getByText('8f2a91c3d0', { exact: true }).waitFor();
+		assert.equal(await status(zerotier).textContent(), '已就绪');
+		await page.screenshot({ path: path.join(output, 'network-zerotier-1280.png') });
+		await zerotier.getByRole('button', { name: '完成' }).click();
+		await value('ZeroTier', '已就绪').waitFor();
+		// A network restored from a backup comes without its key: it waits for it, given again in its dialog.
+		await page.evaluate(() => {
+			const p = window.model.saved.policy;
+			p.mesh = [...p.mesh, { id: 'mrestored', name: '家里', kind: 'easytier', network: 'home', peers: ['tcp://public.easytier.top:11010'] }];
+		});
+		await go(page, '首页');
+		await go(page, '设置');
+		await value('EasyTier', '等待登录').waitFor();
+		assert.equal(await row('EasyTier').locator('.ow-label > small').textContent(), '家里', 'a name other than its kind shows under it');
+		const easytier = await open('EasyTier');
+		await easytier.getByLabel('网络密码').fill('secret');
+		await easytier.getByRole('button', { name: '保存' }).click();
+		await status(easytier).filter({ hasText: /^已就绪$/ }).waitFor();
+		assert.equal(await easytier.getByLabel('网络密码').count(), 0);
+		await easytier.getByRole('button', { name: '完成' }).click();
+		await value('EasyTier', '已就绪').waitFor();
 		// WARP: switched on, the router registers a device; each change acts at once.
-		await tab.getByRole('button', { name: /^WARP 出口/ }).click();
-		const warp = page.getByRole('dialog', { name: 'WARP 出口' });
+		const warp = await open('WARP');
+		assert.equal(await warp.locator('.ow-modal-body > .ow-stack > :first-child [role=switch]').count(), 1, '启用 comes first');
 		await warp.getByText('还没有注册').waitFor();
 		await warp.getByRole('switch', { name: '启用' }).click();
 		await warp.getByText('已注册', { exact: true }).waitFor();
-		await page.waitForFunction(() => window.model.saved.policy.plans.find((p) => p.id === 'daily').exits?.warp?.enabled === true);
-		assert.ok((await page.evaluate(() => window.model.controls.exitWrites)).includes('warp_register'));
+		await page.waitForFunction(() => window.model.saved.policy.exits?.warp?.enabled === true);
+		assert.ok((await writes()).includes('warp_register'));
+		await page.screenshot({ path: path.join(output, 'exit-warp-1280.png') });
 		await warp.getByRole('button', { name: '完成' }).click();
-		await warp.waitFor({ state: 'detached' });
-		await tab.getByRole('button', { name: /^WARP 出口/ }).getByText('已就绪').waitFor();
+		await value('WARP', '已就绪').waitFor();
 		// VPN Gate: its public list, the servers in use.
-		await tab.getByRole('button', { name: /^VPN Gate 出口/ }).click();
-		const gate = page.getByRole('dialog', { name: 'VPN Gate 出口' });
+		const gate = await open('VPN Gate');
 		await gate.getByText(/不保护隐私/).waitFor();
 		await gate.getByRole('button', { name: '立即刷新' }).click();
 		await gate.getByText('vpn-jp-118', { exact: true }).waitFor();
 		await gate.getByText('在用 3 台', { exact: true }).waitFor();
 		await gate.getByRole('button', { name: '完成' }).click();
 		await gate.waitFor({ state: 'detached' });
-		// A network: its key is kept apart from the plan.
-		await tab.getByRole('button', { name: '添加网络…' }).click();
-		const mesh = page.getByRole('dialog', { name: '添加网络' });
-		await mesh.getByLabel('名称', { exact: true }).fill('家里');
-		await mesh.getByLabel('授权密钥').fill('tskey-auth-abc');
-		await mesh.getByRole('button', { name: '添加', exact: true }).click();
-		await mesh.waitFor({ state: 'detached' });
-		const net = (await daily()).mesh[0];
-		assert.deepEqual([net.name, net.kind, net.hostname], ['家里', 'tailscale', 'openwrt']);
-		assert.equal(JSON.stringify(net).includes('tskey'), false, 'the key stays out of the plan');
-		assert.ok((await page.evaluate(() => window.model.controls.exitWrites)).includes('mesh_secret'));
-		await tab.getByRole('button', { name: /^家里/ }).waitFor();
-		// The plan's networks and exits are ways out for its rules.
-		await go(page, '首页');
+		await value('VPN Gate', '未启用').waitFor();
+		await page.screenshot({ path: path.join(output, 'settings-networks-1280.png'), fullPage: true });
+		assert.equal(await overflows(page), false);
+		// Every plan's rules can go to the networks and to the exits that are on.
 		await go(page, '规则');
 		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: /^规则/ }).click();
 		await page.locator('.ow-page-head').getByRole('button', { name: '新建规则' }).click();
-		await page.getByRole('region', { name: '新建规则' }).locator('.ow-target-group > h3').first().waitFor();
-		const heads2 = await page.getByRole('region', { name: '新建规则' }).locator('.ow-target-group > h3').allTextContents();
-		assert.deepEqual(heads2, ['策略组', '地区', '组网', '链式出口']);
-		await page.getByRole('region', { name: '新建规则' }).getByRole('button', { name: '取消', exact: true }).click();
+		const adding = page.getByRole('region', { name: '新建规则' });
+		await adding.locator('.ow-target-group > h3').first().waitFor();
+		assert.deepEqual(await adding.locator('.ow-target-group > h3').allTextContents(), ['策略组', '地区', '组网', '链式出口']);
+		const under = (head) => adding.locator('.ow-target-group').filter({ has: page.locator('h3', { hasText: new RegExp('^' + head + '$') }) }).locator('.ow-target-text > span').allTextContents();
+		assert.deepEqual(await under('组网'), ['Tailscale', 'ZeroTier', '家里']);
+		assert.deepEqual(await under('链式出口'), ['WARP 出口'], 'VPN Gate is off');
+		await adding.getByRole('button', { name: '取消', exact: true }).click();
+		// The same in the dark.
+		await page.emulateMedia({ colorScheme: 'dark' });
+		await go(page, '设置');
+		await page.screenshot({ path: path.join(output, 'settings-networks-dark-1280.png'), fullPage: true });
+		for (const [name, file] of [['Tailscale', 'network-tailscale'], ['ZeroTier', 'network-zerotier'], ['WARP', 'exit-warp']]) {
+			const dialog = await open(name);
+			await page.screenshot({ path: path.join(output, file + '-dark-1280.png') });
+			await shut(dialog);
+		}
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
@@ -2239,10 +2398,8 @@ async function checkCombine(browser, base) {
 		await page.goto(base + '/#subscriptions');
 		const combine = page.getByRole('switch', { name: '同时使用多个订阅' });
 		assert.equal(await combine.getAttribute('aria-checked'), 'false');
-		await page.getByText('节点按地区合并', { exact: true }).waitFor();
 		await combine.click();
 		await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="同时使用多个订阅"]')?.getAttribute('aria-checked') === 'true');
-		await page.getByText('节点按地区合并', { exact: true }).waitFor();
 		const offline = sourceRow(page, '离线配置');
 		await rowMain(offline).click();
 		await page.waitForFunction(() => window.model.saved.pool?.length === 1);
@@ -2266,7 +2423,6 @@ async function checkCombine(browser, base) {
 		// 节点按延迟排序 sits beside it, on by default, and is saved on the router alone.
 		const sorted = page.getByRole('switch', { name: '节点按延迟排序' });
 		assert.equal(await sorted.getAttribute('aria-checked'), 'true');
-		await page.getByText('延迟低的在前', { exact: true }).waitFor();
 		await sorted.click();
 		await page.waitForFunction(() => window.model.controls.network?.sort_by_latency === false);
 		assert.deepEqual(Object.keys(await page.evaluate(() => window.model.controls.network)), ['sort_by_latency']);
@@ -2436,6 +2592,8 @@ async function checkBackup(browser, base) {
 		await backupRow.getByRole('button', { name: '导出…' }).click();
 		const exporting = page.getByRole('dialog', { name: '导出到文件' });
 		await exporting.getByText('不含服务商的登录凭据、组网密钥和 WARP 账户', { exact: false }).waitFor();
+		await exporting.getByText('DNS、区域绕过、故障与恢复、设备的去向、组网和链式出口', { exact: true }).waitFor();
+		await exporting.getByText(/^\d+ 套：规则和策略组$/).waitFor();
 		const [file] = await Promise.all([page.waitForEvent('download'), exporting.getByRole('button', { name: '导出', exact: true }).click()]);
 		assert.match(file.suggestedFilename(), /^openweir-backup-\d{4}-\d{2}-\d{2}\.json$/);
 		const backup = JSON.parse(await fs.readFile(await file.path(), 'utf8'));
@@ -2453,7 +2611,8 @@ async function checkBackup(browser, base) {
 		assert.ok(await restoring.getByRole('button', { name: '恢复', exact: true }).isDisabled());
 		// A backup merges: what the router lacks is added, the newer change wins.
 		backup.subscriptions.push({ id: 'src-old', kind: 'external', name: '新订阅', url: 'https://sub.example.org/new' });
-		backup.policy.plans = [{ id: 'plan-b', name: '备份方案' }];
+		// One from before the networks and exits were the router's own keeps them in its plan.
+		backup.policy.plans = [{ id: 'plan-b', name: '备份方案', mesh: [{ id: 'mold', name: '办公室', kind: 'zerotier', network: '8056c2e21c000001' }], exits: { warp: { enabled: true } } }];
 		// A backup from before 订阅自动更新 was one switch: off, as each subscription's own was.
 		delete backup.settings.auto_update;
 		for (const x of backup.subscriptions) x.manual = true;
@@ -2472,7 +2631,10 @@ async function checkBackup(browser, base) {
 		await restoring.waitFor({ state: 'detached' });
 		await page.locator('.ow-toast').filter({ hasText: '已从文件恢复' }).waitFor();
 		assert.equal(await page.evaluate(() => window.model.sources.find((s) => s.name === '新订阅')?.kind), 'external', 'a subscription the router lacked is added');
-		assert.ok((await page.evaluate(() => window.model.saved.policy.plans || [])).some((x) => x.id === 'plan-b'), 'a plan the router lacked is added');
+		const merged = await page.evaluate(() => window.model.saved.policy);
+		assert.ok((merged.plans || []).some((x) => x.id === 'plan-b'), 'a plan the router lacked is added');
+		assert.deepEqual([merged.mesh?.map((m) => m.id), merged.exits?.warp?.enabled, merged.plans.some((x) => 'mesh' in x || 'exits' in x)], [['mold'], true, false],
+			'its networks and exits join the router\'s own');
 		assert.equal((await page.evaluate(() => window.model.rpc('network_preferences'))).auto_update, false, 'an older backup keeps its subscriptions still');
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
@@ -2598,6 +2760,7 @@ try {
 		await fallback.click();
 		await page.getByRole('switch', { name: fallbackLabel, checked: true }).waitFor();
 		assert.equal((await page.evaluate(() => window.model.rpc('network_preferences'))).fail_open, true);
+		await page.getByText('内核故障时代理流量中断').waitFor({ state: 'detached' });
 		// A setting that fails to save says so on the line under its row, not above the page,
 		// and the next attempt clears it.
 		await page.evaluate(() => { window.model.controls.fail = { save_network: 'could not save network preferences' }; });
@@ -2814,7 +2977,7 @@ try {
 		assert.equal(await panel.getByRole('button', { name: '测速', exact: true }).isDisabled(), false, 'a stopped core still tests, over TCP');
 		await go(page, '设置');
 		await page.getByRole('group', { name: '连通性测试' }).getByRole('button', { name: 'TCP' }).click();
-		await page.getByText('直接测试节点服务器，不经过代理。').waitFor();
+		await page.getByRole('group', { name: '连通性测试' }).getByRole('button', { name: 'TCP', pressed: true }).waitFor();
 		await go(page, '首页');
 		// A region of nodes opens from its row; a search opens them all.
 		const search = panel.getByRole('searchbox', { name: '搜索国家、城市或节点' });
@@ -3244,13 +3407,14 @@ try {
 	await checkSubscriptions(browser, base);
 	await checkActivity(browser, base);
 	await checkPlans(browser, base);
+	await checkNetworks(browser, base);
 	await checkCombine(browser, base);
 	await checkUnreadableList(browser, base);
 	await checkReadOnly(browser, base);
 	await checkBackup(browser, base);
 	await checkPluginUpdate(browser, base);
 	await checkHomeWithoutSubscription(browser, base);
-	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, exits, networks, several subscriptions together, sorting nodes by latency, 活动 and 设置 without the subscription list, a session without admin rights, backups and diagnostics, a plugin update while the manager restarts, the home with no subscription and with none chosen passed');
+	console.log('1280 regions of one node as their node and flags, provider accounts on 订阅 with email codes and two-factor, subscriptions used by a tap with their nodes, menus, pages, the add page, node settings with 还原 and undo, pasted nodes, overrides, closing and sorting connections, plans with live groups, networks and exits on 设置 with boxless inputs, several subscriptions together, sorting nodes by latency, 活动 and 设置 without the subscription list, a session without admin rights, backups and diagnostics, a plugin update while the manager restarts, the home with no subscription and with none chosen passed');
 	await checkRealStates(browser, base);
 	console.log('Bootstrap and Argon at 720, 768, 900 and 1080 and a phone, in eight router states: the home fits without scrolling, and no page shows null, undefined or NaN passed');
 } finally {
