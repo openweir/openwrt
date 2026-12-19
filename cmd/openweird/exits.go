@@ -47,8 +47,9 @@ type gateView struct {
 	Servers   int          `json:"servers"`
 }
 type meshView struct {
-	NodeID  string `json:"node_id,omitempty"`
-	Warning string `json:"warning,omitempty"`
+	HasSecret bool   `json:"has_secret"`
+	NodeID    string `json:"node_id,omitempty"`
+	Warning   string `json:"warning,omitempty"`
 }
 type supportView struct {
 	Supported bool   `json:"supported"`
@@ -100,12 +101,11 @@ func memTotal() uint64 {
 	return 0
 }
 
-// exitsView is what the rules page shows of the exits and networks.
+// exitsView is what the settings page shows of the exits and networks.
 func exitsView(i router.Intent) map[string]any {
-	plan := i.CurrentPlan()
 	var gate *router.VPNGateExit
-	if plan.Exits != nil {
-		gate = plan.Exits.VPNGate
+	if i.Policy.Exits != nil {
+		gate = i.Policy.Exits.VPNGate
 	}
 	mem := memTotal()
 	platform := map[string]supportView{}
@@ -114,8 +114,8 @@ func exitsView(i router.Intent) map[string]any {
 		platform[kind] = supportView{ok, warning}
 	}
 	mesh := map[string]meshView{}
-	for _, m := range plan.Mesh {
-		v := meshView{Warning: platform[m.Kind].Warning}
+	for _, m := range i.Policy.Mesh {
+		v := meshView{HasSecret: router.ReadMeshSecret(m.ID) != "", Warning: platform[m.Kind].Warning}
 		if m.Kind == exits.KindZeroTier {
 			v.NodeID, _ = exits.ZeroTierNodeID(filepath.Join(router.MeshDir, m.ID))
 		}
@@ -171,7 +171,7 @@ func (s *app) exitWrite(ctx context.Context, status router.Status, r request) (a
 			}
 			s.m.Refresh("")
 			var gate *router.VPNGateExit
-			if x := s.m.Status().Intent.CurrentPlan().Exits; x != nil {
+			if x := s.m.Status().Intent.Policy.Exits; x != nil {
 				gate = x.VPNGate
 			}
 			return json.Marshal(map[string]any{"vpngate": gateState(gate)})
@@ -185,11 +185,9 @@ func (s *app) exitWrite(ctx context.Context, status router.Status, r request) (a
 		}
 		return map[string]bool{"saved": true}, nil
 	case "mesh_remove":
-		for _, plan := range status.Intent.Policy.Plans {
-			for _, m := range plan.Mesh {
-				if m.ID == args.ID {
-					return nil, errors.New("network still in use")
-				}
+		for _, m := range status.Intent.Policy.Mesh {
+			if m.ID == args.ID {
+				return nil, errors.New("network still in use")
 			}
 		}
 		if err := router.RemoveMesh(args.ID); err != nil {
@@ -211,11 +209,11 @@ func refreshVPNGate(ctx context.Context, running bool) error {
 	return router.SaveVPNGate(router.VPNGateCache{FetchedAt: time.Now(), Servers: servers, Failed: old.Failed})
 }
 
-// keepVPNGate fetches VPN Gate's list again once an hour while a plan in use turns the exit on.
+// keepVPNGate fetches VPN Gate's list again once an hour while the exit is enabled.
 func (s *app) keepVPNGate(ctx context.Context, now time.Time) {
 	st := s.m.Status()
 	i := st.Intent
-	if x := i.CurrentPlan().Exits; x == nil || x.VPNGate == nil || !x.VPNGate.Enabled {
+	if x := i.Policy.Exits; x == nil || x.VPNGate == nil || !x.VPNGate.Enabled {
 		return
 	}
 	if c, ok := router.ReadVPNGate(); ok && now.Sub(c.FetchedAt) < time.Hour {

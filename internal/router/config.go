@@ -63,12 +63,15 @@ type CustomRule struct {
 	subscription.Rule
 }
 
-// Policy holds the routing plans and the plan in use, and the device routes, which every plan keeps.
+// Policy holds the routing plans and the plan in use, and what every plan shares: the device
+// routes, the chained exits and the networks.
 type Policy struct {
 	AutoFailover      *bool        `json:"auto_failover,omitempty"` // unset means on
 	DefaultDirect     bool         `json:"default_direct,omitempty"`
 	RecordConnections *bool        `json:"record_connections,omitempty"`
 	Devices           []DeviceRule `json:"devices,omitempty"`
+	Exits             *Exits       `json:"exits,omitempty"`
+	Mesh              []Mesh       `json:"mesh,omitempty"`
 	// PlanID is the plan in use: DefaultPlan, SubscriptionPlan or one of Plans.
 	PlanID string `json:"plan_id,omitempty"`
 	Plans  []Plan `json:"plans,omitempty"`
@@ -92,10 +95,32 @@ const planLayout = 2
 func (p Policy) Legacy() bool { return p.legacy != nil }
 
 // UnmarshalJSON keeps what an older release's policy held, saved or from a backup, for Upgrade.
+// The exits and networks older releases kept in each plan join the router's own, the plan in
+// use's first.
 func (p *Policy) UnmarshalJSON(b []byte) error {
 	type plain Policy
-	if err := json.Unmarshal(b, (*plain)(p)); err != nil {
+	raw := struct {
+		*plain
+		Plans []struct {
+			Plan
+			Exits *Exits `json:"exits"`
+			Mesh  []Mesh `json:"mesh"`
+		} `json:"plans"`
+	}{plain: (*plain)(p)}
+	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
+	}
+	p.Plans = nil
+	for _, pl := range raw.Plans {
+		p.Plans = append(p.Plans, pl.Plan)
+	}
+	current := (Intent{Policy: *p}).CurrentPlan().ID
+	for _, active := range []bool{true, false} {
+		for _, pl := range raw.Plans {
+			if (pl.ID == current) == active {
+				p.MergeExits(pl.Exits, pl.Mesh)
+			}
+		}
 	}
 	p.legacy = nil
 	if p.Layout < planLayout {
@@ -103,6 +128,29 @@ func (p *Policy) UnmarshalJSON(b []byte) error {
 		return json.Unmarshal(b, p.legacy)
 	}
 	return nil
+}
+
+// MergeExits adds the exits and networks p lacks: a network by its ID, WARP and VPN Gate each
+// where p has none.
+func (p *Policy) MergeExits(x *Exits, mesh []Mesh) {
+	if x != nil && (x.WARP != nil || x.VPNGate != nil) {
+		merged := Exits{}
+		if p.Exits != nil {
+			merged = *p.Exits
+		}
+		if merged.WARP == nil {
+			merged.WARP = x.WARP
+		}
+		if merged.VPNGate == nil {
+			merged.VPNGate = x.VPNGate
+		}
+		p.Exits = &merged
+	}
+	for _, m := range mesh {
+		if !slices.ContainsFunc(p.Mesh, func(n Mesh) bool { return n.ID == m.ID }) {
+			p.Mesh = append(p.Mesh, m)
+		}
+	}
 }
 
 // Exits are the chained exits: traffic leaves through Via, a group or node, and then WARP or VPN Gate.
@@ -128,6 +176,7 @@ type Mesh struct {
 	ID         string   `json:"id"`
 	Name       string   `json:"name"`
 	Kind       string   `json:"kind"`
+	Enabled    *bool    `json:"enabled,omitempty"` // unset means on
 	Hostname   string   `json:"hostname,omitempty"`
 	Via        string   `json:"via,omitempty"`
 	ControlURL string   `json:"control_url,omitempty"`
@@ -135,8 +184,10 @@ type Mesh struct {
 	Peers      []string `json:"peers,omitempty"`
 }
 
-// waits reports a target that may be missing for a while: an exit turned off, a network without
-// its key, or a region without nodes the core can use.
+func (m Mesh) On() bool { return m.Enabled == nil || *m.Enabled }
+
+// waits reports a target that may be missing for a while: an exit turned off, a network turned off
+// or without its key, or a region without nodes the core can use.
 func waits(s string) bool {
 	return strings.HasPrefix(s, "exit:") || strings.HasPrefix(s, "mesh:") || strings.HasPrefix(s, "region:")
 }
@@ -157,7 +208,8 @@ func setsLoaded(r subscription.Rule, providers map[string]obj, coreSet func(stri
 	return true
 }
 
-// planTarget reports a target only a plan has: its groups, regions, exits and networks.
+// planTarget reports a target beyond 直连, 拦截 and the subscription's groups: a plan's group or
+// region, or the router's exits and networks.
 func planTarget(s string) bool {
 	return localID.MatchString(s) || strings.HasPrefix(s, "region:") || strings.HasPrefix(s, "exit:") || strings.HasPrefix(s, "mesh:")
 }
@@ -756,7 +808,7 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 		fallback = compiled[k].ID
 	}
 	if i.Mode == "smart" && !p.Local {
-		withExits, more := addExits(i.CurrentPlan(), config["proxies"].([]obj), groups, available, targets, fallback)
+		withExits, more := addExits(i.Policy, config["proxies"].([]obj), groups, available, targets, fallback)
 		config["proxies"], groups = withExits, more
 	}
 	for _, g := range compiled {

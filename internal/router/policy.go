@@ -28,13 +28,44 @@ const (
 )
 
 func ValidatePolicy(p Policy) error {
-	if len(p.Devices) > 2048 {
+	if len(p.Devices) > 2048 || len(p.Mesh) > 16 {
 		return errors.New("policy exceeds router limits")
 	}
 	for _, d := range p.Devices {
 		if _, e := deviceMatch(d.Address); e != nil || (d.Target != "@proxy" && !validTarget(d.Target)) {
 			return errors.New("invalid device route")
 		}
+	}
+	via := func(s string) bool { return s == "" || validTarget(s) && !strings.HasPrefix(s, "exit:") }
+	if x := p.Exits; x != nil {
+		if w := x.WARP; w != nil && (!via(w.Via) || w.Protocol != "" && w.Protocol != "masque" && w.Protocol != "wireguard") {
+			return errors.New("invalid chained exit")
+		}
+		if v := x.VPNGate; v != nil {
+			if !via(v.Via) || v.Count < 0 || v.Count > 10 || len(v.Countries) > 32 || v.Mode != "" && v.Mode != "site" && v.Mode != "single" {
+				return errors.New("invalid chained exit")
+			}
+			for _, c := range v.Countries {
+				if !regionCode.MatchString(c) {
+					return errors.New("invalid chained exit")
+				}
+			}
+		}
+	}
+	meshes := map[string]bool{}
+	for _, m := range p.Mesh {
+		if !meshID.MatchString(m.ID) || meshes[m.ID] || strings.TrimSpace(m.Name) == "" || utf8.RuneCountInString(m.Name) > 64 ||
+			!slices.Contains([]string{"tailscale", "zerotier", "easytier"}, m.Kind) || m.Hostname != "" && !hostLabel.MatchString(m.Hostname) ||
+			!via(m.Via) || len(m.Network) > 128 || strings.ContainsAny(m.Network, "\r\n\x00") || len(m.Peers) > 8 || m.Kind == "easytier" && len(m.Peers) == 0 {
+			return errors.New("invalid mesh network")
+		}
+		if m.ControlURL != "" {
+			u, e := url.Parse(m.ControlURL)
+			if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(m.ControlURL) > 256 {
+				return errors.New("invalid mesh network")
+			}
+		}
+		meshes[m.ID] = true
 	}
 	if len(p.Plans) > 32 {
 		return errors.New("invalid plan")
@@ -76,50 +107,18 @@ func validTarget(s string) bool {
 	return s == subscription.Direct || s == subscription.Reject || s == Local || planTarget(s) && len(s) < 100 || strings.HasPrefix(s, "group:") && len(s) < 100
 }
 
-// validatePlan checks what a plan holds: its groups, rules, default route, hidden regions, exits
-// and networks.
+// validatePlan checks what a plan holds: its groups, rules, default route and hidden regions.
 func validatePlan(p Plan) error {
 	if e := validateGroups(p.Groups); e != nil {
 		return e
 	}
-	if len(p.Rules) > maxPlanRules || len(p.Hidden) > 64 || len(p.Mesh) > 16 || p.Final != "" && !validTarget(p.Final) {
+	if len(p.Rules) > maxPlanRules || len(p.Hidden) > 64 || p.Final != "" && !validTarget(p.Final) {
 		return errors.New("policy exceeds router limits")
 	}
 	for _, code := range p.Hidden {
 		if !regionCode.MatchString(code) {
 			return errors.New("invalid region")
 		}
-	}
-	via := func(s string) bool { return s == "" || validTarget(s) && !strings.HasPrefix(s, "exit:") }
-	if x := p.Exits; x != nil {
-		if w := x.WARP; w != nil && (!via(w.Via) || w.Protocol != "" && w.Protocol != "masque" && w.Protocol != "wireguard") {
-			return errors.New("invalid chained exit")
-		}
-		if v := x.VPNGate; v != nil {
-			if !via(v.Via) || v.Count < 0 || v.Count > 10 || len(v.Countries) > 32 || v.Mode != "" && v.Mode != "site" && v.Mode != "single" {
-				return errors.New("invalid chained exit")
-			}
-			for _, c := range v.Countries {
-				if !regionCode.MatchString(c) {
-					return errors.New("invalid chained exit")
-				}
-			}
-		}
-	}
-	meshes := map[string]bool{}
-	for _, m := range p.Mesh {
-		if !meshID.MatchString(m.ID) || meshes[m.ID] || strings.TrimSpace(m.Name) == "" || utf8.RuneCountInString(m.Name) > 64 ||
-			!slices.Contains([]string{"tailscale", "zerotier", "easytier"}, m.Kind) || m.Hostname != "" && !hostLabel.MatchString(m.Hostname) ||
-			!via(m.Via) || len(m.Network) > 128 || strings.ContainsAny(m.Network, "\r\n\x00") || len(m.Peers) > 8 || m.Kind == "easytier" && len(m.Peers) == 0 {
-			return errors.New("invalid mesh network")
-		}
-		if m.ControlURL != "" {
-			u, e := url.Parse(m.ControlURL)
-			if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(m.ControlURL) > 256 {
-				return errors.New("invalid mesh network")
-			}
-		}
-		meshes[m.ID] = true
 	}
 	ids := map[string]bool{}
 	for _, r := range p.Rules {

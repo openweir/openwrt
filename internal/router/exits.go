@@ -83,7 +83,7 @@ func RemoveMesh(id string) error {
 	return os.RemoveAll(filepath.Join(MeshDir, id))
 }
 
-// VPNGateServers are the servers a plan's VPN Gate exit picks from the cached list.
+// VPNGateServers are the servers the VPN Gate exit picks from the cached list.
 func VPNGateServers(v *VPNGateExit) []exits.Server {
 	c, ok := ReadVPNGate()
 	if !ok || v == nil {
@@ -100,10 +100,10 @@ func VPNGateServers(v *VPNGateExit) []exits.Server {
 	return exits.Pick(c.Servers, countries, count, c.Failed)
 }
 
-// addExits adds the plan's exits and networks to a configuration: their outbounds, VPN Gate's group,
+// addExits adds the router's exits and networks to a configuration: their outbounds, VPN Gate's group,
 // and their names as rule targets. An exit without its device or list, or a network without its key,
 // is left out; rules to it wait.
-func addExits(plan Plan, proxies []obj, groups []obj, available, targets map[string]bool, fallback string) ([]obj, []obj) {
+func addExits(policy Policy, proxies []obj, groups []obj, available, targets map[string]bool, fallback string) ([]obj, []obj) {
 	dialer := func(via string) string {
 		if via == "" {
 			return ""
@@ -116,7 +116,7 @@ func addExits(plan Plan, proxies []obj, groups []obj, available, targets map[str
 		}
 		return coreTarget(via)
 	}
-	if x := plan.Exits; x != nil {
+	if x := policy.Exits; x != nil {
 		if w := x.WARP; w != nil && w.Enabled {
 			if a, ok := ReadWARP(); ok {
 				if o := exits.Outbound(a, "exit:warp", dialer(w.Via)); o != nil {
@@ -141,7 +141,10 @@ func addExits(plan Plan, proxies []obj, groups []obj, available, targets map[str
 			}
 		}
 	}
-	for _, m := range plan.Mesh {
+	for _, m := range policy.Mesh {
+		if !m.On() {
+			continue
+		}
 		n := exits.Network{ID: m.ID, Name: "mesh:" + m.ID, Kind: m.Kind, Hostname: m.Hostname, Dialer: dialer(m.Via), ControlURL: m.ControlURL, Peers: m.Peers}
 		if m.Kind == exits.KindZeroTier {
 			n.NetworkID = m.Network
@@ -163,6 +166,6 @@ func addExits(plan Plan, proxies []obj, groups []obj, available, targets map[str
 // meshKey names the networks the core runs: the core keeps a replaced network's node alive until it
 // is collected, so a change starts the core again instead of reloading it.
 func meshKey(i Intent) string {
-	b, _ := json.Marshal(i.CurrentPlan().Mesh)
+	b, _ := json.Marshal(i.Policy.Mesh)
 	return string(b)
 }

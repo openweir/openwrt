@@ -9,14 +9,13 @@ import (
 	"github.com/openweir/openwrt/internal/subscription"
 )
 
-// legacyPolicy is how older releases kept plans: custom rules, groups, regions, exits and networks
-// laid over the subscription's own routing or the template, the plan in use inline.
+// legacyPolicy is how older releases kept plans: custom rules, groups and regions laid over the
+// subscription's own routing or the template, the plan in use inline. Their exits and networks
+// decode into the router's own (Policy.UnmarshalJSON).
 type legacyPolicy struct {
 	Groups   []LocalGroup `json:"groups"`
 	Rules    []CustomRule `json:"rules"`
 	Hidden   []string     `json:"hidden_regions"`
-	Exits    *Exits       `json:"exits"`
-	Mesh     []Mesh       `json:"mesh"`
 	Routing  string       `json:"routing"`
 	PlanID   string       `json:"plan_id"`
 	PlanName string       `json:"plan_name"`
@@ -71,11 +70,28 @@ func upgradeIntent(i Intent, s profileStore, r subscription.Routing) Intent {
 		return proxyGroup
 	}
 
+	if i.Policy.Exits != nil {
+		x := *i.Policy.Exits
+		if x.WARP != nil {
+			w := *x.WARP
+			w.Via, x.WARP = target(w.Via), &w
+		}
+		if x.VPNGate != nil {
+			v := *x.VPNGate
+			v.Via, x.VPNGate = target(v.Via), &v
+		}
+		i.Policy.Exits = &x
+	}
+	i.Policy.Mesh = slices.Clone(i.Policy.Mesh)
+	for k := range i.Policy.Mesh {
+		i.Policy.Mesh[k].Via = target(i.Policy.Mesh[k].Via)
+	}
+
 	taken := map[string]bool{SubscriptionPlan: true}
 	convert := func(pl Plan) Plan {
 		if len(pl.Groups) == 0 && len(pl.Rules) == 0 && !own && !taken[DefaultPlan] {
 			taken[DefaultPlan] = true
-			return Plan{ID: DefaultPlan, Hidden: pl.Hidden, Exits: pl.Exits, Mesh: pl.Mesh}
+			return Plan{ID: DefaultPlan, Hidden: pl.Hidden}
 		}
 		base := pl.ID
 		if !planID.MatchString(base) {
@@ -86,7 +102,7 @@ func upgradeIntent(i Intent, s profileStore, r subscription.Routing) Intent {
 			id = base[:min(len(base), 56)] + "-" + strconv.Itoa(n)
 		}
 		taken[id] = true
-		out := Plan{ID: id, Name: first(pl.Name, "我的方案"), Edited: true, Template: version, Final: final, Hidden: pl.Hidden, Exits: pl.Exits, Mesh: pl.Mesh}
+		out := Plan{ID: id, Name: first(pl.Name, "我的方案"), Edited: true, Template: version, Final: final, Hidden: pl.Hidden}
 		mine := map[string]bool{}
 		for _, g := range pl.Groups {
 			g.Others = slices.Clone(g.Others)
@@ -113,26 +129,10 @@ func upgradeIntent(i Intent, s profileStore, r subscription.Routing) Intent {
 			}
 			out.Rules = append(out.Rules, cr)
 		}
-		if out.Exits != nil {
-			x := *out.Exits
-			if x.WARP != nil {
-				w := *x.WARP
-				w.Via, x.WARP = target(w.Via), &w
-			}
-			if x.VPNGate != nil {
-				v := *x.VPNGate
-				v.Via, x.VPNGate = target(v.Via), &v
-			}
-			out.Exits = &x
-		}
-		out.Mesh = slices.Clone(out.Mesh)
-		for k := range out.Mesh {
-			out.Mesh[k].Via = target(out.Mesh[k].Via)
-		}
 		i.Policy.Upgraded = true
 		return out
 	}
-	active := convert(Plan{ID: first(old.PlanID, "daily"), Name: old.PlanName, Groups: old.Groups, Rules: old.Rules, Hidden: old.Hidden, Exits: old.Exits, Mesh: old.Mesh})
+	active := convert(Plan{ID: first(old.PlanID, "daily"), Name: old.PlanName, Groups: old.Groups, Rules: old.Rules, Hidden: old.Hidden})
 	i.Policy.Plans = append(i.Policy.Plans, active)
 	for _, pl := range old.Plans {
 		i.Policy.Plans = append(i.Policy.Plans, convert(pl))
