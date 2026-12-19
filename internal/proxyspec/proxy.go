@@ -18,9 +18,11 @@ func str(m map[string]any, k string) string { v, _ := m[k].(string); return v }
 // Safe applies the router-safety policy to a whole mihomo proxy, whatever format it came
 // from: a protocol the router knows to run only its own connections, with no option that
 // reaches into the router (Unsafe). A dialer-proxy stays a name; the document resolves it.
+// Mesh networks join through the router's own networks; vless-reverse needs a VLESS inbound it never runs.
 func Safe(v map[string]any) error {
 	switch str(v, "type") {
-	case "http", "ss", "ssr", "socks5", "vless", "vmess", "trojan", "snell", "hysteria", "hysteria2", "tuic", "anytls", "naive", "nowhere", "mieru", "ssh", "wireguard", "juicity":
+	case "http", "ss", "ssr", "socks5", "vless", "vmess", "trojan", "snell", "hysteria", "hysteria2", "tuic", "anytls", "naive", "nowhere", "mieru", "ssh", "wireguard",
+		"sudoku", "trusttunnel", "shadowquic", "masque", "gost-relay", "openvpn":
 	default:
 		return ErrProtocol
 	}
@@ -45,7 +47,7 @@ func unsafe(v any, depth int) bool {
 	case map[string]any:
 		for k, x := range m {
 			switch k {
-			case "interface-name", "routing-mark", "netns", "ip-stack", "ca", "ca-path", "private-key-path", "key-path", "client-cert", "client-key", "wg-opts", "plugin-path":
+			case "interface-name", "routing-mark", "netns", "ip-stack", "ca-path", "private-key-path", "key-path", "client-cert", "client-key", "wg-opts", "plugin-path":
 				return true
 			case "dialer-proxy":
 				// A chain names a proxy or group of the same document, which resolves it.
@@ -56,8 +58,12 @@ func unsafe(v any, depth int) bool {
 				if !strings.HasPrefix(str(m, k), "-----BEGIN CERTIFICATE-----") {
 					return true
 				}
+			case "ca":
+				if depth != 0 || str(m, "type") != "openvpn" {
+					return true
+				}
 			case "private-key":
-				if depth != 0 || str(m, "type") != "wireguard" {
+				if typ := str(m, "type"); depth != 0 || (typ != "wireguard" && typ != "masque") {
 					return true
 				}
 			}

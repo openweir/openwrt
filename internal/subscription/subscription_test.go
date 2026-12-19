@@ -67,6 +67,62 @@ func TestAllProtocolsImport(t *testing.T) {
 		})
 	}
 }
+
+const openVPNCA = `-----BEGIN CERTIFICATE-----
+MIIBEjCBugIJAMfaleNEZpkhMAoGCCqGSM49BAMCMBIxEDAOBgNVBAMMB3Rlc3Qt
+Y2EwHhcNMjYxMjE5MTczMjUxWhcNMzYxMjE2MTczMjUxWjASMRAwDgYDVQQDDAd0
+ZXN0LWNhMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEW+Ij1U9v3ZAiYPB8oqyP
+EeYq1tNTCCXkof1+ZhogYRWJZFb4UxYT3h8RSTjraHgAP5kxb5qC0yu9tIneGJ+n
+ZDAKBggqhkjOPQQDAgNHADBEAiAKZRY0Ewcn96YDBb1g+bYoMe/BkIg6/EfZHFsK
+Tg5Q0wIgWSr1+IJ+yNq7PTWWi724zUAp16yPaC6omyErJ+R7Ad4=
+-----END CERTIFICATE-----`
+
+const masqueKey = "MHcCAQEEIDMYdC36hp7Yl0vvxY1VKz4UDMlHrt4zY3EItA9LnbeBoAoGCCqGSM49AwEHoUQDQgAEW+Ij1U9v3ZAiYPB8oqyPEeYq1tNTCCXkof1+ZhogYRWJZFb4UxYT3h8RSTjraHgAP5kxb5qC0yu9tIneGJ+nZA=="
+const masquePub = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEW+Ij1U9v3ZAiYPB8oqyPEeYq1tNTCCXkof1+ZhogYRWJZFb4UxYT3h8RSTjraHgAP5kxb5qC0yu9tIneGJ+nZA=="
+
+func TestClashClientProtocolsImport(t *testing.T) {
+	doc := `proxies:
+  - {name: SD, type: sudoku, server: host.example, port: 443, key: fixture-key}
+  - {name: TT, type: trusttunnel, server: host.example, port: 443, username: u, password: fixture-password}
+  - {name: SQ, type: shadowquic, server: host.example, port: 443, username: u, password: fixture-password}
+  - {name: GR, type: gost-relay, server: host.example, port: 443, username: u, password: fixture-password}
+  - {name: JC, type: juicity, server: host.example, port: 443, uuid: 7e52ffc3-393c-432f-9afc-598762919983, password: fixture-password}
+  - name: MQ
+    type: masque
+    server: host.example
+    port: 443
+    private-key: ` + masqueKey + `
+    public-key: ` + masquePub + `
+    ip: 172.16.0.2
+  - name: OV
+    type: openvpn
+    server: host.example
+    port: 443
+    username: u
+    password: fixture-password
+    ca: |
+      ` + strings.ReplaceAll(openVPNCA, "\n", "\n      ") + "\n"
+	p := mustParse(t, doc)
+	want := map[string]struct{ field, value string }{
+		"sudoku":      {"key", "fixture-key"},
+		"trusttunnel": {"password", "fixture-password"},
+		"shadowquic":  {"password", "fixture-password"},
+		"gost-relay":  {"password", "fixture-password"},
+		"masque":      {"private-key", masqueKey},
+		"openvpn":     {"ca", openVPNCA},
+	}
+	for _, n := range p.Nodes {
+		c, ok := want[n.Protocol]
+		if !ok || n.Outbound[c.field] != c.value {
+			t.Fatal(n.Protocol, c.field)
+		}
+		delete(want, n.Protocol)
+	}
+	if len(want) != 0 {
+		t.Fatal("missing protocols", p.Notices)
+	}
+}
+
 func TestInputVariantsAndIdentity(t *testing.T) {
 	p := mustParse(t, primary)
 	n := mustParse(t, basic).Nodes[0]
