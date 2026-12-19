@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/openweir/openwrt/internal/control"
 	"github.com/openweir/openwrt/internal/exits"
 	"github.com/openweir/openwrt/internal/router"
 )
@@ -47,6 +48,9 @@ type gateView struct {
 	Servers   int          `json:"servers"`
 }
 type meshView struct {
+	State     string `json:"state,omitempty"`
+	Address   string `json:"address,omitempty"`
+	Devices   int    `json:"devices,omitempty"`
 	HasSecret bool   `json:"has_secret"`
 	NodeID    string `json:"node_id,omitempty"`
 	Warning   string `json:"warning,omitempty"`
@@ -102,7 +106,7 @@ func memTotal() uint64 {
 }
 
 // exitsView is what the settings page shows of the exits and networks.
-func exitsView(i router.Intent) map[string]any {
+func exitsView(i router.Intent, live []control.MeshStatus, liveOK bool) map[string]any {
 	var gate *router.VPNGateExit
 	if i.Policy.Exits != nil {
 		gate = i.Policy.Exits.VPNGate
@@ -113,11 +117,40 @@ func exitsView(i router.Intent) map[string]any {
 		ok, warning := exits.Supported(kind, runtime.GOARCH, mem)
 		platform[kind] = supportView{ok, warning}
 	}
+	report := make(map[string]control.MeshStatus, len(live))
+	for _, entry := range live {
+		report[entry.Name] = entry
+	}
 	mesh := map[string]meshView{}
 	for _, m := range i.Policy.Mesh {
 		v := meshView{HasSecret: router.ReadMeshSecret(m.ID) != "", Warning: platform[m.Kind].Warning}
 		if m.Kind == exits.KindZeroTier {
 			v.NodeID, _ = exits.ZeroTierNodeID(filepath.Join(router.MeshDir, m.ID))
+		}
+		if liveOK && m.On() {
+			entry := report["mesh:"+m.ID]
+			switch entry.State {
+			case "online":
+				v.State = "online"
+			case "needs-login", "waiting":
+				v.State = "waiting"
+			case "failed":
+				v.State = "off"
+			default:
+				// A restarting core may not list the network yet.
+				v.State = "connecting"
+			}
+			if m.Kind == exits.KindZeroTier {
+				v.Address = entry.NodeID
+				if v.Address == "" {
+					v.Address = v.NodeID
+				}
+			} else if len(entry.Addresses) > 0 {
+				v.Address = entry.Addresses[0]
+			}
+			if m.Kind == exits.KindTailscale {
+				v.Devices = entry.PeerCount
+			}
 		}
 		mesh[m.ID] = v
 	}
@@ -130,8 +163,36 @@ type exitArgs struct {
 	Secret   string `json:"secret,omitempty"`
 }
 
-// exitWrite registers WARP, fetches VPN Gate's list again, or keeps or forgets a network's key. What
-// changes the configuration starts the core's refresh.
+// meshLogin asks the core for the page that signs a Tailscale or ZeroTier network in. The page opens
+// it in the browser, so only an https address passes.
+func meshLogin(ctx context.Context, status router.Status, id string, login func(context.Context, string) (string, error)) (map[string]string, error) {
+	for _, m := range status.Intent.Policy.Mesh {
+		if m.ID != id {
+			continue
+		}
+		if !m.On() || (m.Kind != exits.KindTailscale && m.Kind != exits.KindZeroTier) {
+			return nil, exits.ErrMeshLogin
+		}
+		if status.Phase != "running" {
+			return nil, errors.New("core is not running")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		raw, err := login(ctx, "mesh:"+id)
+		if err != nil {
+			return nil, exits.ErrMeshLogin
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+			return nil, exits.ErrMeshLogin
+		}
+		return map[string]string{"url": raw}, nil
+	}
+	return nil, exits.ErrMeshID
+}
+
+// exitWrite registers WARP, fetches VPN Gate's list again, signs a network in, or keeps or forgets a
+// network's key. What changes the configuration starts the core's refresh.
 func (s *app) exitWrite(ctx context.Context, status router.Status, r request) (any, error) {
 	var args exitArgs
 	if len(r.Args) > 0 {
@@ -176,6 +237,8 @@ func (s *app) exitWrite(ctx context.Context, status router.Status, r request) (a
 			}
 			return json.Marshal(map[string]any{"vpngate": gateState(gate)})
 		})
+	case "mesh_login":
+		return meshLogin(ctx, status, args.ID, s.sys.Client().MeshLogin)
 	case "mesh_secret":
 		if args.Secret == "" || len(args.Secret) > 512 || strings.ContainsFunc(args.Secret, unicode.IsControl) {
 			return nil, exits.ErrMeshSecret

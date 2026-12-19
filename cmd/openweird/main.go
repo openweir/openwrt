@@ -408,7 +408,14 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		}
 		return map[string]bool{"accepted": true}, nil
 	case "exits":
-		return exitsView(s.m.Status().Intent), nil
+		status := s.m.Status()
+		if status.Phase != "running" {
+			return exitsView(status.Intent, nil, false), nil
+		}
+		c, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		live, err := s.sys.Client().Mesh(c)
+		return exitsView(status.Intent, live, err == nil), nil
 	case "close_connections":
 		// One connection by its ID, or every one the core relays.
 		if phase, _, _ := s.m.RuntimeState(); phase != "running" {

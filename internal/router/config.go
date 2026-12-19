@@ -186,8 +186,8 @@ type Mesh struct {
 
 func (m Mesh) On() bool { return m.Enabled == nil || *m.Enabled }
 
-// waits reports a target that may be missing for a while: an exit turned off, a network turned off
-// or without its key, or a region without nodes the core can use.
+// waits reports a target that may be missing for a while: an exit turned off, a network turned off,
+// EasyTier without its secret, or a region without nodes the core can use.
 func waits(s string) bool {
 	return strings.HasPrefix(s, "exit:") || strings.HasPrefix(s, "mesh:") || strings.HasPrefix(s, "region:")
 }
