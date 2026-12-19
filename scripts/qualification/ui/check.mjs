@@ -485,6 +485,24 @@ async function checkMapMoves(browser, base) {
 		await tag.first().waitFor();
 		await page.waitForTimeout(800);
 		const home = await land();
+		// Every place on the map sits at its table longitude and latitude in the land's own frame, on
+		// whichever copy of the world is in view.
+		const table = new Map(JSON.parse(await fs.readFile(regionTable, 'utf8')).map((r) => [r.names['zh-CN'], r]));
+		const drawn = await page.evaluate(() => {
+			const [, cx, cy, s] = document.querySelector('.ow-map-svg > g').getAttribute('transform')
+				.match(/translate\(([-\d.]+) ([-\d.]+)\) scale\(([\d.]+)\)/).map(Number);
+			return { cx, cy, scale: s * 10, hits: [...document.querySelectorAll('.ow-map-hit')].map((h) => [h.dataset.label.split(' · ')[0], +h.getAttribute('cx'), +h.getAttribute('cy')]) };
+		});
+		const mercator = (lat) => (Math.log(Math.tan(Math.PI / 4 + (Math.max(-80, Math.min(84, lat)) * Math.PI) / 360)) * 180) / Math.PI;
+		const turn = 360 * drawn.scale;
+		const misplaced = drawn.hits.filter(([name, x, y]) => {
+			const r = table.get(name);
+			if (!r) return true;
+			const across = x - drawn.cx - r.lon * drawn.scale;
+			return Math.abs(across - Math.round(across / turn) * turn) > 0.3 || Math.abs(y - (drawn.cy - mercator(r.lat) * drawn.scale)) > 0.3;
+		});
+		assert.ok(drawn.hits.length >= 20, 'the map shows the places around the exit');
+		assert.deepEqual(misplaced, [], 'each place sits where the region table puts it');
 		assert.equal(await tag.count(), 1, 'one exit in use, one label');
 		assert.match(await tag.textContent(), /^香港 01( · (\d+ ms|超时))?$/, 'the way out names the node in use and its latency, not a count');
 		const clear = () => page.evaluate(() => {
@@ -540,7 +558,8 @@ async function checkMapMoves(browser, base) {
 			picked = true;
 		}
 		assert.ok(picked, 'a second group can go out through Japan');
-		await page.waitForFunction(() => document.querySelectorAll('.ow-map-mark').length === 2, null, { timeout: 10000 });
+		// At once, not at the next poll of the groups.
+		await page.waitForFunction(() => document.querySelectorAll('.ow-map-mark').length === 2, null, { timeout: 2500 });
 		await page.waitForTimeout(800);
 		assert.equal(await page.locator('.ow-map-hit[data-label="日本"]').count(), 1, 'the second exit is marked, not a grey place');
 		const texts = await tag.allTextContents();
@@ -550,12 +569,12 @@ async function checkMapMoves(browser, base) {
 		assert.ok(await clear(), 'the labels keep clear of the cards and of each other');
 		const framed = await page.evaluate(() => {
 			const map = document.querySelector('.ow-map').getBoundingClientRect();
-			const cards = [...document.querySelectorAll('.ow-map-status, .ow-map-panel')].map((el) => el.getBoundingClientRect());
+			const cards = [...document.querySelectorAll('.ow-map-status, .ow-map-panel, aside.ow-panel')].map((el) => el.getBoundingClientRect());
 			return [...document.querySelectorAll('.ow-map-mark')].map((el) => el.getBoundingClientRect()).every((m) =>
 				m.left >= map.left && m.right <= map.right && m.top >= map.top && m.bottom <= map.bottom &&
 				cards.every((c) => m.right <= c.left || c.right <= m.left || m.bottom <= c.top || c.bottom <= m.top));
 		});
-		assert.ok(framed, 'both exits are in view, clear of the cards');
+		assert.ok(framed, 'both exits are in view, clear of the cards and of the groups beside the map');
 		assert.ok((await zoom()) <= Number(home.match(/scale\(([\d.]+)\)/)[1]), 'framing never zooms in past the default');
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }

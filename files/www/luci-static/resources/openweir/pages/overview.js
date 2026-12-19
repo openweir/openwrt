@@ -304,7 +304,7 @@ export async function overview(ui) {
 	};
 	let used = null;
 	function exits() {
-		if (used?.picks === net.picks && used.live === net.live) return used.list;
+		if (used) return used;
 		const follow = router(cat, net, running);
 		const heads = intent.mode === 'global' ? ['@global']
 			: intent.mode === 'smart' ? cat.groups.filter((g) => !g.hidden && !g.id.startsWith('region:')).map((g) => g.id) : [];
@@ -317,8 +317,7 @@ export async function overview(ui) {
 			if (!out) list.push((out = { place, node: end, viaRegion: false }));
 			out.viaRegion ||= chain.some(regional);
 		}
-		used = { picks: net.picks, live: net.live, list };
-		return list;
+		return (used = list);
 	}
 	function marked() {
 		const place = shown();
@@ -603,6 +602,7 @@ export async function overview(ui) {
 		});
 	}
 	const panel = cat.primary ? groupPanel(ui, cat, net, () => {
+		used = null;
 		nodeId = exitNode();
 		drawMap();
 		timer();
@@ -625,6 +625,7 @@ export async function overview(ui) {
 	if (cat.primary) {
 		net.changed = () => {
 			panel.redraw();
+			used = null;
 			nodeId = exitNode();
 			drawMap();
 			timer();

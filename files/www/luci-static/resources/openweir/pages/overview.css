@@ -1,3 +1,8 @@
+@property --ow-lead {
+	syntax: '<length>';
+	inherits: true;
+	initial-value: 0px;
+}
 .ow .ow-home {
 	--ow-panel: 360px;
 	--ow-lead: calc(104px + var(--ow-panel));
