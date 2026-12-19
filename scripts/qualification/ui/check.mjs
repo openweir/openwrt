@@ -103,6 +103,22 @@ async function actionShows(page, text, { danger = false } = {}) {
 		.filter({ hasText: new RegExp('^' + text + '$') })
 		.waitFor();
 }
+// 快速连接, 添加订阅 and 下载内核并连接 are the map card's blue button; its picture is file's.
+async function primaryAction(page, text, file) {
+	await actionShows(page, text);
+	await page.mouse.move(0, 0);
+	await page.waitForFunction(() => {
+		const button = document.querySelector('.ow-map-action.ow-map-primary');
+		if (!button) return false;
+		const probe = document.createElement('i');
+		probe.style.color = 'var(--ow-brand)';
+		button.append(probe);
+		const brand = getComputedStyle(probe).color;
+		probe.remove();
+		return getComputedStyle(button).backgroundColor === brand && getComputedStyle(button).color === 'rgb(255, 255, 255)';
+	}, null, { timeout: 5000 }).catch(() => assert.fail(text + ' is not the blue primary button'));
+	await page.locator('.ow-map-card').screenshot({ path: path.join(output, file) });
+}
 // A row's ⋯ and an item of the menu it opens.
 async function choose(page, trigger, item) {
 	await trigger.click();
@@ -244,6 +260,7 @@ async function checkKernelPreparation(browser, base, viewport) {
 			window.model.saved.enabled = false;
 		});
 		await go(page, '首页');
+		await primaryAction(page, '下载内核并连接', 'map-kernel-' + viewport.width + '.png');
 		await go(page, '设置');
 		const kernelReads = () => page.evaluate(() => window.model.trace.filter((op) => op === 'kernel_read').length);
 		const before = await kernelReads();
@@ -2429,7 +2446,7 @@ try {
 		// The map card offers it again, once a reload no longer opens it by itself.
 		await stateTitle(page, '还没有订阅').waitFor();
 		await page.reload();
-		await actionShows(page, '添加订阅');
+		await primaryAction(page, '添加订阅', 'map-empty-' + width + '.png');
 		assert.equal(await page.locator('dialog[open]').count(), 0);
 		await page.locator('.ow-map-action').click();
 		await setup.getByRole('button', { name: '下一步' }).click();
@@ -2448,7 +2465,7 @@ try {
 		await setup.waitFor({ state: 'hidden' });
 		// Back on the home page the subscription heads the panel, and the card offers 快速连接.
 		await page.locator('.ow-panel-title').getByText('router-fixture', { exact: true }).waitFor();
-		await actionShows(page, '快速连接');
+		await primaryAction(page, '快速连接', 'map-off-' + width + '.png');
 		assert.equal(await page.evaluate(() => window.model.trace.includes('source')), false, 'first file uses backend default');
 		await checkAccountSelection(page, base);
 		await checkAccountSelection(page, base, { retry: true });

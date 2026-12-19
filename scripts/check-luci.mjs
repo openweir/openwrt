@@ -1,6 +1,6 @@
 // Check the LuCI interface as the browser loads it: views (view/) are function bodies LuCI
-// evaluates, the rest ES modules whose relative imports must exist; every choice in the node forms
-// offers a list.
+// evaluates, the rest ES modules whose relative imports must exist; every class a stylesheet
+// styles is one a script sets; every choice in the node forms offers a list.
 // Usage: node scripts/check-luci.mjs [www root]
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -46,6 +46,31 @@ try {
 	rmSync(work, { recursive: true, force: true });
 }
 
+// A class is set when a script's string holds it, or when a script builds it at run time from a
+// prefix ('ow-map-' + kind, `ow-${size}`) and a string elsewhere holds the rest ('primary').
+const strings = [], prefixes = new Set();
+for (const file of files) {
+	const source = readFileSync(file, 'utf8');
+	for (const m of source.matchAll(/'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)) {
+		const [, single, double, template] = m;
+		strings.push(template === undefined ? single ?? double : template.replace(/\$\{[^}]*\}/g, ' '));
+		if (template !== undefined) for (const [, prefix] of template.matchAll(/(ow-[\w-]*?-?)\$\{/g)) prefixes.add(prefix);
+		else if (/^\s*\+/.test(source.slice(m.index + m[0].length))) {
+			const prefix = /ow-[\w-]*$/.exec(single ?? double)?.[0];
+			if (prefix?.endsWith('-')) prefixes.add(prefix);
+		}
+	}
+}
+const words = new Set(strings.flatMap((text) => text.split(/[^\w-]+/)));
+const whole = new Set(strings);
+const set = (name) => words.has(name) || [...prefixes].some((prefix) => name.startsWith(prefix) && whole.has(name.slice(prefix.length)));
+const styled = new Map();
+for (const file of all.filter((file) => file.endsWith('.css'))) {
+	const css = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+	for (const [, name] of css.matchAll(/\.(ow-[\w-]+)/g)) if (!styled.has(name)) styled.set(name, path.relative(root, file));
+}
+for (const [name, file] of styled) if (!set(name)) failures.push(`${file}: styles .${name}, which no script sets`);
+
 const forms = path.join(root, 'openweir', 'protocols.js');
 if (existsSync(forms)) {
 	globalThis.document = { documentElement: { lang: 'zh-CN' } };
@@ -62,4 +87,4 @@ if (failures.length) {
 	console.error(failures.join('\n'));
 	process.exit(1);
 }
-console.log(`${files.length} LuCI scripts parse and their imports exist; the node forms' choices are lists`);
+console.log(`${files.length} LuCI scripts parse and their imports exist; ${styled.size} styled classes are set; the node forms' choices are lists`);
