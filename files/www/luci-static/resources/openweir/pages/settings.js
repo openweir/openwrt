@@ -46,44 +46,44 @@ export async function settings(ui) {
 	};
 	const lined = (row, key) => [row, ui.feedback(row, key)];
 	const group = (title, ...rows) => h('section', { class: 'ow-set-group', 'aria-label': title }, h('h2', {}, title), h('div', { class: 'ow-list' }, ...rows.flat()));
-	const regionRow = kv(t('区域绕过'), t('绕过的地区直连，不经内核；在海外选「绕过海外」；全局模式下不生效'),
+	const regionRow = kv(t('区域绕过'), t('全局模式下不生效'),
 		focusKeys(segment(ui, t('区域绕过'), [['off', tc('bypass', '关闭')], ['mainland', t('绕过大陆')], ['overseas', t('绕过海外')]],
 			prefs.region_bypass || 'off', (v) => saveP({ region_bypass: v }), { size: 'sm' }), 'region'));
 	const proxyGroup = group(t('代理'),
-		lined(kv(t('新设备默认'), t('新接入的设备先按这个走'), focusKeys(segment(ui, t('新设备默认'), [['proxy', t('代理')], ['direct', t('直连')]],
+		lined(kv(t('新设备默认'), null, focusKeys(segment(ui, t('新设备默认'), [['proxy', t('代理')], ['direct', t('直连')]],
 			policy.default_direct ? 'direct' : 'proxy', (v) => savePolicy({ default_direct: v === 'direct' }), { size: 'sm' }), 'default'))),
 		lined(regionRow),
-		lined(kv(t('开机启动'), t('路由器重启后自动连接'), toggle(ui, t('开机启动'), prefs.enabled, (v) => saveP({ enabled: v })))),
+		lined(kv(t('开机启动'), null, toggle(ui, t('开机启动'), prefs.enabled, (v) => saveP({ enabled: v })))),
 	);
 	const latencyGroup = group(t('测速'), ...latencyRows(ui, prefs.latency || {}, (latency) => saveP({ latency }), lined));
 	const overseas = intent.mode === 'smart' && prefs.region_bypass === 'overseas';
 	const dnsGroup = group('DNS',
-		lined(kv(t('DNS 保护'), t('由内核解析，防污染'), toggle(ui, t('DNS 保护'), prefs.dns, (v) => saveP({ dns: v })))),
+		lined(kv(t('DNS 保护'), null, toggle(ui, t('DNS 保护'), prefs.dns, (v) => saveP({ dns: v })))),
 		upstreamRow(ui, t('国内域名'), overseas ? t('经代理解析') : t('直连解析'), 'domestic', prefs.dns_domestic, (v) => saveP({ dns_domestic: v })),
 		upstreamRow(ui, t('其他域名'), overseas ? t('直连加密解析') : t('经代理加密解析'), 'foreign', prefs.dns_foreign, (v) => saveP({ dns_foreign: v })),
 	);
 	const failOpen = prefs.fail_open !== false;
 	const failOpenLabel = t('代理无响应时回退直连');
 	const fallback = toggle(ui, failOpenLabel, failOpen, (v) => saveP({ fail_open: v }));
-	fallback.setAttribute('aria-describedby', 'ow-fail-open-help');
+	if (!failOpen) fallback.setAttribute('aria-describedby', 'ow-fail-open-help');
 	const exporter = ui.button(t('导出…'), () => exportDiagnostics(ui), 'ow-sm');
 	exporter.dataset.focusKey = 'diagnostics';
 	const faultGroup = group(t('故障与恢复'),
-		lined(kv(failOpenLabel, h('small', { id: 'ow-fail-open-help' }, failOpen ? t('连续 3 次检查失败后恢复直连') : t('内核故障时代理流量中断')), fallback)),
-		lined(kv(t('节点失联时自动切换'), t('切到同组可用节点'),
+		lined(kv(failOpenLabel, failOpen ? null : h('small', { id: 'ow-fail-open-help' }, t('内核故障时代理流量中断')), fallback)),
+		lined(kv(t('节点失联时自动切换'), null,
 			toggle(ui, t('节点失联时自动切换'), policy.auto_failover !== false, (v) => savePolicy({ auto_failover: v })))),
-		lined(kv(t('记录连接'), t('在活动里保留每条连接的去向'),
+		lined(kv(t('记录连接'), null,
 			toggle(ui, t('记录连接'), policy.record_connections !== false, (v) => savePolicy({ record_connections: v })))),
-		kv(t('日志'), t('服务、内核和后台任务的记录'), onward(ui, t('查看日志'), () => ui.go('logs'))),
-		lined(kv(t('诊断信息'), t('日志、配置和运行环境打包成一个文件，去掉密钥和订阅链接'), exporter), 'diagnostics'),
+		kv(t('日志'), null, onward(ui, t('查看日志'), () => ui.go('logs'))),
+		lined(kv(t('诊断信息'), null, exporter), 'diagnostics'),
 	);
 	const updateGroup = group(tc('section', '更新'),
-		lined(kv(t('订阅自动更新'), prefs.auto_update === true ? updateInterval(ui, prefs.update_hours > 0 ? prefs.update_hours : 6, saveP) : t('只在手动更新时获取'),
+		lined(kv(t('订阅自动更新'), prefs.auto_update === true ? updateInterval(ui, prefs.update_hours > 0 ? prefs.update_hours : 6, saveP) : null,
 			toggle(ui, t('订阅自动更新'), prefs.auto_update === true, (on) => saveP(autoUpdate(prefs, on))))),
 		kvOf(t('OpenWeir 插件'), ...pluginUpdate(ui)),
 		kvOf(...kernelSummary(ui, kernel, kernelUpdates)),
 		kvOf(t('内核存储位置'), ...kernelStorage(ui, kernel, kernelUpdates, segment)),
-		kv(t('大陆域名与 IP 列表'), t('每周自动更新'),
+		kv(t('大陆域名与 IP 列表'), null,
 			h('span', { class: 'ow-kv-value ow-num' }, ui.status.china_lists ? t('更新于 {date}', { date: day(ui.status.china_lists) }) : t('插件内置版本'))),
 	);
 	const meshGroup = group(t('组网'), ...networkRows(ui, exits));
@@ -113,9 +113,9 @@ export async function settings(ui) {
 	const readOnly = !!ui.status.overrides_hidden;
 	backup.disabled = recover.disabled = ui.sourcesFailed || readOnly;
 	const restoreGroup = group(t('备份与恢复'),
-		lined(kv(t('导出到文件'), readOnly ? t('当前账号没有管理权限，无法导出完整的备份') : t('插件设置、订阅、方案和覆写；不含服务商的登录凭据'), backup), 'backup'),
-		lined(kv(t('从文件恢复'), readOnly ? t('当前账号没有管理权限') : t('选择合并或替换现在的内容'), recover), 'restore'),
-		lined(kv(t('恢复默认设置'), t('DNS、区域绕过、故障回退和自动切换恢复默认，代理重启一次；订阅、规则和设备设置不变'), restore), 'repair'));
+		lined(kv(t('导出到文件'), readOnly ? t('当前账号没有管理权限，无法导出完整的备份') : null, backup), 'backup'),
+		lined(kv(t('从文件恢复'), readOnly ? t('当前账号没有管理权限') : null, recover), 'restore'),
+		lined(kv(t('恢复默认设置'), null, restore), 'repair'));
 	return h('div', { class: 'ow-stack ow-settings-page' },
 		h('div', { class: 'ow-page-head' }, h('div', { class: 'ow-page-title' }, h('h1', {}, t('设置')))),
 		h('div', { class: 'ow-settings' }, proxyGroup, latencyGroup, updateGroup, dnsGroup, meshGroup, exitGroup, faultGroup, checkGroup(ui, env, kernel, prefs), restoreGroup));
@@ -298,9 +298,9 @@ function updateInterval(ui, hours, saveP) {
 const methods = [['tcp', 'TCP'], ['icmp', 'ICMP'], ['connect', 'CONNECT']];
 function latencyRows(ui, latency, save, lined) {
 	const method = methods.some(([id]) => id === latency.method) ? latency.method : 'connect';
-	const methodRow = kv(t('连通性测试'), method === 'connect' ? t('通过代理服务器测试 URL 请求。') : t('直接测试节点服务器，不经过代理。'),
+	const methodRow = kv(t('连通性测试'), null,
 		focusKeys(segment(ui, t('连通性测试'), methods, method, (v) => save({ method: v }), { size: 'sm' }), 'probe'));
-	const entry = (key, title, note, unit, attrs, valid, problem) => {
+	const entry = (key, title, unit, attrs, valid, problem) => {
 		const line = ui.feedback();
 		const current = latency[key];
 		const input = h('input', { ...attrs, value: current ?? '', 'aria-label': title, 'aria-describedby': line.id, 'data-focus-key': 'latency-' + key });
@@ -320,7 +320,7 @@ function latencyRows(ui, latency, save, lined) {
 				input.value = current ?? '';
 			}
 		});
-		return kv(title, note, h('span', { class: 'ow-interval' }, input, h('small', { class: 'ow-unit' }, unit), line));
+		return kv(title, null, h('span', { class: 'ow-interval' }, input, h('small', { class: 'ow-unit' }, unit), line));
 	};
 	const whole = (min, max) => (v) => Number.isInteger(v) && v >= min && v <= max;
 	const number = (min, max) => ({ type: 'number', min, max, step: 1, inputmode: 'numeric', class: 'ow-hours ow-wide' });
@@ -334,10 +334,10 @@ function latencyRows(ui, latency, save, lined) {
 	};
 	return [
 		lined(methodRow),
-		entry('interval', t('间隔'), t('指定间隔多长时间后需要重新发起测试。'), t('秒'), number(30, 86400), whole(30, 86400), t('请输入 {min} 到 {max} 之间的整数', { min: 30, max: 86400 })),
-		entry('timeout', tc('setting', '超时'), t('如果测试在超时前未完成，放弃测试。'), t('秒'), number(1, 30), whole(1, 30), t('请输入 {min} 到 {max} 之间的整数', { min: 1, max: 30 })),
-		entry('tolerance', t('公差'), t('只有当新优胜者的分数高于旧优胜者的分数加上公差时，才会进行线路更换。'), 'ms', number(0, 5000), whole(0, 5000), t('请输入 {min} 到 {max} 之间的整数', { min: 0, max: 5000 })),
-		entry('url', t('测试 URL'), t('测速和自动选择节点时请求的地址。'), '', { type: 'url', class: 'ow-mono ow-latency-url', spellcheck: 'false', autocomplete: 'off' }, address, t('请输入 http:// 或 https:// 开头的地址')),
+		entry('interval', t('间隔'), t('秒'), number(30, 86400), whole(30, 86400), t('请输入 {min} 到 {max} 之间的整数', { min: 30, max: 86400 })),
+		entry('timeout', tc('setting', '超时'), t('秒'), number(1, 30), whole(1, 30), t('请输入 {min} 到 {max} 之间的整数', { min: 1, max: 30 })),
+		entry('tolerance', t('公差'), 'ms', number(0, 5000), whole(0, 5000), t('请输入 {min} 到 {max} 之间的整数', { min: 0, max: 5000 })),
+		entry('url', t('测试 URL'), '', { type: 'url', class: 'ow-mono ow-latency-url', spellcheck: 'false', autocomplete: 'off' }, address, t('请输入 http:// 或 https:// 开头的地址')),
 	];
 }
 
@@ -373,7 +373,7 @@ function upstreamRow(ui, title, note, kind, list, save) {
 		const listId = 'ow-dns-' + kind + '-choices';
 		const input = h('input', {
 			type: 'text', class: 'ow-mono', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': listId,
-			placeholder: t('输入 https://、tls:// 或 IP，或从常用里选'), 'aria-label': t('添加 DNS 服务器'), spellcheck: 'false', autocomplete: 'off',
+			'aria-label': t('添加 DNS 服务器'), spellcheck: 'false', autocomplete: 'off',
 		});
 		const choices = h('div', { class: 'ow-combo-list', role: 'listbox', id: listId, 'aria-label': t('常用服务器'), hidden: true });
 		const opener = h('button', { type: 'button', class: 'ow-combo-toggle', tabindex: '-1', 'aria-label': t('常用服务器') }, icon('chevron', 14, 2));
@@ -502,9 +502,8 @@ function upstreamRow(ui, title, note, kind, list, save) {
 			if (!choices.hidden) show();
 		};
 		body.append(
-			h('div', { class: 'ow-field' }, h('span', { class: 'ow-row' }, t('服务器'), h('small', {}, t('拖动调整顺序'))), rows),
-			h('div', { class: 'ow-field' }, h('span', {}, t('添加服务器')), h('div', { class: 'ow-combo' }, input, opener, choices),
-				h('small', {}, t('最多 4 个，至少保留 1 个'))),
+			h('div', { class: 'ow-field' }, h('span', {}, t('服务器')), rows),
+			h('div', { class: 'ow-field' }, h('span', {}, t('添加服务器')), h('div', { class: 'ow-combo' }, input, opener, choices)),
 			line,
 			ui.foot(
 				ui.button(t('恢复内置'), () => { items = [...builtin]; render(); }, 'ow-text'),
@@ -515,7 +514,7 @@ function upstreamRow(ui, title, note, kind, list, save) {
 					d.close();
 				}, 'ow-primary')),
 		);
-		const d = ui.dialog(kind === 'domestic' ? t('国内域名 DNS') : t('其他域名 DNS'), body, { description: kind === 'domestic' ? t('直连解析大陆域名，按顺序使用') : t('解析其他域名，按顺序使用') });
+		const d = ui.dialog(kind === 'domestic' ? t('国内域名 DNS') : t('其他域名 DNS'), body);
 		render();
 	};
 	const manage = onward(ui, t('管理'), open);

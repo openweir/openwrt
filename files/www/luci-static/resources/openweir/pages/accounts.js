@@ -211,7 +211,7 @@ function currentCard(u, s, origin, relogin, synced) {
 function securityCard(u, site, plans) {
 	const link = (text, path) => h('a', { class: 'ow-button ow-sm', href: plans[0].origin + path, target: '_blank', rel: 'noopener' }, text, icon('external', 12));
 	return h('div', { class: 'ow-card ow-kv-card' },
-		h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('用户中心')), h('small', {}, t('购买套餐、充值和订单都在服务商的用户中心'))), link(t('打开'), '/')),
+		h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('用户中心'))), link(t('打开'), '/')),
 		h('div', { class: 'ow-kv ow-kv-actions' }, link(t('密码与两步验证'), '/settings/security'), link(t('登录设备'), '/settings/devices')),
 		h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('退出登录')), h('small', {}, t('这个账户的 {n} 份订阅从路由器上移除', { n: plans.length }))),
 			u.button(t('退出登录…'), () => logout(u, site, plans), 'ow-sm ow-danger-outline')));

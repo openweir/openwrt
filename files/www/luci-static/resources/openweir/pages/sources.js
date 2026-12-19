@@ -677,7 +677,7 @@ const switchButton = (u, on, label, key, change) => {
 };
 function combineSwitch(u) {
     const on = combined(u);
-    return kv(t('同时使用多个订阅'), t('节点按地区合并'), switchButton(u, on, t('同时使用多个订阅'), 'combine', async () => {
+    return kv(t('同时使用多个订阅'), null, switchButton(u, on, t('同时使用多个订阅'), 'combine', async () => {
         if (!on) {
             u.memory.combine = true;
             return u.refresh();
@@ -690,7 +690,7 @@ function combineSwitch(u) {
 export const autoUpdate = (prefs, on) => (on && !(prefs.update_hours > 0) ? { auto_update: true, update_hours: 6 } : { auto_update: on });
 function sortSwitch(u, prefs) {
     const on = prefs.sort_by_latency !== false;
-    return kv(t('节点按延迟排序'), t('延迟低的在前'), switchButton(u, on, t('节点按延迟排序'), 'sort-latency', async () => {
+    return kv(t('节点按延迟排序'), null, switchButton(u, on, t('节点按延迟排序'), 'sort-latency', async () => {
         await u.run('save_network', { args: { sort_by_latency: !on } });
         await u.refresh();
     }));
@@ -1109,9 +1109,9 @@ export async function subscriptions(u) {
     }
     const global = u.status.intent?.policy?.override || '';
     const lines = global.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#')).length;
-    const globalRow = kv(t('全局覆写'), [t('对所有订阅生效，在各订阅自己的覆写之前合并'), lines ? t('已设置 {n} 行', { n: lines }) : t('未设置')].join(' · '),
+    const globalRow = kv(t('全局覆写'), lines ? t('已设置 {n} 行', { n: lines }) : t('未设置'),
         u.button(t('编辑…'), () => overrideDialog(u, null), 'ow-sm'));
-    if (live.length || global) groups.push(section(t('覆写'), t('订阅运行前合并的一段 YAML'), u.h('div', { class: 'ow-list ow-kv-list' }, globalRow)));
+    if (live.length || global) groups.push(section(t('覆写'), '', u.h('div', { class: 'ow-list ow-kv-list' }, globalRow)));
     const add = u.button(t('添加'), () => u.go('subscriptions', 'add'), 'ow-primary');
     add.prepend(icon('plus', 16));
     add.dataset.focusKey = 'add-source';
@@ -1196,7 +1196,6 @@ export function overrideDialog(u, s) {
     const area = u.h('textarea', { class: 'ow-mono ow-yaml', rows: 12, spellcheck: false, wrap: 'off' }, before);
     if (!before) area.placeholder = sample;
     const problem = u.h('small', { class: 'ow-field-error', role: 'alert' });
-    const hint = u.h('small', { class: 'ow-hint' }, s ? t('YAML：全局覆写先合并，再合并这一段。保存前由内核检查') : t('YAML：保存前由内核检查，用到每一份订阅上'));
     area.addEventListener('input', () => {
         problem.textContent = '';
         area.removeAttribute('aria-invalid');
@@ -1224,8 +1223,8 @@ export function overrideDialog(u, s) {
         await u.refresh();
     };
     const clear = s && before && u.button(t('清除覆写'), () => u.confirm(t('清除「{name}」的覆写？', { name: s.name || untitled }), t('这份订阅不再合并自己的覆写，全局覆写照常。'), t('清除'), () => save(''), { within: d }), 'ow-text ow-quiet-danger');
-    const body = form(u, [u.h('label', { class: 'ow-field' }, u.h('span', {}, t('覆写')), area, problem, hint)], t('保存'), () => save(area.value), { secondary: clear || null, cancel: u.button(t('取消'), () => d.close()) });
-    const d = u.dialog(s ? t('编辑「{name}」的覆写', { name: s.name || untitled }) : t('编辑全局覆写'), body, { size: 'l', description: s ? t('运行前合并进这份订阅') : t('对所有订阅生效') });
+    const body = form(u, [u.h('label', { class: 'ow-field' }, u.h('span', {}, t('覆写')), area, problem)], t('保存'), () => save(area.value), { secondary: clear || null, cancel: u.button(t('取消'), () => d.close()) });
+    const d = u.dialog(s ? t('编辑「{name}」的覆写', { name: s.name || untitled }) : t('编辑全局覆写'), body, { size: 'l' });
     area.focus();
     return d;
 }
