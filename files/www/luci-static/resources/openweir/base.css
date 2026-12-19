@@ -732,6 +732,92 @@
 	height: 32px;
 	font-size: 13px;
 }
+/* A one-line input after its label, as on iOS: no box of its own, its text and placeholder against the
+   right edge like the values beside it, a line under it for the focus or an error. In a dialog the
+   label and the input share one card row, with what is wrong or worth knowing under it. */
+.ow .ow-field:not(.ow-stacked):has(> span:first-child) > input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']),
+.ow .ow-field:not(.ow-stacked) > :is(.ow-password, .ow-code-row) > input,
+.ow .ow-kv input:not([type='checkbox'], [type='radio'], [type='file'], [type='search'], .ow-search > input, .ow-combo > input) {
+	padding-left: 0;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+	text-align: right;
+	-moz-appearance: textfield;
+}
+.ow .ow-field:not(.ow-stacked):has(> span:first-child) > input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']),
+.ow .ow-field:not(.ow-stacked) > .ow-code-row > input,
+.ow .ow-kv input:not([type='checkbox'], [type='radio'], [type='file'], [type='search'], .ow-search > input, .ow-combo > input) {
+	padding-right: 0;
+}
+.ow .ow-field:not(.ow-stacked):has(> span:first-child) > input::-webkit-inner-spin-button,
+.ow .ow-field:not(.ow-stacked):has(> span:first-child) > input::-webkit-outer-spin-button,
+.ow .ow-kv input::-webkit-inner-spin-button,
+.ow .ow-kv input::-webkit-outer-spin-button {
+	-webkit-appearance: none;
+	margin: 0;
+}
+.ow .ow-kv input.ow-hours:not(.ow-wide) {
+	width: 2.5em;
+	text-align: center;
+}
+.ow .ow-field:not(.ow-stacked):has(> span:first-child) > input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']):focus-visible,
+.ow .ow-field:not(.ow-stacked) > :is(.ow-password, .ow-code-row) > input:focus-visible,
+.ow .ow-kv input:not([type='checkbox'], [type='radio'], [type='file'], [type='search'], .ow-search > input, .ow-combo > input):focus-visible {
+	box-shadow: inset 0 -2px 0 var(--ow-focus);
+}
+.ow .ow-field:not(.ow-stacked):has(> span:first-child) > input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']):is([aria-invalid='true'], :user-invalid),
+.ow .ow-field:not(.ow-stacked) > :is(.ow-password, .ow-code-row) > input:is([aria-invalid='true'], :user-invalid),
+.ow .ow-kv input:not([type='checkbox'], [type='radio'], [type='file'], [type='search'], .ow-search > input, .ow-combo > input):is([aria-invalid='true'], :user-invalid) {
+	color: var(--ow-danger-text);
+	box-shadow: inset 0 -2px 0 var(--ow-danger);
+}
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *):has(> span:first-child):has(> input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']), > .ow-password, > .ow-code-row) {
+	grid-template-columns: calc(var(--ow-label-width, 112px) + 14px) minmax(0, 1fr);
+}
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *):has(> span:first-child):has(> input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']), > .ow-password, > .ow-code-row)::before {
+	content: '';
+	grid-row: 1;
+	grid-column: 1 / -1;
+	align-self: stretch;
+	border-radius: 12px;
+	background: var(--ow-base);
+	box-shadow: inset 0 0 0 1px var(--ow-line);
+}
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *):has(> span:first-child):has(> input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']), > .ow-password, > .ow-code-row) > span:first-child {
+	grid-row: 1;
+	grid-column: 1;
+	padding: 12px 0 12px 14px;
+}
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *):has(> span:first-child) > :is(input, .ow-password, .ow-code-row) {
+	grid-row: 1;
+	grid-column: 2;
+}
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *):has(> span:first-child) > input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']),
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *) > :is(.ow-password, .ow-code-row) > input {
+	height: 44px;
+}
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *):has(> span:first-child) > input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']):is(:focus-visible, [aria-invalid='true'], :user-invalid),
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *) > :is(.ow-password, .ow-code-row) > input:is(:focus-visible, [aria-invalid='true'], :user-invalid) {
+	box-shadow: none;
+}
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *):has(> span:first-child) > input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']) {
+	padding-right: 14px;
+}
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *) > .ow-code-row {
+	align-items: center;
+	padding-right: 6px;
+}
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *):has(> span:first-child):has(> input:not([type='checkbox'], [type='radio'], [type='file'], [type='search']), > .ow-password, > .ow-code-row) > :not(span:first-child, input, .ow-password, .ow-code-row) {
+	grid-column: 1 / -1;
+	padding: 0 14px;
+}
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *):has(> span:first-child):has(> input:focus-visible, > .ow-password > input:focus-visible, > .ow-code-row > input:focus-visible)::before {
+	box-shadow: inset 0 0 0 1.5px var(--ow-focus);
+}
+.ow dialog .ow-field:not(.ow-stacked, .ow-card *, .ow-list *):has(> span:first-child):has(> input:is([aria-invalid='true'], :user-invalid), > .ow-password > input:is([aria-invalid='true'], :user-invalid), > .ow-code-row > input:is([aria-invalid='true'], :user-invalid))::before {
+	box-shadow: inset 0 0 0 1.5px var(--ow-danger);
+}
 .ow input[type='checkbox'] {
 	appearance: none;
 	position: static;
