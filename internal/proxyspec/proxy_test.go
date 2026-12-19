@@ -58,7 +58,12 @@ func TestCoreClientProtocolsAreAllowed(t *testing.T) {
 			t.Fatal(v["type"], e)
 		}
 	}
-	for _, typ := range []string{"juicity", "tailscale", "zerotier", "easytier", "vless-reverse", "direct", "dns", "reject", "rematch"} {
+	for _, typ := range []string{"tailscale", "zerotier", "easytier"} {
+		if e := Safe(map[string]any{"type": typ}); !errors.Is(e, ErrMesh) {
+			t.Fatal(typ, e)
+		}
+	}
+	for _, typ := range []string{"juicity", "vless-reverse", "direct", "dns", "reject", "rematch"} {
 		if e := Safe(map[string]any{"type": typ}); !errors.Is(e, ErrProtocol) {
 			t.Fatal(typ, e)
 		}

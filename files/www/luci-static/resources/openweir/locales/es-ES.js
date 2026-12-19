@@ -193,6 +193,7 @@ export default {
 	"规则指向的节点或策略组不存在，已跳过这条规则": "La regla apunta a un nodo o grupo de proxies que no existe, así que se ha omitido",
 	"策略组有路由器无法使用的选项，已忽略": "El grupo de proxies tiene opciones que el router no puede usar. Se han ignorado",
 	"当前内核无法使用该协议，请切换到支持它的版本": "El núcleo actual no admite este protocolo. Cambia a una versión que sí lo admita",
+	"Tailscale、ZeroTier 和 EasyTier 只能在「组网」中添加，订阅里的这个节点已跳过": "Tailscale, ZeroTier y EasyTier solo se pueden añadir en Redes mesh, así que se omitió este nodo de la suscripción",
 	"更新订阅": "Actualizar suscripción",
 	"首次准备内核": "Preparación inicial del núcleo",
 	"保存网络设置": "Guardar ajustes de red",

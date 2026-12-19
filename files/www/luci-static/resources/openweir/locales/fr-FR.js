@@ -193,6 +193,7 @@ export default {
 	"规则指向的节点或策略组不存在，已跳过这条规则": "La règle pointe vers un nœud ou un groupe de proxy inexistant ; elle a été ignorée",
 	"策略组有路由器无法使用的选项，已忽略": "Le groupe de proxy a des options que le routeur ne peut pas utiliser. Elles ont été ignorées",
 	"当前内核无法使用该协议，请切换到支持它的版本": "Le noyau actuel ne prend pas en charge ce protocole. Passez à une version compatible",
+	"Tailscale、ZeroTier 和 EasyTier 只能在「组网」中添加，订阅里的这个节点已跳过": "Tailscale, ZeroTier et EasyTier ne s’ajoutent que dans Réseaux maillés ; ce nœud de l’abonnement a été ignoré",
 	"更新订阅": "Mettre à jour l’abonnement",
 	"首次准备内核": "Première préparation du noyau",
 	"保存网络设置": "Enregistrer les réglages réseau",

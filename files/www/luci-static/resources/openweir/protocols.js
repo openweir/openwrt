@@ -389,36 +389,6 @@ const declared = [
 		{ key: 'mtu', kind: 'number', section: 'advanced' },
 		{ key: 'dns', kind: 'list', section: 'advanced' },
 	] },
-	{ id: 'tailscale', label: 'Tailscale', address: false, fields: [
-		{ key: 'auth-key', kind: 'secret', section: 'auth', required },
-		{ key: 'hostname', kind: 'text', section: 'auth' },
-		{ key: 'control-url', kind: 'text', section: 'transport' },
-		{ key: 'exit-node', kind: 'text', section: 'transport' },
-		{ key: 'accept-routes', kind: 'toggle', section: 'transport', initial: false },
-		{ key: 'ephemeral', kind: 'toggle', section: 'advanced', initial: false },
-		udp,
-	] },
-	{ id: 'zerotier', label: 'ZeroTier', address: false, fields: [
-		{ key: 'network', kind: 'text', section: 'auth', label: t('网络 ID'), required },
-		{ key: 'identity-secret', kind: 'secret', section: 'auth' },
-		{ key: 'planet', kind: 'text', section: 'transport' },
-		{ key: 'dns', kind: 'list', section: 'transport' },
-		{ key: 'mtu', kind: 'number', section: 'advanced' },
-		udp,
-	] },
-	{ id: 'easytier', label: 'EasyTier', address: false, fields: [
-		{ key: 'network-name', kind: 'text', section: 'auth', required },
-		{ key: 'network-secret', kind: 'secret', section: 'auth' },
-		{ key: 'peers', kind: 'list', section: 'transport', required },
-		{ key: 'dhcp', kind: 'toggle', section: 'transport', initial: true, missing: true },
-		{ key: 'ipv4', kind: 'text', section: 'transport', required: values => values.dhcp !== true, when: values => values.dhcp !== true },
-		{ key: 'hostname', kind: 'text', section: 'transport' },
-		{ key: 'exit-nodes', kind: 'list', section: 'transport' },
-		{ key: 'enable-encryption', kind: 'toggle', section: 'advanced', initial: true, missing: true },
-		{ key: 'encryption-algorithm', kind: 'text', section: 'advanced', when: values => values['enable-encryption'] === true },
-		{ key: 'mtu', kind: 'number', section: 'advanced' },
-		udp,
-	] },
 	{ id: 'gost-relay', label: 'GOST Relay', fields: [
 		{ key: 'username', kind: 'text', section: 'auth' },
 		{ key: 'password', kind: 'secret', section: 'auth' },
@@ -431,7 +401,7 @@ const declared = [
 		udp,
 	] },
 ];
-export const protocols = declared.map(protocol => protocol.address === false ? protocol : { ...protocol, fields: [...protocol.fields, ipVersion] });
+export const protocols = declared.map(protocol => ({ ...protocol, fields: [...protocol.fields, ipVersion] }));
 
 export const protocolOf = (id) => protocols.find(protocol => protocol.id === id) ?? (id ? { id, label: id, fields: [] } : protocols[0]);
 export const visibleFields = (protocol, values) => protocol.fields.filter(field => !field.when || field.when(values));
@@ -483,10 +453,8 @@ export function documentOf(settings) {
 	const name = settings.name.trim();
 	if (!saved || name !== String(saved.document.name ?? '').trim()) proxy.name = name;
 	proxy.type = settings.protocol;
-	if (protocol.address !== false) {
-		if (!saved || settings.server !== saved.server) proxy.server = settings.server.trim();
-		if (!saved || settings.port !== saved.port) proxy.port = Number(settings.port);
-	}
+	if (!saved || settings.server !== saved.server) proxy.server = settings.server.trim();
+	if (!saved || settings.port !== saved.port) proxy.port = Number(settings.port);
 	const before = saved ? visibleFields(protocol, saved.values) : [];
 	const shown = visibleFields(protocol, settings.values);
 	for (const field of protocol.fields) {

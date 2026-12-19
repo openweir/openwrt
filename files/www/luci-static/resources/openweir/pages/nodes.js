@@ -152,7 +152,7 @@ export async function nodePage(u, detail) {
 	function draw() {
 		const protocol = protocolOf(settings.protocol);
 		basics.replaceChildren(row(t('协议'), kind), row(t('名称'), name, manual),
-			...(protocol.address === false ? [] : [row(t('服务器地址'), server, true), row(t('端口'), port, true)]));
+			row(t('服务器地址'), server, true), row(t('端口'), port, true));
 		const shown = visibleFields(protocol, settings.values);
 		groups.replaceChildren(...sections.map(([key, label]) => {
 			const list = shown.filter((f) => f.section === key);

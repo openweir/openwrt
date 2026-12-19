@@ -39,6 +39,37 @@ func mustParse(t *testing.T, s string) Profile {
 	return p
 }
 
+func TestMeshNodesSkipped(t *testing.T) {
+	p := mustParse(t, `proxies:
+  - {name: Home, type: tailscale, auth-key: tskey-fixture, state-dir: /etc}
+  - {name: Lab, type: easytier, network-name: lab, peers: [tcp://192.0.2.1:11010]}
+  - {name: ZT, type: zerotier, network: 0123456789abcdef}
+  - {name: VR, type: vless-reverse}
+  - {name: Edge, type: http, server: edge.example, port: 8080}
+`)
+	if len(p.Nodes) != 1 || p.Nodes[0].Name != "Edge" {
+		t.Fatal(p.Nodes)
+	}
+	want := map[string]string{"Home": "mesh_node_skipped", "Lab": "mesh_node_skipped", "ZT": "mesh_node_skipped", "VR": "mihomo_protocol_unsupported"}
+	for _, n := range p.Notices {
+		if code, ok := want[n.At]; ok && code == n.Code {
+			delete(want, n.At)
+		} else if strings.HasPrefix(n.At, "Home") || n.At == "Lab" || n.At == "ZT" {
+			t.Fatal(n)
+		}
+	}
+	if len(want) != 0 || Assess(p, nil, Policy{}).Decision != "ready" {
+		t.Fatal(want, p.Notices)
+	}
+}
+
+func TestMeshOnlySubscription(t *testing.T) {
+	p, err := Parse("source", []byte("proxies: [{name: Home, type: tailscale, auth-key: tskey-fixture}]"))
+	if err == nil || p.credentialIssue() != "mesh_node_skipped" {
+		t.Fatal(err, p.Notices)
+	}
+}
+
 func TestAllProtocolsImport(t *testing.T) {
 	b64 := base64.RawURLEncoding.EncodeToString
 	vm := `{"v":"2","add":"host.example","port":"443","id":"7e52ffc3-393c-432f-9afc-598762919983","net":"ws","path":"/p","tls":"tls"}`

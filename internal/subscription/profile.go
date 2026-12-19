@@ -215,7 +215,7 @@ func (p *Profile) notice(code, at string, danger bool) {
 
 func (p Profile) credentialIssue() string {
 	for _, n := range p.Notices {
-		if n.Code == errSnellCredential.Error() || n.Code == errInvalidCredential.Error() || len(p.Nodes) == 0 && n.Code == "mihomo_protocol_unsupported" {
+		if n.Code == errSnellCredential.Error() || n.Code == errInvalidCredential.Error() || len(p.Nodes) == 0 && (n.Code == "mihomo_protocol_unsupported" || n.Code == "mesh_node_skipped") {
 			return n.Code
 		}
 	}
@@ -252,6 +252,19 @@ func Parse(sourceID string, body []byte) (Profile, error) {
 func (p *Profile) converted(c conversion, notices ...Notice) {
 	if c.format != "" {
 		p.Format = c.format
+	}
+	var mesh []string
+	for _, n := range p.Notices {
+		if n.Code == "mesh_node_skipped" {
+			mesh = append(mesh, n.At)
+		}
+	}
+	if len(mesh) > 0 {
+		c.notices = slices.DeleteFunc(slices.Clone(c.notices), func(n Notice) bool {
+			return slices.ContainsFunc(mesh, func(name string) bool {
+				return n.At == name || strings.HasPrefix(n.At, name+": ")
+			})
+		})
 	}
 	p.Notices = slices.Concat(c.notices, notices, p.Notices)
 }
@@ -345,7 +358,7 @@ func Assess(p Profile, previous *Profile, policy Policy) Candidate {
 		switch n.Code {
 		case "nonstandard_snell_credential", "invalid_credential":
 			continue
-		case "mihomo_router_field_ignored", "mihomo_protocol_unsupported", "mihomo_unavailable_member", "unsupported_node", "invalid_endpoint", "node_missing_credential", "platform_routing_warnings", "unavailable_inventory",
+		case "mihomo_router_field_ignored", "mihomo_protocol_unsupported", "mesh_node_skipped", "mihomo_unavailable_member", "unsupported_node", "invalid_endpoint", "node_missing_credential", "platform_routing_warnings", "unavailable_inventory",
 			"dialer_proxy_unavailable", "dialer_proxy_cycle", "provider_option_ignored", "provider_option_unsafe":
 			continue
 		}

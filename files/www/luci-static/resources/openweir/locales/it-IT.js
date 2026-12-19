@@ -193,6 +193,7 @@ export default {
 	"规则指向的节点或策略组不存在，已跳过这条规则": "La regola punta a un nodo o a un gruppo di criteri che non esiste, quindi è stata saltata",
 	"策略组有路由器无法使用的选项，已忽略": "Il gruppo di criteri ha opzioni che il router non può usare. Sono state ignorate",
 	"当前内核无法使用该协议，请切换到支持它的版本": "Il core attuale non supporta questo protocollo. Passa a una versione che lo supporta",
+	"Tailscale、ZeroTier 和 EasyTier 只能在「组网」中添加，订阅里的这个节点已跳过": "Tailscale, ZeroTier ed EasyTier si possono aggiungere solo in Reti mesh, quindi questo nodo dell’abbonamento è stato saltato",
 	"更新订阅": "Aggiorna abbonamento",
 	"首次准备内核": "Prima configurazione del core",
 	"保存网络设置": "Salva le impostazioni di rete",

@@ -63,6 +63,10 @@ func TestManualNodeHistoryAndValidation(t *testing.T) {
 	change := func(action, id string, doc map[string]any) (string, error) {
 		return s.ChangeNode(t.Context(), action, ManualSource, id, "Hand", doc, nil)
 	}
+	mesh := map[string]any{"name": "Home", "type": "tailscale", "auth-key": "tskey-fixture"}
+	if _, err := change("add_node", "", mesh); err == nil || err.Error() != "mesh_node_skipped" {
+		t.Fatal(err)
+	}
 	doc := map[string]any{"name": "Edge", "type": "http", "server": "edge.example", "port": 80, "routing-mark": 1}
 	if _, err := change("add_node", "", doc); err == nil || err.Error() != "unsupported_node" {
 		t.Fatal(err)

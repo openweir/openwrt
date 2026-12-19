@@ -193,6 +193,7 @@ export default {
 	"规则指向的节点或策略组不存在，已跳过这条规则": "Die Regel verweist auf einen Knoten oder eine Proxy-Gruppe, die nicht existiert, daher wurde sie übersprungen",
 	"策略组有路由器无法使用的选项，已忽略": "Die Proxy-Gruppe hat Optionen, die der Router nicht nutzen kann. Sie wurden ignoriert",
 	"当前内核无法使用该协议，请切换到支持它的版本": "Der aktuelle Kern unterstützt dieses Protokoll nicht. Wechseln Sie zu einer Version, die es unterstützt",
+	"Tailscale、ZeroTier 和 EasyTier 只能在「组网」中添加，订阅里的这个节点已跳过": "Tailscale, ZeroTier und EasyTier lassen sich nur unter „Mesh-Netzwerke“ hinzufügen, daher wurde dieser Abo-Knoten übersprungen",
 	"更新订阅": "Abo aktualisieren",
 	"首次准备内核": "Erste Kern-Einrichtung",
 	"保存网络设置": "Netzwerkeinstellungen speichern",

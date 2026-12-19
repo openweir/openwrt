@@ -12,15 +12,18 @@ import (
 
 var ErrOption = errors.New("unsupported_node")
 var ErrProtocol = errors.New("mihomo_protocol_unsupported")
+var ErrMesh = errors.New("mesh_node_skipped")
 
 func str(m map[string]any, k string) string { v, _ := m[k].(string); return v }
 
 // Safe applies the router-safety policy to a whole mihomo proxy, whatever format it came
 // from: a protocol the router knows to run only its own connections, with no option that
 // reaches into the router (Unsafe). A dialer-proxy stays a name; the document resolves it.
-// Mesh networks join through the router's own networks; vless-reverse needs a VLESS inbound it never runs.
+// Mesh networks come in only through the router's own networks (ErrMesh); vless-reverse needs a VLESS inbound it never runs.
 func Safe(v map[string]any) error {
 	switch str(v, "type") {
+	case "tailscale", "zerotier", "easytier":
+		return ErrMesh
 	case "http", "ss", "ssr", "socks5", "vless", "vmess", "trojan", "snell", "hysteria", "hysteria2", "tuic", "anytls", "naive", "nowhere", "mieru", "ssh", "wireguard",
 		"sudoku", "trusttunnel", "shadowquic", "masque", "gost-relay", "openvpn":
 	default:

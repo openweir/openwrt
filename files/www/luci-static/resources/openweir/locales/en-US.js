@@ -193,6 +193,7 @@ export default {
 	"规则指向的节点或策略组不存在，已跳过这条规则": "The rule points to a node or proxy group that doesn't exist, so it was skipped",
 	"策略组有路由器无法使用的选项，已忽略": "The proxy group has options the router can't use. They were ignored",
 	"当前内核无法使用该协议，请切换到支持它的版本": "The current core doesn't support this protocol. Switch to a version that does",
+	"Tailscale、ZeroTier 和 EasyTier 只能在「组网」中添加，订阅里的这个节点已跳过": "Tailscale, ZeroTier and EasyTier can only be added under Mesh networks, so this subscription node was skipped",
 	"更新订阅": "Update subscription",
 	"首次准备内核": "First-time core setup",
 	"保存网络设置": "Save network settings",

@@ -51,6 +51,8 @@ func nodeError(code string) error {
 		return errors.New("invalid_endpoint")
 	case "node_limit":
 		return errors.New("node_limit")
+	case "mesh_node_skipped":
+		return errors.New("mesh_node_skipped")
 	case "mihomo_protocol_unsupported":
 		return errors.New("mihomo_protocol_unsupported")
 	case "node_missing_credential":

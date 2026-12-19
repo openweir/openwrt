@@ -71,6 +71,7 @@ export function form(u, controls, submitLabel, handler, { secondary = null, canc
 }
 const notices = {
     mihomo_protocol_unsupported: t('当前内核无法使用该协议，请切换到支持它的版本'),
+    mesh_node_skipped: t('Tailscale、ZeroTier 和 EasyTier 只能在「组网」中添加，订阅里的这个节点已跳过'),
     mihomo_capability_unknown: t('选择内核后可确认此节点是否可用'),
     mihomo_router_field_ignored: t('路由器使用自身的监听、安全及网络设置，已忽略模板中的对应选项'),
     mihomo_unsupported_rule: t('这条规则无法转换为内核规则'),
