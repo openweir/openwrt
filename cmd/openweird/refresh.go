@@ -246,6 +246,14 @@ func recoveredClock(src subscription.Status, now time.Time) bool {
 		(src.Kind == "platform" || src.Kind == "external") && src.LastTLS.Recheck(now)
 }
 
+func scheduleWarning(last string, err error) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	message := err.Error()
+	return message, message != last
+}
+
 func (s *app) schedule(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
@@ -253,7 +261,7 @@ func (s *app) schedule(ctx context.Context) {
 	attempt := map[string]time.Time{}
 	previous := time.Now()
 	savedLang := previous
-	failedRead := false
+	var lastReadError string
 	// A helper that observed the old clock can still be finishing its RPC
 	// when NTP fires. Include its result on the next minute ticks.
 	drainUntil := previous.Add(2 * time.Minute)
@@ -291,10 +299,11 @@ func (s *app) schedule(ctx context.Context) {
 			}
 		}
 		list, err := readSchedule()
-		if err != nil && !failedRead {
-			s.sys.Records().Log("subscription", "warn", "subscription unavailable")
+		message, warn := scheduleWarning(lastReadError, err)
+		lastReadError = message
+		if warn {
+			s.sys.Records().LogDetail("subscription", "warn", "subscription unavailable", strings.ReplaceAll(message, "\n", "; "))
 		}
-		failedRead = err != nil
 		var interval time.Duration
 		if periodic && slices.ContainsFunc(list, refreshable) {
 			interval = refreshInterval(router.ReadUpdatePreferences(ctx))

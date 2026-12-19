@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -470,5 +471,25 @@ func TestPendingUpdateKeepsBackoff(t *testing.T) {
 	}
 	if heldUpdate("kernel/install-json", json.RawMessage(`{"pending_update":{"code":"update_blocked"}}`)) != "" {
 		t.Fatal("other task logged as held")
+	}
+}
+
+func TestScheduleWarning(t *testing.T) {
+	var last string
+	for _, tc := range []struct {
+		err  error
+		warn bool
+	}{
+		{errors.New("one"), true},
+		{errors.New("one"), false},
+		{errors.New("one\ntwo"), true},
+		{nil, false},
+		{errors.New("one\ntwo"), true},
+	} {
+		message, warn := scheduleWarning(last, tc.err)
+		if warn != tc.warn {
+			t.Fatalf("last %q, error %v: warn = %v", last, tc.err, warn)
+		}
+		last = message
 	}
 }

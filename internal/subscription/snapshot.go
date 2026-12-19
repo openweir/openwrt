@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 type sourceSnapshot struct {
@@ -80,6 +82,7 @@ func (s *Store) RefreshSchedule() func() ([]Status, error) {
 		status       Status
 	}
 	var previous map[string]entry
+	var labels map[string]string
 	buf := make([]byte, 32<<10)
 	return func() ([]Status, error) {
 		paths, err := s.recordPaths()
@@ -87,6 +90,7 @@ func (s *Store) RefreshSchedule() func() ([]Status, error) {
 			return nil, err
 		}
 		var failed error
+		nextLabels := make(map[string]string)
 		next := make(map[string]entry, len(paths))
 		list := make([]Status, 0, len(paths))
 		for _, path := range paths {
@@ -99,7 +103,14 @@ func (s *Store) RefreshSchedule() func() ([]Status, error) {
 			}
 			r, err := s.listedRecord(path)
 			if err != nil {
-				failed = errors.Join(failed, err)
+				label := labels[path]
+				if ok {
+					label = scheduleLabel(cached.status)
+				} else if label == "" {
+					label = filepath.Base(path)
+				}
+				nextLabels[path] = label
+				failed = errors.Join(failed, fmt.Errorf("%s: %w", label, err))
 				continue
 			}
 			st := statusOf(r)
@@ -110,9 +121,18 @@ func (s *Store) RefreshSchedule() func() ([]Status, error) {
 			list = append(list, st)
 			if r.disk.status != nil {
 				next[path] = entry{sourceSnapshot{path, s.withdrawalPath(r), r.disk.digest}, sha256.Sum256(r.disk.status), st}
+			} else {
+				nextLabels[path] = scheduleLabel(st)
 			}
 		}
-		previous = next
+		previous, labels = next, nextLabels
 		return list, failed
 	}
+}
+
+func scheduleLabel(st Status) string {
+	if st.Name == "" {
+		return st.Source
+	}
+	return fmt.Sprintf("%s (%s)", st.Name, st.Source)
 }

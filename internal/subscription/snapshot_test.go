@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -208,6 +210,10 @@ func TestCurrentReadValidatesRollbackIdentityAndHashesItsContent(t *testing.T) {
 func TestRefreshScheduleIsolatesDamagedSources(t *testing.T) {
 	s := OpenStore(t.TempDir())
 	for _, id := range []string{"healthy", "damaged"} {
+		src := Source{ID: id, Name: "Plan " + id, Kind: "platform", Origin: "https://example.test", UserID: "user", PlanID: 7, Token: "synthetic"}
+		if err := s.configure(src, true); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := s.Begin(id); err != nil {
 			t.Fatal(err)
 		}
@@ -219,9 +225,13 @@ func TestRefreshScheduleIsolatesDamagedSources(t *testing.T) {
 	if err := os.WriteFile(s.path("damaged"), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	cold := s.RefreshSchedule()
+	if _, err := cold(); err == nil || !strings.HasPrefix(err.Error(), filepath.Base(s.path("damaged"))+": ") {
+		t.Fatal(err)
+	}
 	for range 2 {
 		list, err := read()
-		if err == nil || len(list) != 1 || list[0].Source != "healthy" {
+		if err == nil || !strings.HasPrefix(err.Error(), "Plan damaged (damaged): ") || strings.Contains(err.Error(), "healthy") || len(list) != 1 || list[0].Source != "healthy" {
 			t.Fatal(list, err)
 		}
 	}
