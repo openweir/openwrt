@@ -35,8 +35,7 @@ var (
 // The two-factor step of a sign-in lasts as long as Better Auth's two_factor cookie.
 const challengeTTL = 600 * time.Second
 
-// clientHeader names the router to the provider, which asks its own clients for no human check
-// at sign-in: a router has no page to show one.
+// clientHeader identifies the platform for the provider.
 func clientHeader() http.Header { return http.Header{"X-Openweir-Client": {"openwrt"}} }
 
 // billingNote receives the plan a refresh reads from billing.
@@ -94,13 +93,13 @@ func addMonths(t time.Time, n int) time.Time {
 	return time.Date(year, month, min(t.Day(), last), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
 }
 
-// SignInMethods is how the router can sign in to a provider. Its own clients pass the captcha for
-// signing in and for a sign-in code, so the provider's captcha settings rule nothing out.
+// SignInMethods describes enabled authentication methods and scene policy.
 type SignInMethods struct {
-	Password  bool `json:"password"`
-	Code      bool `json:"code"`
-	Username  bool `json:"username"`
-	OTPLength int  `json:"otp_length"`
+	Captcha   CaptchaPolicy `json:"captcha"`
+	Password  bool          `json:"password"`
+	Code      bool          `json:"code"`
+	Username  bool          `json:"username"`
+	OTPLength int           `json:"otp_length"`
 }
 
 func (f Fetcher) Methods(ctx context.Context, origin string) (SignInMethods, error) {
@@ -143,12 +142,17 @@ func (f Fetcher) Methods(ctx context.Context, origin string) (SignInMethods, err
 	m.Password = enabled["email_password"] || enabled["username"]
 	m.Code = enabled["email_otp"]
 	if m.Password || m.Code {
-		return m, nil
+		m.Captcha, e = f.captchaPolicy(ctx, origin)
+		return m, e
 	}
 	return SignInMethods{}, errSignInUnsupported
 }
 
 func (f Fetcher) SendCode(ctx context.Context, origin, email string) error {
+	return f.SendCodeWithCaptcha(ctx, origin, email, nil)
+}
+
+func (f Fetcher) SendCodeWithCaptcha(ctx context.Context, origin, email string, solution *CaptchaSolution) error {
 	if !validOrigin(origin) {
 		return errors.New("invalid_origin")
 	}
@@ -157,7 +161,7 @@ func (f Fetcher) SendCode(ctx context.Context, origin, email string) error {
 	}
 	f = f.withEgress()
 	f.header = clientHeader()
-	r, e := f.auth(ctx, strings.TrimRight(origin, "/"), "/api/auth/email-otp/send-verification-otp", map[string]string{"email": email, "type": "sign-in"}, "")
+	r, e := f.protectedAuth(ctx, strings.TrimRight(origin, "/"), "/api/auth/email-otp/send-verification-otp", map[string]string{"email": email, "type": "sign-in"}, solution)
 	if e != nil {
 		return e
 	}
@@ -171,6 +175,7 @@ func (f Fetcher) SendCode(ctx context.Context, origin, email string) error {
 // mailed to the email Identifier.
 type Credentials struct {
 	Identifier, Password, Code string
+	Captcha                    *CaptchaSolution
 }
 
 // Challenge is a sign-in that asks for an authenticator's code. Its cookies are secret.
@@ -196,6 +201,7 @@ func (f Fetcher) SignIn(ctx context.Context, origin string, c Credentials) (Acco
 	var rejected error
 	switch {
 	case c.Code != "" && c.Password == "":
+		c.Captcha = nil
 		code := strings.TrimSpace(c.Code)
 		if !validEmail(identifier) {
 			return Account{}, nil, errInvalidEmail
@@ -213,7 +219,7 @@ func (f Fetcher) SignIn(ctx context.Context, origin string, c Credentials) (Acco
 	default:
 		return Account{}, nil, errInvalidLogin
 	}
-	r, e := f.auth(ctx, origin, path, body, "")
+	r, e := f.protectedAuth(ctx, origin, path, body, c.Captcha)
 	if e != nil {
 		return Account{}, nil, e
 	}

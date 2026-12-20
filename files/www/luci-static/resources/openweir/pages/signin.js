@@ -1,3 +1,4 @@
+import { captchaControl } from '../captcha.js';
 import { icon, bytes, day, providerMark, diagnosticMessage, segment } from '../dom.js';
 import { t } from '../i18n.js';
 import { write, input, field, form, importSource, ids, hostOf, importLater } from './sources.js';
@@ -105,7 +106,7 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 		if (!extra) origin.focus();
 	}
 	async function verify(origin, provider) {
-		const [site, methods] = await Promise.all([write(u, 'site', { origin }), write(u, 'methods', { origin }).catch(() => null)]);
+		const [site, methods] = await Promise.all([write(u, 'site', { origin }), write(u, 'methods', { origin })]);
 		signIn(origin, { name: site.name || provider?.name || hostOf(origin), url: origin, logo: provider?.logo }, methods);
 	}
 	function signIn(origin, provider, methods, mode) {
@@ -127,6 +128,8 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 			if (data?.two_factor) return twoFactor(origin, provider, methods, mode);
 			await plans(origin, data, email.value.trim(), () => signIn(origin, provider, methods, mode));
 		};
+		const captcha = captchaControl(u, methods?.captcha, mode === 'password' ? 'sign_in' : 'send_code',
+			(cached_solver) => write(u, 'captcha', { origin, cached_solver }), () => d.open && email.isConnected);
 		let controls;
 		if (mode === 'password') {
 			const password = input(u, { type: 'password', required: true, autocomplete: 'current-password' });
@@ -143,6 +146,7 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 			controls = [
 				field(u, methods?.username ? t('邮箱或用户名') : t('邮箱'), email),
 				u.h('label', { class: 'ow-field' }, u.h('span', {}, t('密码')), u.h('span', { class: 'ow-password' }, password, eye), problem),
+				...captcha.controls,
 				u.h('div', {}, forgot),
 			];
 			mount.replaceChildren(picked, ...(tabs ? [tabs] : []), form(u, controls, t('登录'), async () => {
@@ -150,7 +154,7 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 				password.removeAttribute('aria-invalid');
 				let data;
 				try {
-					data = await write(u, 'login', { origin, email: email.value.trim(), password: password.value });
+					data = await write(u, 'login', { origin, email: email.value.trim(), password: password.value, captcha: await captcha.take() });
 				} catch (error) {
 					if (error.name === 'AbortError') throw error;
 					problem.textContent = diagnosticMessage(error.message);
@@ -167,7 +171,7 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 			email.setAttribute('aria-label', t('邮箱'));
 			const send = u.button(t('发送验证码'), async () => {
 				if (!email.reportValidity()) return;
-				await write(u, 'send_code', { origin, email: email.value.trim() });
+				await write(u, 'send_code', { origin, email: email.value.trim(), captcha: await captcha.take() });
 				d.resendAt = Date.now() + 60000;
 				sent.textContent = t('验证码已发送，60 秒后可以重新发送');
 				tick();
@@ -184,6 +188,7 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 			controls = [
 				u.h('div', { class: 'ow-field' }, u.h('span', {}, t('邮箱')), u.h('span', { class: 'ow-row ow-code-row' }, email, send), sent),
 				u.h('label', { class: 'ow-field' }, u.h('span', {}, t('验证码')), code, problem),
+				...captcha.controls,
 			];
 			mount.replaceChildren(picked, ...(tabs ? [tabs] : []), form(u, controls, t('登录'), async () => {
 				problem.textContent = '';
@@ -302,7 +307,13 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 		if (auto) go.click();
 	}
 	if (start) {
-		Promise.all([write(u, 'methods', { origin: start.origin }).catch(() => null)]).then(([methods]) => d.open && signIn(start.origin, start, methods));
+		const probe = () => write(u, 'methods', { origin: start.origin }).then((methods) => {
+			if (d.open) signIn(start.origin, start, methods);
+		}).catch((error) => {
+			if (!d.open || error.name === 'AbortError') return;
+			mount.replaceChildren(u.h('p', { role: 'alert' }, diagnosticMessage(error.message)), u.foot(cancel(), u.button(t('重试'), probe)));
+		});
+		void probe();
 		head({ title: t('登录「{name}」', { name: start.name }), at: 2, name: t('登录') });
 		mount.replaceChildren(u.h('p', { class: 'ow-loading' }, u.h('span', { class: 'ow-spinner ow-sm' }), t('正在连接服务商…')));
 		return;

@@ -437,7 +437,7 @@ const diagnosticText = {
     invalid_email_code: t('邮箱验证码错误或已过期'),
     invalid_two_factor_code: t('两步验证码错误，请填写身份验证器显示的 6 位数字'),
     provider_two_factor_expired: t('两步验证已超时，请重新登录'),
-    provider_captcha_required: t('服务商要求在网页上完成人机验证，请到服务商网站复制订阅链接，改用粘贴订阅链接添加'),
+    provider_captcha_required: t('人机验证失败或已过期，请重试'),
     provider_sign_in_unsupported: t('这个服务商只能在网页上登录，请到服务商网站复制订阅链接，改用粘贴订阅链接添加'),
     provider_email_unverified: t('请先到服务商网站验证邮箱'),
     provider_rate_limited: t('请求过于频繁，请稍后再试'),
@@ -525,7 +525,7 @@ const taskText = {
 const taskStep = {
     configure: t('修改设置'), login: t('登录'), logout: t('退出登录'), site: t('获取站点信息'),
     preferences: t('修改偏好'), rollback: t('回滚'), revoke: t('撤销授权'),
-    methods: t('获取登录方式'), send_code: t('发送验证码'), verify_two_factor: t('两步验证'), account: t('同步账户'), auto_renew: t('自动续费'),
+    methods: t('获取登录方式'), captcha: t('人机验证'), send_code: t('发送验证码'), verify_two_factor: t('两步验证'), account: t('同步账户'), auto_renew: t('自动续费'),
     connect: t('CONNECT 测速'), tcp: t('TCP 测速'), icmp: t('ICMP 测速'), versions: t('获取版本列表'), 'install-json': t('安装'), select: t('切换版本'),
 };
 const taskStage = { done: t('完成'), failed: t('失败'), held: t('未应用') };

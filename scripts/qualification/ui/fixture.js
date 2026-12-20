@@ -510,7 +510,12 @@ export function fixture(empty = false, preparing = false, state = '') {
 				if (r.action === 'site') return job({ok:true,data:{name:'本地服务商'}});
 				// How the provider lets people sign in; controls.methods replaces it.
 				if (r.action === 'methods') return job({ok:true,data:controls.methods || {password:true, code:true, username:false, otp_length:6}});
+				if (r.action === 'captcha') {
+					controls.verifications = (controls.verifications || 0) + 1;
+					return job({ok:true, data:controls.captcha});
+				}
 				if (r.action === 'send_code') {
+					controls.sendProof = r.args.captcha;
 					controls.codes = [...(controls.codes || []), r.args.email];
 					return job({ok:true,data:{}});
 				}

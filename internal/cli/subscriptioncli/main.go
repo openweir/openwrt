@@ -22,12 +22,14 @@ import (
 const storeDir = "/etc/openweir/sources"
 
 type input struct {
-	Node                 string         `json:"node,omitempty"`
-	Name                 string         `json:"name,omitempty"`
-	Document             map[string]any `json:"document,omitempty"`
-	ClockRetryGeneration uint64         `json:"clock_retry_generation,omitempty"`
-	Scheduled            bool           `json:"scheduled,omitempty"`
-	ReplacementURL       string         `json:"replacement_url,omitempty"`
+	Captcha              *sub.CaptchaSolution `json:"captcha,omitempty"`
+	CachedSolver         bool                 `json:"cached_solver,omitempty"`
+	Node                 string               `json:"node,omitempty"`
+	Name                 string               `json:"name,omitempty"`
+	Document             map[string]any       `json:"document,omitempty"`
+	ClockRetryGeneration uint64               `json:"clock_retry_generation,omitempty"`
+	Scheduled            bool                 `json:"scheduled,omitempty"`
+	ReplacementURL       string               `json:"replacement_url,omitempty"`
 	// Rules is the routing choice an older page still sends with a refresh: ignored.
 	Rules       *string           `json:"rules,omitempty"`
 	RuleSet     string            `json:"rule_set,omitempty"`
@@ -200,8 +202,11 @@ func run(ctx context.Context, store *sub.Store, method string, in input, f sub.F
 	case "methods":
 		v, e := f.Methods(ctx, in.Origin)
 		return v, nil, e
+	case "captcha":
+		v, e := f.Captcha(ctx, in.Origin, in.CachedSolver)
+		return v, nil, e
 	case "send_code":
-		if e := f.SendCode(ctx, in.Origin, in.Email); e != nil {
+		if e := f.SendCodeWithCaptcha(ctx, in.Origin, in.Email, in.Captcha); e != nil {
 			return nil, nil, e
 		}
 		return map[string]bool{"sent": true}, nil, nil
@@ -210,7 +215,7 @@ func run(ctx context.Context, store *sub.Store, method string, in input, f sub.F
 		if e != nil {
 			return nil, nil, e
 		}
-		a, challenge, e := f.SignIn(ctx, in.Origin, sub.Credentials{Identifier: in.Email, Password: in.Password, Code: in.Code})
+		a, challenge, e := f.SignIn(ctx, in.Origin, sub.Credentials{Identifier: in.Email, Password: in.Password, Code: in.Code, Captcha: in.Captcha})
 		if e != nil {
 			return nil, nil, e
 		}

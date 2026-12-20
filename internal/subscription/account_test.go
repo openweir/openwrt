@@ -80,6 +80,7 @@ func TestSignInMethodsFollowProviders(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host := platformHost(t, map[string]http.HandlerFunc{
+				"GET /api/v1/app/captcha":                 http.NotFound,
 				"GET /api/v1/app/auth-settings/providers": func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.providers) },
 			})
 			got, err := Fetcher{Client: host.Client()}.Methods(t.Context(), host.URL)

@@ -172,6 +172,8 @@ func TestAccountActions(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/app/site":
 			fmt.Fprint(w, `{"name":"Platform"}`)
+		case "GET /api/v1/app/captcha":
+			fmt.Fprint(w, `{"scenes":["sign_in"],"presentation":"widget"}`)
 		case "GET /api/v1/app/auth-settings/providers":
 			fmt.Fprint(w, `[{"type":"email_password"},{"type":"email_otp","options":{"otpLength":6}}]`)
 		case "POST /api/auth/email-otp/send-verification-otp":

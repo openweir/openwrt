@@ -2756,8 +2756,55 @@ async function checkBackup(browser, base) {
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
+// Opt in with the API repository's resources/captcha/pow.wasm.
+async function checkCaptcha(browser, base, file) {
+	const solver = (await fs.readFile(file)).toString('base64');
+	for (const widget of [true, false]) {
+		const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+		try {
+			await page.goto(base + '/?empty#subscriptions');
+			await page.locator('.ow-main[aria-busy=false]').waitFor();
+			await page.evaluate(({ widget, solver }) => {
+				const exp = Date.now() + 120000;
+				const payload = { seed: 'AAECAwQFBgcICQoLDA0ODw', count: 32, bits: 14, exp };
+				const token = btoa(JSON.stringify(payload)).replace(/=+$/, '') + '.signature';
+				window.model.controls.methods = { password: true, code: true, captcha: { widget, sign_in: widget, send_code: !widget } };
+				window.model.controls.captcha = { solver, challenge: { token, count: 32, bits: 14, expiresAt: new Date(exp).toISOString() } };
+				window.model.controls.twoFactor = true;
+			}, { solver, widget });
+			await addWay(page, '登录服务商');
+			const login = page.getByRole('region', { name: '登录服务商' });
+			await login.getByRole('radio', { name: /^示例服务商，/ }).click();
+			await login.getByRole('button', { name: '下一步', exact: true }).click();
+			await login.getByLabel('邮箱', { exact: true }).fill('qa@example.invalid');
+			const verify = login.getByRole('button', { name: '人机验证' });
+			if (widget) {
+				await login.getByLabel('密码', { exact: true }).fill('fixture');
+				assert.equal(await page.evaluate(() => window.model.controls.verifications || 0), 0);
+				await verify.click();
+				await login.getByRole('button', { name: '验证已就绪' }).waitFor();
+			} else {
+				await login.getByRole('button', { name: '邮箱验证码' }).click();
+				assert.equal(await verify.count(), 0);
+				await page.waitForFunction(() => window.model.controls.verifications === 1);
+				await login.getByRole('button', { name: '发送验证码' }).click();
+				await login.getByText('验证码已发送，60 秒后可以重新发送').waitFor();
+				await login.getByLabel('验证码', { exact: true }).fill('482913');
+			}
+			await login.getByRole('button', { name: '登录', exact: true }).click();
+			await login.getByText('第 2 步，共 3 步 · 两步验证').waitFor();
+			const result = await page.evaluate(() => {
+				const c = window.model.controls;
+				return [c.verifications, c.signIn.captcha?.nonces.length, c.sendProof?.nonces.length];
+			});
+			assert.deepEqual(result, widget ? [1, 32, undefined] : [1, undefined, 32]);
+		} finally { await page.close(); }
+	}
+	console.log('Captcha file, widget sign-in, invisible code delivery and two-factor handoff passed');
+}
 const base = 'http://127.0.0.1:' + server.address().port;
 try {
+	if (process.env.OPENWEIR_TEST_WASM) await checkCaptcha(browser, base, process.env.OPENWEIR_TEST_WASM);
 	for (const [width, height] of [
 		[1280, 900],
 		[390, 844],
