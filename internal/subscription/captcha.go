@@ -14,7 +14,7 @@ import (
 )
 
 // A custom provider cannot authorize its own executable. Match the official
-// v1 module accepted by the native clients before sending it to LuCI.
+// v1 module before sending it to the LuCI browser worker.
 const solverV1 = "44ee0036c1a20317a43942a2605f078bf9d065eb9e5ba25bfc256d4e2103d72c"
 
 type CaptchaPolicy struct {
@@ -28,9 +28,6 @@ func (f Fetcher) captchaPolicy(ctx context.Context, origin string) (CaptchaPolic
 	if err != nil {
 		return CaptchaPolicy{}, err
 	}
-	if r.status == http.StatusNotFound {
-		return CaptchaPolicy{}, nil
-	}
 	if err = statusErr(r); err != nil {
 		return CaptchaPolicy{}, err
 	}
@@ -38,7 +35,7 @@ func (f Fetcher) captchaPolicy(ctx context.Context, origin string) (CaptchaPolic
 		Scenes       []string
 		Presentation string
 	}
-	if json.Unmarshal(r.body, &config) != nil {
+	if json.Unmarshal(r.body, &config) != nil || config.Scenes == nil || (config.Presentation != "invisible" && config.Presentation != "widget") {
 		return CaptchaPolicy{}, errInvalidSignInMethods
 	}
 	return CaptchaPolicy{SignIn: slices.Contains(config.Scenes, "sign_in"), SendCode: slices.Contains(config.Scenes, "send_code"), Widget: config.Presentation == "widget"}, nil
@@ -67,19 +64,20 @@ func (f Fetcher) Captcha(ctx context.Context, origin string, cached bool) (Captc
 	f = f.withEgress()
 	f.header = clientHeader()
 	var result CaptchaJob
+	// Revalidate the manifest on this origin even when LuCI has the pinned module.
+	r, err := f.request(ctx, http.MethodGet, origin+"/api/v1/captcha/client.json", nil, "", "", true, 4096)
+	if err != nil {
+		return CaptchaJob{}, err
+	}
+	var manifest struct {
+		Version    int
+		WasmSHA256 string
+	}
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &manifest) != nil || manifest.Version != 1 || manifest.WasmSHA256 != solverV1 {
+		return CaptchaJob{}, errCaptchaRequired
+	}
 	if !cached {
-		r, err := f.request(ctx, http.MethodGet, origin+"/api/v1/captcha/client.json", nil, "", "", true, 4096)
-		if err != nil {
-			return CaptchaJob{}, err
-		}
-		var manifest struct {
-			Version    int
-			WasmSHA256 string
-		}
-		if r.status != http.StatusNotFound && (r.status != http.StatusOK || json.Unmarshal(r.body, &manifest) != nil || manifest.Version != 1 || manifest.WasmSHA256 != solverV1) {
-			return CaptchaJob{}, errCaptchaRequired
-		}
-		r, err = f.request(ctx, http.MethodGet, origin+"/api/v1/captcha/pow.wasm?v="+solverV1, nil, "", "", true, 64<<10)
+		r, err = f.request(ctx, http.MethodGet, origin+"/api/v1/captcha/pow.wasm?v="+manifest.WasmSHA256, nil, "", "", true, 64<<10)
 		if err != nil {
 			return CaptchaJob{}, err
 		}
@@ -89,7 +87,7 @@ func (f Fetcher) Captcha(ctx context.Context, origin string, cached bool) (Captc
 		result.Solver = r.body
 	}
 	f.header.Set("Origin", origin)
-	r, err := f.request(ctx, http.MethodPost, origin+"/api/v1/captcha/challenge", nil, "", "", true, 16<<10)
+	r, err = f.request(ctx, http.MethodPost, origin+"/api/v1/captcha/challenge", nil, "", "", true, 16<<10)
 	if err != nil {
 		return CaptchaJob{}, err
 	}

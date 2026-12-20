@@ -180,7 +180,7 @@ func TestAccountActions(t *testing.T) {
 			fmt.Fprint(w, `{"success":true}`)
 		case "POST /api/auth/sign-in/email":
 			http.SetCookie(w, &http.Cookie{Name: "better-auth.two_factor", Value: "challenge", MaxAge: 600})
-			fmt.Fprint(w, `{"twoFactorRedirect":true}`)
+			fmt.Fprint(w, `{"twoFactorRedirect":true,"twoFactorMethods":["totp"]}`)
 		case "POST /api/auth/two-factor/verify-totp":
 			if r.Header.Get("Cookie") != "better-auth.two_factor=challenge" {
 				t.Error("verification without the challenge cookie")

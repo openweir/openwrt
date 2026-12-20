@@ -80,7 +80,9 @@ func TestSignInMethodsFollowProviders(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host := platformHost(t, map[string]http.HandlerFunc{
-				"GET /api/v1/app/captcha":                 http.NotFound,
+				"GET /api/v1/app/captcha": func(w http.ResponseWriter, r *http.Request) {
+					fmt.Fprint(w, `{"scenes":[],"presentation":"invisible"}`)
+				},
 				"GET /api/v1/app/auth-settings/providers": func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.providers) },
 			})
 			got, err := Fetcher{Client: host.Client()}.Methods(t.Context(), host.URL)
@@ -191,6 +193,9 @@ func TestSignInRefusalsNameTheirCause(t *testing.T) {
 	for _, tc := range []struct{ status, text, want string }{
 		{"403", `{"code":"EMAIL_NOT_VERIFIED"}`, "provider_email_unverified"},
 		{"403", `{"message":"banned"}`, "platform account revoked"},
+		{"403", `{"code":"ACCOUNT_BANNED"}`, "platform account revoked"},
+		{"403", `{"code":"FORBIDDEN"}`, "subscription_http_403"},
+		{"403", `{}`, "subscription_http_403"},
 		{"404", `{}`, "provider_sign_in_unsupported"},
 		{"400", `{"code":"EMAIL_PASSWORD_DISABLED"}`, "provider_sign_in_unsupported"},
 		{"403", `{"code":"VERIFICATION_FAILED"}`, "provider_captcha_required"},
@@ -214,13 +219,14 @@ func TestTwoFactorSignInRoundTrip(t *testing.T) {
 	host := platformHost(t, map[string]http.HandlerFunc{
 		"POST /api/auth/sign-in/email": func(w http.ResponseWriter, r *http.Request) {
 			http.SetCookie(w, &http.Cookie{Name: "better-auth.session_token", Value: "", MaxAge: -1})
-			http.SetCookie(w, &http.Cookie{Name: "better-auth.two_factor", Value: "signed.challenge", MaxAge: 600, Path: "/", HttpOnly: true, Secure: true})
+			http.SetCookie(w, &http.Cookie{Name: "unrelated", Value: "ignored"})
+			http.SetCookie(w, &http.Cookie{Name: "__Secure-better-auth.two_factor", Value: "signed.challenge", MaxAge: 600, Path: "/", HttpOnly: true, Secure: true})
 			http.SetCookie(w, &http.Cookie{Name: "stale", Value: "old", Expires: time.Unix(1, 0)})
 			fmt.Fprint(w, `{"twoFactorRedirect":true,"twoFactorMethods":["totp"]}`)
 		},
 		"POST /api/auth/two-factor/verify-totp": func(w http.ResponseWriter, r *http.Request) {
 			verifications.Add(1)
-			if r.Header.Get("Cookie") != "better-auth.two_factor=signed.challenge" || r.Header.Get("Origin") != "https://"+r.Host || r.Header.Get("Authorization") != "" {
+			if r.Header.Get("Cookie") != "__Secure-better-auth.two_factor=signed.challenge" || r.Header.Get("Origin") != "https://"+r.Host || r.Header.Get("Authorization") != "" {
 				t.Error("verification without the sign-in's cookie or origin", r.Header.Get("Cookie"), r.Header.Get("Origin"))
 			}
 			switch body(t, r)["code"] {
@@ -398,6 +404,13 @@ func TestAutoRenewKeepsTheAnsweredPlan(t *testing.T) {
 	}
 }
 
+func TestBannedAccountCannotReuseSession(t *testing.T) {
+	err := statusErr(response{status: http.StatusForbidden, body: []byte(`{"code":"ACCOUNT_BANNED"}`)})
+	if !errors.Is(err, ErrLoginRequired) {
+		t.Fatal("ban should invalidate the session", err)
+	}
+}
+
 func TestAccountRefreshAppliesBillingPlans(t *testing.T) {
 	var status atomic.Int32
 	status.Store(200)
@@ -558,32 +571,12 @@ func TestRefreshKeepsTheBilledPlan(t *testing.T) {
 }
 
 func TestNextReset(t *testing.T) {
-	east := time.FixedZone("UTC+8", 8*3600)
-	for _, tc := range []struct {
-		mode, start, period string
-		zone                *time.Location
-		want                string
-	}{
-		{"purchase_day", "2026-01-31T08:00:00.000Z", "2026-01-31T08:00:00.000Z", time.UTC, "2026-02-28T08:00:00Z"},
-		{"purchase_day", "2026-01-31T08:00:00Z", "2026-02-28T08:00:00Z", time.UTC, "2026-03-31T08:00:00Z"},
-		{"", "2024-01-31T00:00:00Z", "2024-01-31T00:00:00Z", time.UTC, "2024-02-29T00:00:00Z"},
-		{"purchase_day", "2025-12-15T09:30:00Z", "2026-11-15T09:30:00Z", time.UTC, "2026-12-15T09:30:00Z"},
-		{"month_start", "", "2026-11-30T16:00:00Z", east, "2026-12-31T16:00:00Z"},
-		{"month_start", "", "2026-12-01T00:00:00Z", time.UTC, "2027-01-01T00:00:00Z"},
-		{"none", "2026-01-31T08:00:00Z", "2026-02-28T08:00:00Z", time.UTC, ""},
-		{"purchase_day", "", "2026-02-28T08:00:00Z", time.UTC, ""},
-	} {
-		if got := (Plan{ResetMode: tc.mode, StartAt: tc.start, PeriodStart: tc.period}).nextReset(tc.zone); got != tc.want {
-			t.Errorf("%s from %s, period %s: got %q, want %q", tc.mode, tc.start, tc.period, got, tc.want)
-		}
-	}
 	for raw, want := range map[string]string{
 		// The provider's own reset counts, null included.
 		`"nextResetAt":"2026-12-16T00:00:00.000Z"`: "2026-12-16T00:00:00Z",
 		`"nextResetAt":null`:                       "",
 		`"nextResetAt":"soon"`:                     "",
-		// An older provider sends none.
-		`"resetMode":"odd"`: "2026-03-31T08:00:00Z",
+		`"resetMode":"odd"`:                        "",
 	} {
 		var p billingPlan
 		text := `{"id":1,"userId":"u","status":"active","usable":true,"startAt":"2026-01-31T08:00:00Z","periodStart":"2026-02-28T08:00:00Z",` + raw + `}`
@@ -607,5 +600,18 @@ func TestPlatformAccountNameIsChecked(t *testing.T) {
 	}
 	if err := (Source{ID: "x", Name: "X", Kind: "external", URL: "https://feed.example/s", Account: "a"}).validate(); err == nil {
 		t.Fatal("a link carried an account")
+	}
+}
+
+func TestNoAuthenticatorWhenMethodsEmpty(t *testing.T) {
+	host := platformHost(t, map[string]http.HandlerFunc{
+		"POST /api/auth/sign-in/email": func(w http.ResponseWriter, r *http.Request) {
+			http.SetCookie(w, &http.Cookie{Name: "better-auth.two_factor", Value: "challenge"})
+			fmt.Fprint(w, `{"twoFactorRedirect":true,"twoFactorMethods":[]}`)
+		},
+	})
+	_, challenge, err := (Fetcher{Client: host.Client()}).SignIn(t.Context(), host.URL, Credentials{Identifier: "member@example.com", Password: "fixture"})
+	if challenge != nil || err != errSignInUnsupported {
+		t.Fatal("unadvertised TOTP step", err)
 	}
 }

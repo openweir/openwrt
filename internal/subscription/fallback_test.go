@@ -419,3 +419,29 @@ func TestRootCoreHoldsTheMixedPort(t *testing.T) {
 		t.Fatal("no listener taken for the core")
 	}
 }
+
+func TestProtectedPostIsNotReplayedWhenResponseIsLost(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("X-Captcha-Response") != "fixture" {
+			t.Error("missing proof")
+		}
+		if r.URL.Path == "/lost" {
+			panic(http.ErrAbortHandler)
+		}
+		w.Header().Set("Content-Length", "50")
+		fmt.Fprint(w, "{")
+	}))
+	defer server.Close()
+	dialed := useRoute(t, server.Listener.Addr().String(), "203.0.113.7")
+	f := Fetcher{Fallback: true, Client: server.Client(), header: http.Header{"X-Captcha-Response": {"fixture"}}}
+	for _, path := range []string{"/lost", "/truncated"} {
+		if _, err := f.auth(t.Context(), server.URL, path, struct{}{}, ""); err == nil {
+			t.Fatal("unexpected success")
+		}
+	}
+	if calls.Load() != 2 || len(dialed()) != 0 {
+		t.Fatal("protected POST retried", calls.Load(), dialed())
+	}
+}

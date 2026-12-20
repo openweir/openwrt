@@ -64,6 +64,8 @@ If the start is refused, **Checks** under **Settings** tells you why. The pages 
 
 ## FAQ
 
+**When do I need to verify a sign-in?** Providers can require verification for password sign-in and for sending email codes independently. If the form shows a verification button, press it and wait until verification is ready before submitting. Invisible verification runs while you fill out the form. Your browser does the work. If verification fails, check that both the provider API and the LuCI plugin are up to date.
+
 **Can it run with OpenClash, PassWall or HomeProxy?** No. OpenWeir stops them and disables their autostart when it starts. Anything they leave behind that it cannot remove is listed in the start error.
 
 **AdGuard Home or SmartDNS?** While DNS protection is on, they are set aside as dnsmasq's upstream and restored afterwards. Turn DNS protection off to keep them in charge.

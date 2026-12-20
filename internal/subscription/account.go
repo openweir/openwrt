@@ -58,41 +58,6 @@ func instant(s string) (time.Time, bool) {
 	return t, err == nil
 }
 
-// nextReset is when the plan's traffic starts over, as the desktop app reckons it for providers
-// whose billing does not say: purchase_day periods are whole months from the purchase (Jan 31,
-// Feb 28, Mar 31), month_start ones start on the 1st in zone, and none never resets.
-func (p Plan) nextReset(zone *time.Location) string {
-	period, ok := instant(p.PeriodStart)
-	if !ok {
-		return ""
-	}
-	switch p.ResetMode {
-	case "", "purchase_day":
-		start, ok := instant(p.StartAt)
-		if !ok {
-			return ""
-		}
-		start, period = start.UTC(), period.UTC()
-		months := (period.Year()-start.Year())*12 + int(period.Month()) - int(start.Month())
-		next := addMonths(start, max(1, months))
-		if !next.After(period) {
-			next = addMonths(start, months+1)
-		}
-		return next.Format(time.RFC3339)
-	case "month_start":
-		period = period.In(zone)
-		return time.Date(period.Year(), period.Month()+1, 1, 0, 0, 0, 0, zone).UTC().Format(time.RFC3339)
-	}
-	return ""
-}
-
-func addMonths(t time.Time, n int) time.Time {
-	index := int(t.Month()) - 1 + n
-	year, month := t.Year()+index/12, time.Month(index%12+1)
-	last := time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
-	return time.Date(year, month, min(t.Day(), last), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
-}
-
 // SignInMethods describes enabled authentication methods and scene policy.
 type SignInMethods struct {
 	Captcha   CaptchaPolicy `json:"captcha"`
@@ -227,9 +192,13 @@ func (f Fetcher) SignIn(ctx context.Context, origin string, c Credentials) (Acco
 		return Account{}, nil, signInFailure(r, rejected)
 	}
 	var answer struct {
-		TwoFactorRedirect bool `json:"twoFactorRedirect"`
+		TwoFactorRedirect bool     `json:"twoFactorRedirect"`
+		TwoFactorMethods  []string `json:"twoFactorMethods"`
 	}
 	if json.Unmarshal(r.body, &answer) == nil && answer.TwoFactorRedirect {
+		if !slices.Contains(answer.TwoFactorMethods, "totp") {
+			return Account{}, nil, errSignInUnsupported
+		}
 		now := time.Now()
 		cookies := challengeCookies(r.header, now)
 		if len(cookies) == 0 {
@@ -302,7 +271,7 @@ func signInFailure(r response, rejected error) error {
 	switch v.Code {
 	case "EMAIL_NOT_VERIFIED":
 		return errEmailUnverified
-	case "INVALID_OTP", "OTP_EXPIRED", "TOO_MANY_ATTEMPTS":
+	case "INVALID_OTP", "TOO_MANY_ATTEMPTS":
 		return errInvalidEmailCode
 	case "INVALID_CODE", "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE":
 		return errInvalidTwoFactorCode
@@ -319,18 +288,30 @@ func signInFailure(r response, rejected error) error {
 	switch {
 	case r.status == http.StatusUnauthorized:
 		return rejected
-	case r.status == http.StatusForbidden && (v.Code == "" || v.Code == "FORBIDDEN"):
-		return errAccountRevoked
+	case r.status == http.StatusForbidden:
+		// A banned sign-in returns only a localized message. An ordinary 403
+		// or an invalid body does not establish the account's state.
+		var body map[string]string
+		if v.Code == "ACCOUNT_BANNED" || (json.Unmarshal(r.body, &body) == nil && len(body) == 1 && strings.TrimSpace(body["message"]) != "") {
+			return errAccountRevoked
+		}
 	case r.status == http.StatusNotFound:
 		return errSignInUnsupported
 	}
 	return statusErr(r)
 }
 
-// challengeCookies are the cookies a sign-in answer sets, less those it deletes.
+func challengeCookie(name string) bool {
+	return name == "better-auth.two_factor" || name == "__Secure-better-auth.two_factor"
+}
+
+// Only the live two-factor cookie belongs on the TOTP request.
 func challengeCookies(h http.Header, now time.Time) [][2]string {
 	var out [][2]string
 	for _, c := range (&http.Response{Header: h}).Cookies() {
+		if !challengeCookie(c.Name) {
+			continue
+		}
 		out = slices.DeleteFunc(out, func(v [2]string) bool { return v[0] == c.Name })
 		if c.MaxAge >= 0 && (c.Expires.IsZero() || c.Expires.After(now)) && cookieText(c.Name) && cookieText(c.Value) {
 			out = append(out, [2]string{c.Name, c.Value})
@@ -685,7 +666,7 @@ func (s *Store) challenge(origin string) (*Challenge, string, error) {
 	}
 	var v challengeFile
 	if len(raw) > 64<<10 || json.Unmarshal(raw, &v) != nil || v.Origin != origin || v.Intent == "" || len(v.Cookies) == 0 ||
-		slices.ContainsFunc(v.Cookies, func(c [2]string) bool { return !cookieText(c[0]) || !cookieText(c[1]) }) ||
+		slices.ContainsFunc(v.Cookies, func(c [2]string) bool { return !challengeCookie(c[0]) || !cookieText(c[1]) }) ||
 		!time.Now().Before(time.Unix(v.Expires, 0)) {
 		s.dropChallenge(origin)
 		return nil, "", errTwoFactorExpired

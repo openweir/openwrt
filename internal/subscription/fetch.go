@@ -11,11 +11,13 @@ import (
 	"maps"
 	"mime"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/openweir/openwrt/internal/tlsdiag"
@@ -216,6 +218,14 @@ func (f Fetcher) request(ctx context.Context, method, raw string, payload []byte
 		if payload != nil {
 			r.Header.Set("Content-Type", "application/json")
 		}
+		// A POST can consume a challenge or a proof even when its response is lost.
+		// Allow the alternate route only when no connection was obtained.
+		var postConnected atomic.Bool
+		if f.Fallback && method == http.MethodPost {
+			r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
+				GotConn: func(httptrace.GotConnInfo) { postConnected.Store(true) },
+			}))
+		}
 		res, e := c.Do(r)
 		if e != nil {
 			// A refused redirect is the server's answer, which a later attempt gets again.
@@ -223,7 +233,9 @@ func (f Fetcher) request(ctx context.Context, method, raw string, payload []byte
 			if errors.Is(e, errRedirectRefused) || errors.Is(e, errAuthenticatedRedirect) {
 				general = "subscription_redirect_refused"
 			}
-			return response{}, classifyRequestFailure(e, general)
+			failure := classifyRequestFailure(e, general)
+			failure.noRetry = postConnected.Load()
+			return response{}, failure
 		}
 		defer res.Body.Close()
 		limit := limit
@@ -232,8 +244,9 @@ func (f Fetcher) request(ctx context.Context, method, raw string, payload []byte
 		}
 		body, e := io.ReadAll(io.LimitReader(res.Body, limit+1))
 		if e != nil {
-			// The answer broke off or timed out before its end, unlike one over the size limit.
-			return response{}, classifyRequestFailure(e, "subscription_incomplete")
+			failure := classifyRequestFailure(e, "subscription_incomplete")
+			failure.noRetry = method == http.MethodPost
+			return response{}, failure
 		}
 		if int64(len(body)) > limit {
 			return response{}, errors.New("invalid_response_size")
@@ -255,6 +268,10 @@ func statusErr(r response) error {
 	}
 	var v struct{ Code string }
 	_ = json.Unmarshal(r.body, &v)
+	// A ban invalidates the session. Only explicit withdrawal purges saved plans.
+	if r.status == http.StatusForbidden && v.Code == "ACCOUNT_BANNED" {
+		return ErrLoginRequired
+	}
 	if r.status == 403 || r.status == 404 {
 		switch v.Code {
 		case "ACCOUNT_REVOKED":
@@ -355,9 +372,7 @@ func (p billingPlan) valid(owner string) bool {
 		(p.Name == "" || safeLabel(p.Name))
 }
 
-// plan is what of a valid billing record is kept. The provider's next reset counts when billing
-// gives one, null included (a plan that does not reset, or expires first); older providers send
-// none, and it is reckoned from the plan's dates.
+// Billing determines the reset instant, including plans that expire before their next reset.
 func (p billingPlan) plan() Plan {
 	out := p.Plan
 	out.Usable = *p.IsUsable
@@ -373,10 +388,7 @@ func (p billingPlan) plan() Plan {
 	}
 	out.NextResetAt = ""
 	var next string
-	switch {
-	case p.NextReset == nil:
-		out.NextResetAt = out.nextReset(time.Local)
-	case json.Unmarshal(p.NextReset, &next) == nil:
+	if json.Unmarshal(p.NextReset, &next) == nil {
 		if t, ok := instant(next); ok {
 			out.NextResetAt = t.UTC().Format(time.RFC3339)
 		}
@@ -470,15 +482,8 @@ func (f Fetcher) ownedPlanTemplate(ctx context.Context, s Source) (response, err
 	if plan.Status == "expired" || !*plan.IsUsable {
 		return response{}, ErrSuspended
 	}
-	// Older servers omit the access mode and only expose a URL when links
-	// are enabled. An explicit malformed mode is a contract error.
 	var mode string
-	if plan.SubscriptionAccess == nil {
-		mode = "app"
-		if plan.URL != nil {
-			mode = "link"
-		}
-	} else if err := json.Unmarshal(plan.SubscriptionAccess, &mode); err != nil {
+	if err := json.Unmarshal(plan.SubscriptionAccess, &mode); err != nil {
 		return response{}, errors.New("invalid_plan_detail")
 	}
 	switch mode {

@@ -116,7 +116,7 @@ func TestLinkOnlyAccountUsesFreshOwnerLinkWithoutSessionHeaders(t *testing.T) {
 }
 
 func TestChangingPlatformAccessSelectsOneTemplatePerRefresh(t *testing.T) {
-	var field, linkValue string
+	var mode, linkValue string
 	var details, configs, downloads int
 	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/signed" && r.Header.Get("Authorization") != "Bearer member-session" {
@@ -127,7 +127,7 @@ func TestChangingPlatformAccessSelectsOneTemplatePerRefresh(t *testing.T) {
 			fmt.Fprint(w, `{"usable":true,"nodes":[]}`)
 		case "/api/v1/app/billing/subscriptions/7":
 			details++
-			fmt.Fprintf(w, `{"id":7,"userId":"account","status":"active","usable":true,"url":%s%s}`, linkValue, field)
+			fmt.Fprintf(w, `{"id":7,"userId":"account","status":"active","usable":true,"url":%s,"subscriptionAccess":%q}`, linkValue, mode)
 		case "/api/v1/app/proxy/subscriptions/7/config":
 			configs++
 			fmt.Fprint(w, primary)
@@ -154,12 +154,8 @@ func TestChangingPlatformAccessSelectsOneTemplatePerRefresh(t *testing.T) {
 		issued, useLink bool
 	}{
 		{"link", true, true}, {"both", true, false}, {"app", false, false},
-		{"", true, true}, {"", false, false},
 	} {
-		field = ""
-		if tt.mode != "" {
-			field = fmt.Sprintf(`,"subscriptionAccess":%q`, tt.mode)
-		}
+		mode = tt.mode
 		linkValue = "null"
 		if tt.issued {
 			linkValue = strconv.Quote(host.URL + "/signed")
@@ -189,6 +185,7 @@ func TestPlanDownloadAuthorityAndFailureStates(t *testing.T) {
 		{"account revoked", accountRevoked, both, "", 403, 200, 0, ErrRevoked},
 		{"both app disabled between requests", denied, both, "", 403, 200, 0, errAppDisabled},
 		{"detail lost session", "", "{}", "", 0, 401, 0, ErrLoginRequired},
+		{"missing access mode", "", strings.Replace(valid, `,"subscriptionAccess":"link"`, "", 1), "", 0, 200, 0, errors.New("invalid_plan_detail")},
 		{"unknown access mode", "", strings.Replace(valid, `"link"`, `"future"`, 1), "", 0, 200, 0, errors.New("invalid_plan_detail")},
 		{"null access mode", "", strings.Replace(valid, `"link"`, "null", 1), "", 0, 200, 0, errors.New("invalid_plan_detail")},
 		{"empty access mode", "", strings.Replace(valid, `"link"`, `""`, 1), "", 0, 200, 0, errors.New("invalid_plan_detail")},

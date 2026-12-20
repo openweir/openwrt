@@ -62,6 +62,8 @@ apk add --no-network --allow-untrusted ./luci-app-openweir-*.apk  # 25.12+
 
 ## 常见问题
 
+**登录时什么时候需要人机验证？** 服务商可分别为密码登录和发送邮件验证码开启验证。出现「人机验证」按钮时，点一次并等到「验证已就绪」再提交。无感模式会在填写表单时自动验证。计算在打开 LuCI 的浏览器里完成。若提示验证失败，请检查服务商 API 和 LuCI 插件是否都已更新。
+
 **能和 OpenClash、PassWall、HomeProxy 一起用吗？** 不能。OpenWeir 启动时会自动停止它们并关闭开机自启；无法自动清理的残留会在启动错误里列出。
 
 **AdGuard Home、SmartDNS 怎么办？** 开启 DNS 保护期间，它们作为 dnsmasq 上游会被暂时摘下，停止后自动恢复。想继续用它们，关闭 DNS 保护即可。

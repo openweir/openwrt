@@ -91,6 +91,7 @@ func FailureProvider(err error) *ProviderDiagnostic {
 }
 
 type requestFailure struct {
+	noRetry            bool
 	code, providerCode string
 	detail             *tlsdiag.Diagnostic
 }
@@ -118,7 +119,7 @@ func providerRequestCause(err error) error {
 	return errors.New("provider_download_failed")
 }
 
-func classifyRequestFailure(err error, general string) error {
+func classifyRequestFailure(err error, general string) *requestFailure {
 	var dns *net.DNSError
 	var timed net.Error
 	var remote *url.Error
@@ -151,5 +152,5 @@ func classifyRequestFailure(err error, general string) error {
 			provider = "provider_unreachable"
 		}
 	}
-	return &requestFailure{general, provider, detail}
+	return &requestFailure{code: general, providerCode: provider, detail: detail}
 }

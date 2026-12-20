@@ -112,3 +112,31 @@ func TestCaptchaFileAndCache(t *testing.T) {
 		t.Fatal("cached solver failed", e)
 	}
 }
+
+func TestPolicyAndManifestAreRequired(t *testing.T) {
+	for _, response := range []string{"", "{}", `{"scenes":null,"presentation":"widget"}`, `{"scenes":["sign_in"]}`, `{"scenes":[],"presentation":"future"}`} {
+		reject := func(w http.ResponseWriter, r *http.Request) {
+			if response == "" {
+				http.NotFound(w, r)
+				return
+			}
+			fmt.Fprint(w, response)
+		}
+		host := platformHost(t, map[string]http.HandlerFunc{
+			"GET /api/v1/app/auth-settings/providers": func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `[{"type":"email_password"}]`)
+			},
+			"GET /api/v1/app/captcha":         reject,
+			"GET /api/v1/captcha/client.json": reject,
+		})
+		f := Fetcher{Client: host.Client()}
+		if _, err := f.Methods(t.Context(), host.URL); err == nil {
+			t.Error("missing or invalid verification policy accepted")
+		}
+		for _, cached := range []bool{false, true} {
+			if _, err := f.Captcha(t.Context(), host.URL, cached); err != errCaptchaRequired {
+				t.Errorf("invalid manifest with cached=%t: %v", cached, err)
+			}
+		}
+	}
+}

@@ -287,7 +287,7 @@ func (g *egress) send(ctx context.Context, c *http.Client, embedded, secure bool
 // redirect or address would be the same over either path.
 func transient(ctx context.Context, err error) bool {
 	var failed *requestFailure
-	if ctx.Err() != nil || !errors.As(err, &failed) {
+	if ctx.Err() != nil || !errors.As(err, &failed) || failed.noRetry {
 		return false
 	}
 	switch failed.providerCode {
