@@ -1,6 +1,7 @@
 # The core the tests run on loopback (packaging/openwrt/fetch-core.sh), pinned by SHA-256.
 # Routers download their own: the stable openweir-vX.Y.Z releases of openweir/mihomo
-# (internal/kernel Repository and stableTag), each checked against the publisher's key.
+# (internal/kernel Repository and stableTag), each checked by the SHA-256 GitHub reports
+# for the asset or by the release's sha256sums.
 # To update: set CORE_TAG and every line of CORE_SHA256 from the release's sha256sums.
 CORE_REPO=openweir/mihomo
 CORE_LINE=openweir
