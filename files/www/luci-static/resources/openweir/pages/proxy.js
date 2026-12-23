@@ -2,18 +2,26 @@ import { h, nodeLabel, planExpired, icon, attach, emptyState, regionFlag, latenc
 import { regionOf, OTHER } from '../regions.js';
 import { t } from '../i18n.js';
 
+export const WARP = 'exit:warp';
+export const AUTO = 'local:Auto';
 export const kindName = { selector: t('手选'), urltest: t('自动'), loadbalance: t('负载均衡'), fallback: t('故障转移') };
 function since(at) {
 	const minutes = Math.floor((Date.now() - at * 1000) / 60000);
 	if (!(at > 0) || minutes < 0 || minutes >= 1440) return '';
 	return minutes < 1 ? t('刚刚测速') : minutes < 60 ? t('{n} 分钟前测速', { n: minutes }) : t('{n} 小时前测速', { n: Math.floor(minutes / 60) });
 }
+// What a group keeps chosen. WARP stays chosen while it is off, and counts again once it is back.
+const savedPick = (cat, net, id) => {
+	const { saved } = net.picks[id] || {};
+	if (saved !== WARP || (id === '@global' ? cat.warp.ready : cat.groups.find((g) => g.id === id)?.members.includes(WARP))) return saved;
+	return '';
+};
 export function router(cat, net, running) {
 	const groups = new Map(cat.groups.map((g) => [g.id, g]));
 	const next = (id) => {
 		const g = groups.get(id);
-		return (running && (net.live.get(id) || net.picks[id]?.applied)) || net.picks[id]?.saved ||
-			(id === '@global' ? cat.nodes[0]?.id : g?.kind === 'selector' ? g.default || g.members[0] : '') || '';
+		return (running && (net.live.get(id) || net.picks[id]?.applied)) || savedPick(cat, net, id) ||
+			(id === '@global' ? cat.auto || cat.nodes[0]?.id : g?.kind === 'selector' ? g.default || g.members[0] : '') || '';
 	};
 	return (id) => {
 		const chain = [];
@@ -68,7 +76,7 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	const nowOf = (g) => {
 		const c = choosing.get(g.id);
 		if (c) return c.node || c.via || '';
-		return net.picks[g.id]?.saved || preferred(g.id) || (g.kind === 'selector' ? g.default || g.members[0] : '');
+		return savedPick(cat, net, g.id) || preferred(g.id) || (g.kind === 'selector' ? g.default || g.members[0] : '');
 	};
 	const followOf = (g) => (choosing.has(g.id) ? choosing.get(g.id).region || '' : net.picks[g.id]?.follow || '');
 	const endOf = (g) => route(g.id).slice(1).at(-1) || '';
@@ -100,6 +108,7 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 	const straight = () => direct || ui.status.phase !== 'running';
 	const measurable = (id) => {
 		const end = route(id).at(-1);
+		if (end === WARP) return cat.warp.ready && !straight() ? end : '';
 		return end?.startsWith('node:') && data.get(end)?.availability !== 'unsupported' && (!straight() || data.get(end)?.tcp_probe !== false) ? end : '';
 	};
 	async function measure(ids, { quiet = false } = {}) {
@@ -144,7 +153,7 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		if (due.length) queueMicrotask(() => measure(due, { quiet: true }));
 	}
 	const reachable = (id) => (id.startsWith('region:') ? data.get(id)?.members || [] : [id]);
-	const visibleIds = () => [...new Set((global ? nodes.map((n) => n.id) : groups.flatMap((g) => g.members.flatMap(reachable))).filter((id) => matches(label(id))))];
+	const visibleIds = () => [...new Set((global ? [...nodes.map((n) => n.id), WARP] : groups.flatMap((g) => g.members.flatMap(reachable))).filter((id) => matches(label(id))))];
 	const head = h('div', { class: 'ow-panel-head' });
 	const progress = h('div', { class: 'ow-meter ow-probe-progress', role: 'progressbar', 'aria-label': t('测速进度'), hidden: true }, h('i'));
 	const testAll = ui.button('', () => measure(visibleIds()), 'ow-icon-button');
@@ -203,6 +212,7 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 			return rows.get(code);
 		};
 		for (const id of g.members) {
+			if (id === WARP) continue;
 			if (id === '@direct' || id === '@reject') exits.push(id);
 			else if (id.startsWith('node:')) row(codeOf(id), id).nodes.push(id);
 			else {
@@ -253,6 +263,28 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 			key: 'node:' + g.id + ':' + id, cls: 'ow-node-row' + (alone ? ' ow-lone' : ''), lead: nodeMark(id), name: label(id), detail, end: latency(id), chosen,
 			silent: !!sample(id)?.error && !pending(id), disabled: node?.availability === 'unsupported',
 			press: g.kind === 'selector' ? () => !chosen && choose(g, r.own ? { node: id } : { via: r.via }) : null,
+		});
+	}
+	function memberRow(g, id) {
+		const chosen = !followOf(g) && nowOf(g) === id;
+		const tail = route(id).slice(1).at(-1);
+		return pickRow({
+			key: 'member:' + g.id + ':' + id, lead: grey(data.get(id)?.kind === 'selector' ? 'layers' : 'gauge'), name: label(id),
+			detail: tail ? label(tail) : '', end: latency(tail, { dash: false }), chosen,
+			press: g.kind === 'selector' ? () => !chosen && choose(g, { node: id }) : null,
+		});
+	}
+	// WARP comes after the nodes, greyed with the reason where it cannot be chosen.
+	function warpRow(g) {
+		const { via, blocked, error } = cat.warp;
+		const reason = error ? diagnosticMessage(error) : blocked?.includes(g.id) ? t('WARP 经由这个策略组连接，不能在这里选') : '';
+		if (g.kind !== 'selector' || !(reason || g.members.includes(WARP)) || !matches(label(WARP))) return null;
+		const chosen = !followOf(g) && nowOf(g) === WARP;
+		return pickRow({
+			key: 'exit:' + g.id + ':' + WARP, cls: reason && 'ow-unavailable', lead: grey('link'), name: label(WARP),
+			detail: reason || (pending(WARP) ? t('测速中') : t('经由 {group}', { group: via === AUTO ? t('自动选择') : label(via) })),
+			end: error ? null : latency(WARP, { dash: false }), silent: !reason && !!sample(WARP)?.error && !pending(WARP), chosen, disabled: reason,
+			press: () => !chosen && choose(g, { node: WARP }),
 		});
 	}
 	function choose(g, choice) {
@@ -312,7 +344,8 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		// it by its name.
 		const found = (r) => (!r.own ? (matches(r.name) ? r.nodes : []) : r.nodes.filter((id) => matches(r.name + ' ' + label(id) + ' ' + (data.get(id)?.protocol || ''))));
 		const shown = layout.regions.map((r) => ({ r, ids: searching ? found(r) : r.nodes })).filter((x) => x.ids.length);
-		if (searching && !shown.length) return null;
+		const warp = warpRow(g);
+		if (searching && !shown.length && !warp) return null;
 		const end = endOf(g);
 		const toggle = pickRow({
 			key: 'group:' + g.id, cls: 'ow-group-head', lead: grey(open ? 'chevron' : 'right'), name: nodeLabel(g.name), detail: uses(g),
@@ -332,16 +365,7 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 			const selector = g.kind === 'selector';
 			const settled = !followOf(g);
 			const rows = [failure(g)];
-			if (!searching)
-				for (const id of layout.members) {
-					const chosen = settled && nowOf(g) === id;
-					const tail = route(id).slice(1).at(-1);
-					rows.push(pickRow({
-						key: 'member:' + g.id + ':' + id, lead: grey(data.get(id)?.kind === 'selector' ? 'layers' : 'gauge'), name: label(id),
-						detail: tail ? label(tail) : '', end: latency(tail, { dash: false }), chosen,
-						press: selector ? () => !chosen && choose(g, { node: id }) : null,
-					}));
-				}
+			if (!searching) rows.push(...layout.members.map((id) => memberRow(g, id)));
 			const opened = state.regions.get(g.id) || new Map();
 			const tests = [];
 			for (const { r, ids } of shown) {
@@ -375,6 +399,8 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 				if (!searching) tests.push(...ids);
 				for (const id of ids) rows.push(nodeRow(g, r, id));
 			}
+			rows.push(warp);
+			if (warp && !searching) tests.push(WARP);
 			if (!searching)
 				for (const id of layout.exits) {
 					const chosen = settled && nowOf(g) === id;
@@ -390,11 +416,14 @@ export function groupPanel(ui, cat, net, changed, { only = '' } = {}) {
 		return block;
 	}
 	function globalBlock() {
-		const g = { id: '@global', name: t('全局'), kind: 'selector', members: nodes.map((n) => n.id) };
-		const ids = byLatency(g.members.filter((id) => matches(label(id) + ' ' + (place(id)?.name || '') + ' ' + (data.get(id)?.protocol || ''))));
-		if (!ids.length) return null;
+		const own = nodes.map((n) => n.id);
+		const g = { id: '@global', name: t('全局'), kind: 'selector', members: [cat.auto, ...own, cat.warp.ready && WARP].filter(Boolean) };
+		const ids = byLatency(own.filter((id) => matches(label(id) + ' ' + (place(id)?.name || '') + ' ' + (data.get(id)?.protocol || ''))));
+		const auto = own.length && cat.auto && matches(label(cat.auto)) && memberRow(g, cat.auto);
+		const warp = own.length && warpRow(g);
+		if (!ids.length && !auto && !warp) return null;
 		const r = { own: true, nodes: ids };
-		const block = h('section', { class: 'ow-group is-open ow-global', 'aria-label': g.name }, failure(g) || '', ...ids.map((id) => nodeRow(g, r, id)));
+		const block = h('section', { class: 'ow-group is-open ow-global', 'aria-label': g.name }, failure(g) || '', auto || '', ...ids.map((id) => nodeRow(g, r, id)), warp || '');
 		block.append(attach(block, lineOf(g.id)));
 		return block;
 	}

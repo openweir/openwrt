@@ -10,7 +10,7 @@ A LuCI app that turns an OpenWrt router into a transparent proxy for the whole n
 - Subscriptions provide the nodes, and several can be used together; routing follows a plan: the default one on the built-in routing template (from dler-io/Rules, updated daily and checked before use), a subscription's own, or your own
 - Smart (rule-based) or global mode, per-device routes, automatic node failover
 - Plans of your own: rules and proxy groups (by hand, by name, with region groups made from where each node's traffic leaves, else its name)
-- Tailscale, ZeroTier and EasyTier networks, and chained exits through Cloudflare WARP or VPN Gate, set up once in Settings and open to the rules of every plan
+- Tailscale, ZeroTier and EasyTier networks, and chained exits through Cloudflare WARP or VPN Gate, set up once in Settings: networks and VPN Gate are open to the rules of every plan, WARP is chosen in any manual proxy group or in Global mode
 - YAML overrides for every subscription or one, checked by the core before they are kept
 - Backup and restore of settings, subscriptions, plans and overrides, merged or replacing
 - Each device's traffic for the day, proxied and direct

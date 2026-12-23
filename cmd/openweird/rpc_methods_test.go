@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -105,6 +106,36 @@ func TestStaleSelectionIsRejectedBeforeLoadingTheProfile(t *testing.T) {
 	for _, method := range []string{"select_node", "select_region"} {
 		if _, err := s.handle(t.Context(), method, request{Source: "previous"}); err == nil || err.Error() != "source has changed" {
 			t.Fatal(method, err)
+		}
+	}
+}
+
+// A policy from an older release, as a restored backup sends it, keeps the groups that started on
+// WARP there.
+func TestAnOlderPolicyKeepsItsGroupsOnWARP(t *testing.T) {
+	s := &app{m: router.New(router.Disk{Path: filepath.Join(t.TempDir(), "intent.json")}, nil, router.DefaultTiming), sys: router.NewSystem()}
+	restore := func(raw string) router.Intent {
+		t.Helper()
+		var policy router.Policy
+		if err := json.Unmarshal([]byte(raw), &policy); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.handle(t.Context(), "policy", request{Policy: policy}); err != nil {
+			t.Fatal(err)
+		}
+		return s.m.Status().Intent
+	}
+	for _, defaults := range []string{"", `,"defaults":1`} {
+		for id, others := range map[string]string{"first": `["exit:warp","@direct"]`, "last": `["@direct","exit:warp"]`} {
+			id += strconv.Itoa(len(defaults))
+			i := restore(`{"layout":2,"plan_id":"` + id + `","plans":[{"id":"` + id + `","name":"P","edited":true,"groups":[{"id":"local:video","name":"Video","members":[],"others":` + others + `}]}]` + defaults + `}`)
+			want := ""
+			if strings.HasPrefix(id, "first") {
+				want = router.WARP
+			}
+			if got := i.Choices["plan:"+id]["local:video"]; got != want {
+				t.Fatal(id, i.Choices)
+			}
 		}
 	}
 }

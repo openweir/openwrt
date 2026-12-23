@@ -13,6 +13,8 @@ var (
 	ErrWarpRegistration = errors.New("warp_registration_failed")
 	ErrWarpBadResponse  = errors.New("warp_bad_response")
 	ErrWarpNotEnabled   = errors.New("warp_not_enabled")
+	ErrWarpCheck        = errors.New("warp_check_failed")
+	ErrWarpNode         = errors.New("warp_no_node")
 
 	ErrVPNGateUnreachable = errors.New("vpngate_unreachable")
 	ErrVPNGateList        = errors.New("vpngate_list_invalid")
@@ -38,6 +40,8 @@ var (
 type Error struct {
 	Code   error
 	Detail string
+	// refused is set when the service answered that it did nothing.
+	refused bool
 }
 
 func (e *Error) Error() string { return e.Code.Error() }

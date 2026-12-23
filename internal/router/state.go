@@ -31,7 +31,7 @@ type Intent struct {
 }
 
 func initial() Intent {
-	return Intent{Schema: 1, Mode: "smart", Policy: Policy{PlanID: DefaultPlan, Layout: planLayout}}
+	return Intent{Schema: 1, Mode: "smart", Policy: Policy{PlanID: DefaultPlan, Layout: planLayout, Defaults: policyDefaults}}
 }
 func (s Intent) clone() Intent {
 	r := s
@@ -59,12 +59,13 @@ func (s Disk) Load() (Intent, error) {
 	return v, e
 }
 
-// Upgrade moves a policy an older release wrote, or a backup of it, into plans of their own.
+// Upgrade brings up to date a policy an older release wrote, or a backup of it.
 func Upgrade(i Intent) Intent {
-	if i.Policy.legacy == nil {
-		return i
+	s := Sources()
+	if i.Policy.legacy != nil {
+		i = upgradeIntent(i, s, readRouting())
 	}
-	return upgradeIntent(i, Sources(), readRouting())
+	return settleWARP(StartOnWARP(i), s)
 }
 
 func (s Disk) load() (Intent, error) {

@@ -62,7 +62,7 @@ func (p *probeSet) save() error {
 	if p.path == "" || len(p.results) == 0 {
 		return nil
 	}
-	live := map[string]bool{}
+	live := map[string]bool{router.WARP: true}
 	if err := p.sources.WalkNodes(func(n subscription.Node) {
 		live[n.ID] = true
 	}); err != nil {
@@ -117,7 +117,7 @@ func (p *probeSet) snapshot(profile subscription.Profile, method string) (map[st
 	p.Lock()
 	defer p.Unlock()
 	out := map[string]probeResult{}
-	for _, n := range profile.Nodes {
+	for _, n := range append(slices.Clone(profile.Nodes), warpExit) {
 		if v, ok := p.results[method][n.ID]; ok {
 			out[n.ID] = v
 		}
@@ -136,20 +136,24 @@ func probeIDs(raw json.RawMessage) ([]string, error) {
 	}
 	seen := map[string]bool{}
 	for _, id := range in.Nodes {
-		if len(id) != 37 || !strings.HasPrefix(id, "node:") || seen[id] {
+		if id != router.WARP && (len(id) != 37 || !strings.HasPrefix(id, "node:")) || seen[id] {
 			return nil, errors.New("invalid or duplicate node")
+		}
+		seen[id] = true
+		if id == router.WARP {
+			continue
 		}
 		if _, err := hex.DecodeString(id[5:]); err != nil {
 			return nil, errors.New("invalid node identifier")
 		}
-		seen[id] = true
 	}
 	return in.Nodes, nil
 }
 
 // Unrecognized identifiers never become probe destinations or occupy the result cache.
 func probeTargets(profile subscription.Profile, ids []string) (map[string]subscription.Node, error) {
-	nodes := make(map[string]subscription.Node, len(profile.Nodes))
+	nodes := make(map[string]subscription.Node, len(profile.Nodes)+1)
+	nodes[router.WARP] = warpExit
 	for _, n := range profile.Nodes {
 		nodes[n.ID] = n
 	}
@@ -393,13 +397,14 @@ func (s *app) testSource(ctx context.Context, source, method string, settings ro
 			}
 		}
 	}
+	ids = measured(ids, connect != nil && present[router.WARP])
 	var after func(context.Context, string, probeResult)
 	if connect != nil && s.places != nil {
 		s.places.testing(1)
 		defer s.places.testing(-1)
 		defer s.settle()
 		after = func(ctx context.Context, id string, r probeResult) {
-			if r.Latency != nil && r.Fallback == "" && running() {
+			if id != router.WARP && r.Latency != nil && r.Fallback == "" && running() {
 				s.placeTested(ctx, nodes[id], duration)
 			}
 		}
@@ -415,12 +420,23 @@ func (s *app) testSource(ctx context.Context, source, method string, settings ro
 	return err
 }
 
+// measured leaves WARP out of a test unless the running core has it: nothing else can measure it.
+func measured(ids []string, warp bool) []string {
+	if warp {
+		return ids
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == router.WARP })
+}
+
 type connectProbe func(context.Context, string, string, time.Duration) (control.Latency, error)
 
 func measureImported(ctx context.Context, node subscription.Node, method, url string, duration time.Duration, connect connectProbe, caps subscription.CoreFeatures, present map[string]bool, running func() bool) probeResult {
 	if connect != nil {
 		switch {
 		case !running():
+			if node.ID == router.WARP {
+				return probeResult{Error: "active source changed or core stopped"}
+			}
 			connect = nil
 		case caps.Availability(node.CapabilityKey()) == "unsupported":
 			return probeResult{Error: "mihomo_protocol_unsupported"}
@@ -454,14 +470,26 @@ func measureNode(ctx context.Context, node subscription.Node, method, url string
 }
 
 func selectableProfile(ctx context.Context, p subscription.Profile) subscription.Profile {
-	for _, n := range p.Nodes {
-		if n.CapabilityKey() != "" {
-			caps := subscription.CurrentCoreFeatures(ctx)
-			p.Nodes = slices.DeleteFunc(slices.Clone(p.Nodes), func(n subscription.Node) bool { return caps.Availability(n.CapabilityKey()) == "unsupported" })
-			break
-		}
+	caps := sync.OnceValue(func() subscription.CoreFeatures { return subscription.CurrentCoreFeatures(ctx) })
+	return router.Usable(p, func(n subscription.Node) bool {
+		key := n.CapabilityKey()
+		return key != "" && caps().Availability(key) == "unsupported"
+	})
+}
+
+// offered says whether a group of the profile offers a member, as the pages list them: WARP by the
+// profile the core has.
+func offered(i router.Intent, p, usable subscription.Profile, group, member string) bool {
+	warp := i.WARPRoute(usable)
+	if group == router.Global || group == router.Local && p.Local {
+		return slices.ContainsFunc(p.Nodes, func(n subscription.Node) bool { return n.ID == member }) || member == router.WARP && warp.Ready ||
+			group == router.Global && member != "" && member == router.GlobalAuto(usable)
 	}
-	return p
+	groups := slices.Clone(p.Groups)
+	warp.Offer(groups)
+	return slices.ContainsFunc(groups, func(g subscription.Group) bool {
+		return g.ID == group && g.Kind == "selector" && slices.Contains(g.Members, member)
+	})
 }
 
 func (s *app) delays(ctx context.Context, profile subscription.Profile) map[string]uint64 {

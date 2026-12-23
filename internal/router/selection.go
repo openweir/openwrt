@@ -279,6 +279,9 @@ func (m *Manager) acknowledgeChoices(source string) {
 			// The subscription no longer has the group (publish): its selection reset.
 			continue
 		}
+		if r.State == "saved" && (wanted == WARP || r.Applied == noMember) {
+			continue
+		}
 		if r.State != "applied" || r.Applied != wanted {
 			return
 		}

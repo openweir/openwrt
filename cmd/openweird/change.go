@@ -71,10 +71,10 @@ func (s *app) change(ctx context.Context, method string, r request) (any, error)
 	case "policy":
 		kept := next.Policy
 		next.Policy = r.Policy
+		next = router.Upgrade(next)
 		if r.Policy.Legacy() {
 			// A backup from an older release: its plans, exits and networks join the router's, and
 			// win where both have one.
-			next = router.Upgrade(next)
 			next.Policy.MergeExits(kept.Exits, kept.Mesh)
 			for _, p := range kept.Plans {
 				if !slices.ContainsFunc(next.Policy.Plans, func(q router.Plan) bool { return q.ID == p.ID }) {
@@ -136,6 +136,9 @@ func (s *app) change(ctx context.Context, method string, r request) (any, error)
 			i.Pool = next.Pool
 			i.Mode = next.Mode
 			i.Policy = next.Policy
+			if method == "policy" {
+				*i = router.StartOnWARP(*i)
+			}
 			return nil
 		})
 		if e == nil {

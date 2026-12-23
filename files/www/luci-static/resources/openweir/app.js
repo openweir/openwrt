@@ -2,6 +2,7 @@ import { h, knownNames, nodeLabel, pages, feedback, feedbackFor, say, hush, diag
 import { locale, t } from './i18n.js';
 import { region, loadRegions } from './regions.js';
 import { overview } from './pages/overview.js';
+import { WARP } from './pages/proxy.js';
 import { subscriptions } from './pages/sources.js';
 import { rules } from './pages/rules.js';
 import { devices } from './pages/devices.js';
@@ -694,6 +695,7 @@ export function mount(root, invoke) {
 					selectedKernel, source, pool,
 					sources.map((x) => [x.source, x.generation, x.epoch]),
 					status.intent.policy?.plan_id, status.intent.policy?.plans, status.places,
+					status.intent.mode, status.intent.policy?.exits, status.intent.policy?.mesh, memory.warp,
 				]);
 				if (catalogKey !== key) {
 					catalogKey = key;
@@ -704,15 +706,16 @@ export function mount(root, invoke) {
 							const seen = new Set();
 							const nodes = lists.flat().filter((n) => !seen.has(n.id) && seen.add(n.id));
 							const g = (view.groups || []).map((x) => ({ ...x, name: x.id.startsWith('region:') ? region(x.id.slice(7))?.name || x.name : x.name, members: x.members || [] }));
+							const warp = view.warp || {};
 							if (primary?.local && !g.length)
 								g.unshift({
 									id: '@default',
 									name: t('默认代理'),
 									kind: 'selector',
-									members: nodes.map((n) => n.id),
+									members: [...nodes.map((n) => n.id), ...(warp.ready ? [WARP] : [])],
 								});
 							if (catalogKey === key) names = new Map([...nodes, ...g].map((x) => [x.id, nodeLabel(x.name)]));
-							return { nodes, groups: g, primary, scope: view.scope };
+							return { nodes, groups: g, primary, scope: view.scope, warp, auto: view.global_auto || '' };
 						})
 						.catch((e) => {
 							if (catalogKey === key) catalogKey = '';

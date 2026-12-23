@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/openweir/openwrt/internal/control"
 	"github.com/openweir/openwrt/internal/exitplace"
+	"github.com/openweir/openwrt/internal/router"
 	"github.com/openweir/openwrt/internal/subscription"
 )
 
@@ -108,13 +110,77 @@ func TestCityRequestsWaitOutTheLimit(t *testing.T) {
 			return res, err
 		})})
 	})
-	if p.ask(t.Context(), "single", unnamed, http.MethodGet, exitplace.CityURL("203.0.113.7", "en"), nil, "en", oneCity) {
+	if p.ask(t.Context(), "single", unnamed.ID, http.MethodGet, exitplace.CityURL("203.0.113.7", "en"), nil, "en", oneCity) {
 		t.Fatal("the limit was not kept")
 	}
 	if p.store.Read().Unnamed("203.0.113.7", "en") {
 		t.Fatal("the city of the answer was not kept")
 	}
-	if p.ask(t.Context(), "single", unnamed, http.MethodGet, exitplace.CityURL("203.0.113.8", "en"), nil, "en", oneCity) || asked.Load() != 1 {
+	if p.ask(t.Context(), "single", unnamed.ID, http.MethodGet, exitplace.CityURL("203.0.113.8", "en"), nil, "en", oneCity) || asked.Load() != 1 {
 		t.Fatal("a request went out within the limit", asked.Load())
+	}
+}
+
+// WARP leaves near what it connects through: in use, it is asked again whenever that may have
+// changed, else like a node. It is in no region group, so the core has nothing to follow.
+func TestWARPIsPlacedWhereItLeaves(t *testing.T) {
+	reply := "ip=203.0.113.9\nloc=SG\n"
+	p, calls := tracePlacer(t, func(string) string { return reply }, nil)
+	used := []subscription.Node{unnamed, warpExit}
+	names := func(nodes []subscription.Node) (out []string) {
+		for _, n := range nodes {
+			out = append(out, n.ID)
+		}
+		return out
+	}
+	p.switched()
+	if got := names(p.due([]subscription.Node{unnamed}, time.Now())); !slices.Equal(got, []string{unnamed.ID}) {
+		t.Fatal(got)
+	}
+	due := p.due(used, time.Now())
+	if got := names(due); !slices.Equal(got, []string{unnamed.ID, router.WARP}) {
+		t.Fatal(got)
+	}
+	before := p.revision.Load()
+	if e, ok := p.probe(t.Context(), warpExit, time.Second); !ok || e.Country != "SG" || calls.Load() != 1 || p.revision.Load() == before || p.moved {
+		t.Fatal(e, ok, calls.Load(), p.moved)
+	}
+	s := &app{places: p}
+	if spot := s.exitSpots()[router.WARP]; spot == nil || spot.Country != "SG" {
+		t.Fatal(spot)
+	}
+	p.probe(t.Context(), unnamed, time.Second)
+	if got := p.due(used, time.Now()); len(got) != 0 {
+		t.Fatal("asked again within half an hour", names(got))
+	}
+	for _, change := range []func(){p.switched, p.coreLoaded} {
+		change()
+		if got := names(p.due(used, time.Now())); !slices.Equal(got, []string{router.WARP}) {
+			t.Fatal(got)
+		}
+	}
+	if got := names(p.due(used, time.Now().Add(2*exitplace.Recent))); !slices.Equal(got, []string{unnamed.ID, router.WARP}) {
+		t.Fatal(got)
+	}
+	reply = ""
+	if _, ok := p.probe(t.Context(), warpExit, time.Second); ok || s.exitSpots()[router.WARP] == nil {
+		t.Fatal("a probe that failed forgot where WARP leaves")
+	}
+}
+
+func TestWARPIsInUseWhileARouteEndsInIt(t *testing.T) {
+	nodes := map[string]subscription.Node{unnamed.ID: unnamed, router.WARP: warpExit}
+	selected := map[string]string{"local:Proxy": "local:Auto", "local:Auto": unnamed.ID, "local:video": "local:site", "local:site": unnamed.ID}
+	starts := []string{"local:Proxy", "local:video", "local:site"}
+	if got := routeEnds(nodes, selected, starts); len(got) != 1 || got[0].ID != unnamed.ID {
+		t.Fatal(got)
+	}
+	selected["local:site"] = router.WARP
+	if got := routeEnds(nodes, selected, starts); len(got) != 2 || got[1].ID != router.WARP {
+		t.Fatal(got)
+	}
+	delete(nodes, router.WARP)
+	if got := routeEnds(nodes, selected, starts); len(got) != 1 {
+		t.Fatal("WARP is in use while it is off", got)
 	}
 }

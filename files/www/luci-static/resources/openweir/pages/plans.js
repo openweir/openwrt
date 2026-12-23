@@ -2,12 +2,11 @@ import { h, nodeLabel, field, select, pages, icon, emptyState, regionFlag, laten
 import { regionOf, region } from '../regions.js';
 import { t } from '../i18n.js';
 import { importSource } from './sources.js';
-import { latencyText } from './proxy.js';
+import { AUTO, WARP, latencyText } from './proxy.js';
 
 export const DEFAULT = 'default';
 export const SUBSCRIPTION = 'subscription';
 export const PROXY = 'local:Proxy';
-const AUTO = 'local:Auto';
 const maxRules = 4096;
 export const newID = (prefix) => prefix + Array.from(crypto.getRandomValues(new Uint32Array(2)), (x) => x.toString(16)).join('');
 
@@ -195,8 +194,12 @@ const kinds = [['selector', t('手选')], ['urltest', t('自动测速')], ['fall
 export const kindNames = Object.fromEntries(kinds);
 const intervals = [['60', t('每 1 分钟')], ['300', t('每 5 分钟')], ['600', t('每 10 分钟')], ['1800', t('每 30 分钟')]];
 const base = [PROXY, AUTO];
+// WARP is a member of every manual group by itself: one that was ticked by hand counts only where
+// it is all the group has.
+const chosenOthers = (g) => (g?.others || []).filter((id) => id !== WARP);
+const onlyWARP = (g) => (g?.kind || 'selector') === 'selector' && g?.others?.includes(WARP) && !chosenOthers(g).length && !g.members?.length && !g.all && !g.filter;
 function membersLine(v, g) {
-	const names = (g.others || []).map(v.name);
+	const names = (onlyWARP(g) ? [WARP] : chosenOthers(g)).map(v.name);
 	if ((g.members || []).length) names.push(t('{n} 个节点', { n: g.members.length }));
 	const members = names.length > 3 ? t('{names} 等 {n} 项', { names: names.slice(0, 3).join(t('、')), n: names.length }) : names.join(t('、'));
 	const all = g.all ? t('所有节点') : g.filter ? t('名称匹配 {filter}', { filter: g.filter }) : '';
@@ -206,7 +209,7 @@ const groupLine = (v, g) => [kindNames[g.kind || 'selector'] || g.kind, membersL
 function usesOf(v, id) {
 	const p = v.plan;
 	return (p.rules || []).filter((r) => r.target === id).length + (p.groups || []).filter((g) => g.others?.includes(id)).length + (p.final === id ? 1 : 0)
-		+ [v.exits.warp, v.exits.vpngate, ...v.mesh].filter((x) => x?.via === id).length;
+		+ [{ via: v.warp?.via || v.exits.warp?.via }, v.exits.vpngate, ...v.mesh].filter((x) => x?.via === id).length;
 }
 export function sortable(u, list, move) {
 	let from = -1;
@@ -360,9 +363,10 @@ export function groupsTab(u, v, live = null) {
 				h('div', { class: 'ow-group-section-head' }, h('strong', {}, t('地区'))),
 				regionRows.length ? h('div', { class: 'ow-card ow-group-card' }, ...regionRows) : h('p', { class: 'ow-muted' }, t('节点名称里没有认得出的地区')))));
 }
-// The router's networks, and the exits that are on, are ways out of every plan.
-const waysOut = (v) => [...v.mesh.map((m) => ['mesh:' + m.id, m.name]),
-	...[['exit:warp', t('WARP 出口')], ['exit:vpngate', t('VPN Gate 出口')]].filter(([id]) => v.exits[id.slice(5)]?.enabled)];
+// The router's networks, and VPN Gate while it is on, are ways out of every plan. WARP is chosen in
+// the manual groups: only a rule that goes to it already still lists it.
+const waysOut = (v, current) => [...v.mesh.map((m) => ['mesh:' + m.id, m.name]),
+	...[[WARP, t('WARP 出口')], ['exit:vpngate', t('VPN Gate 出口')]].filter(([id]) => v.exits[id.slice(5)]?.enabled && (id !== WARP || id === current))];
 
 function otherChoices(v, self) {
 	const groups = (v.plan.groups || []).filter((g) => g.id !== self).map((g) => [g.id, g.name]);
@@ -390,7 +394,7 @@ export async function groupDialog(u, v, id = '') {
 		picker = h('div', { class: 'ow-picker ow-region-picker' }),
 		count = h('small', {}),
 		choices = [];
-	const others = (g?.others || []).slice();
+	const others = chosenOthers(g);
 	const offered = otherChoices(v, id);
 	for (const o of others) if (!offered.some(([x]) => x === o)) offered.push([o, v.name(o)]);
 	const otherList = h('div', { class: 'ow-chips ow-other-members', role: 'group', 'aria-label': t('其他成员') });
@@ -499,8 +503,10 @@ export async function groupDialog(u, v, id = '') {
 		if (groups.some((x) => x.name === name && x.id !== id)) throw Error(t('已有同名的策略组'));
 		if (!matchers) throw Error(t('按名称匹配的正则写法不对'));
 		const members = choices.filter((c) => c.checked).map((c) => c.ref);
-		if (!members.length && !others.length && !everyNode.checked && !filter.value.trim()) throw Error(t('至少选一个成员，或包含所有节点'));
-		const next = { ...g, id: g?.id || newID('local:'), name, kind: kind.value, members, others: others.length ? others : undefined,
+		const bare = !members.length && !others.length && !everyNode.checked && !filter.value.trim();
+		const kept = bare && kind.value === 'selector' && onlyWARP(g) ? [WARP] : others;
+		if (bare && !kept.length) throw Error(t('至少选一个成员，或包含所有节点'));
+		const next = { ...g, id: g?.id || newID('local:'), name, kind: kind.value, members, others: kept.length ? kept : undefined,
 			all: everyNode.checked || undefined, filter: filter.value.trim() || undefined, exclude: exclude.value.trim() || undefined };
 		const options = { ...(g?.options || {}) };
 		if (kind.value !== 'selector') {
@@ -540,7 +546,7 @@ export function targetHeads(v, current) {
 		[t('策略组'), (v.plan.groups || []).map((g) => [g.id, g.name])],
 		[t('地区'), (v.groups || []).filter((g) => g.id.startsWith('region:')).map((g) => [g.id, v.name(g.id)])],
 		[t('组网'), waysOut(v).filter(([id]) => id.startsWith('mesh:'))],
-		[t('链式出口'), waysOut(v).filter(([id]) => id.startsWith('exit:'))],
+		[t('链式出口'), waysOut(v, current).filter(([id]) => id.startsWith('exit:'))],
 		['', [['@direct', t('直连')], ['@reject', t('拦截')]]],
 	].filter(([, list]) => list.length);
 	if (current && !heads.some(([, list]) => list.some(([id]) => id === current))) heads.push(['', [[current, t('不可用 · {name}', { name: v.name(current) })]]]);

@@ -315,7 +315,7 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 	}
 	var chains []subscription.Group
 	for _, o := range pool {
-		chains = append(chains, chainGroups(o, map[string]bool{})...)
+		chains = append(chains, chainGroups(o, nil)...)
 	}
 	plan := i.CurrentPlan()
 	if plan.ID == SubscriptionPlan {
@@ -337,9 +337,10 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 		}
 		spreadRegions(groups, nodeRegions(p))
 		p.Groups = append(groups, chains...)
+		i.WARPRoute(p).Offer(p.Groups)
 		return p
 	}
-	chains = append(chainGroups(p, map[string]bool{}), chains...)
+	chains = append(chainGroups(p, nil), chains...)
 
 	// The template's rule sets are on disk already (subscription.Fetcher.RefreshRouting); a plan
 	// copied from a subscription also routes by the subscription's.
@@ -401,7 +402,7 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 				for _, code := range regions {
 					add("region:" + code)
 				}
-			case o == g.ID, strings.HasPrefix(o, "local:") && !ids[o]:
+			case o == g.ID, strings.HasPrefix(o, "local:") && !ids[o], o == WARP && slices.Contains(automaticKinds, g.Kind):
 			default:
 				add(o)
 			}
@@ -455,6 +456,7 @@ func compose(i Intent, p subscription.Profile, pool []subscription.Profile, r su
 	if p.Final == "" || strings.HasPrefix(p.Final, "local:") && !ids[p.Final] {
 		p.Final = proxyGroup
 	}
+	i.WARPRoute(p).Offer(p.Groups)
 	return p
 }
 

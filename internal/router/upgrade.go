@@ -22,6 +22,54 @@ type legacyPolicy struct {
 	Plans    []Plan       `json:"plans"`
 }
 
+// StartOnWARP chooses WARP in the manual groups that list it first and have no choice yet: they
+// started on it, which now stands last. Only an older release's plans put it before other members.
+func StartOnWARP(i Intent) Intent {
+	i = i.clone()
+	for _, p := range i.Policy.Plans {
+		scope := "plan:" + p.ID
+		for _, g := range p.Groups {
+			if len(g.Others) == 0 || g.Others[0] != WARP || g.Kind != "" && g.Kind != "selector" || i.Choices[scope][g.ID] != "" {
+				continue
+			}
+			if i.Choices[scope] == nil {
+				i.Choices[scope] = map[string]string{}
+			}
+			i.Choices[scope][g.ID] = WARP
+		}
+	}
+	return i
+}
+
+// settleWARP drops, once, the 经由 WARP was always saved with unless told otherwise: Proxy, or the
+// first group of the plan in use. For the subscription's own plan that was an ID the core never had,
+// and so is one no plan has any more.
+func settleWARP(i Intent, s profileStore) Intent {
+	if i.Policy.Defaults >= policyDefaults {
+		return i
+	}
+	i.Policy.Defaults = policyDefaults
+	x := i.Policy.Exits
+	if x == nil || x.WARP == nil || !strings.HasPrefix(x.WARP.Via, "local:") {
+		return i
+	}
+	via, plan, byDefault := x.WARP.Via, i.CurrentPlan(), i
+	if plan.ID == SubscriptionPlan {
+		p, _ := s.Load(i.Source)
+		plan = SubscriptionCopy(p)
+	}
+	byDefault.Policy.PlanID = DefaultPlan
+	known := slices.ContainsFunc(append(slices.Clone(i.Policy.Plans), byDefault.CurrentPlan()), func(p Plan) bool {
+		return slices.ContainsFunc(p.Editable().RoutedGroups(), func(g LocalGroup) bool { return g.ID == via })
+	})
+	if via == proxyGroup || via == plan.Editable().RoutedGroups()[0].ID || !known {
+		exits, warp := *x, *x.WARP
+		warp.Via = ""
+		exits.WARP, i.Policy.Exits = &warp, &exits
+	}
+	return i
+}
+
 // upgradeIntent moves an older release's plans into plans that hold the routing whole: each takes
 // what it was laid over (the subscription's own groups and rules when it had them, else the
 // template), its custom rules first. A plan that added nothing is the default plan. Routes and
@@ -74,6 +122,10 @@ func upgradeIntent(i Intent, s profileStore, r subscription.Routing) Intent {
 		x := *i.Policy.Exits
 		if x.WARP != nil {
 			w := *x.WARP
+			// These releases offered the subscription's own groups first.
+			if k := slices.IndexFunc(p.Groups, func(g subscription.Group) bool { return !g.Hidden }); k >= 0 && w.Via == p.Groups[k].ID {
+				w.Via = ""
+			}
 			w.Via, x.WARP = target(w.Via), &w
 		}
 		if x.VPNGate != nil {

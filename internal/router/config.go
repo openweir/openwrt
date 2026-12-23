@@ -78,6 +78,9 @@ type Policy struct {
 	// Layout is planLayout once plans hold the routing whole; older releases kept the plan in use
 	// inline, over the subscription's routing (upgradeIntent).
 	Layout int `json:"layout,omitempty"`
+	// Defaults is policyDefaults once saved values an earlier default left behind were dropped
+	// (settleWARP).
+	Defaults int `json:"defaults,omitempty"`
 	// Override (全局覆写) merges into every configuration; Overrides by source, into that
 	// subscription's when it routes by its own rules.
 	Override  string            `json:"override,omitempty"`
@@ -89,7 +92,10 @@ type Policy struct {
 	legacy *legacyPolicy // an older release's plans, until upgradeIntent moves them
 }
 
-const planLayout = 2
+const (
+	planLayout     = 2
+	policyDefaults = 1
+)
 
 // Legacy reports a policy as an older release wrote it.
 func (p Policy) Legacy() bool { return p.legacy != nil }
@@ -160,7 +166,7 @@ type Exits struct {
 }
 type WARPExit struct {
 	Enabled  bool   `json:"enabled,omitempty"`
-	Via      string `json:"via,omitempty"`
+	Via      string `json:"via,omitempty"`      // unset means Auto
 	Protocol string `json:"protocol,omitempty"` // masque (default) or wireguard
 }
 type VPNGateExit struct {
@@ -218,6 +224,9 @@ func planTarget(s string) bool {
 func (p Policy) Failover() bool { return p.AutoFailover == nil || *p.AutoFailover }
 
 type obj = map[string]any
+
+// noMember is what the core has a group without members on.
+const noMember = "COMPATIBLE"
 
 func stringOption(m obj, k string) string { s, _ := m[k].(string); return s }
 
@@ -280,9 +289,27 @@ func unchain(p subscription.Profile, unsupported map[string]bool) {
 	}
 }
 
-// chainGroups lists, in profile order, the groups that usable chained nodes connect through
-// and the groups inside them: modes that compile no subscription groups still need these.
-func chainGroups(p subscription.Profile, unsupported map[string]bool) []subscription.Group {
+// Usable is the profile as the core has it: without the nodes it cannot use, those that connect
+// through them, and the regions left without a node.
+func Usable(p subscription.Profile, unsupported func(subscription.Node) bool) subscription.Profile {
+	down := map[string]bool{}
+	for _, n := range p.Nodes {
+		if unsupported(n) {
+			down[n.ID] = true
+		}
+	}
+	unchain(p, down)
+	p.Nodes = slices.DeleteFunc(slices.Clone(p.Nodes), func(n subscription.Node) bool { return down[n.ID] })
+	p.Groups = slices.DeleteFunc(slices.Clone(p.Groups), func(g subscription.Group) bool {
+		return strings.HasPrefix(g.ID, "region:") && !slices.ContainsFunc(g.Members, func(m string) bool { return !down[m] })
+	})
+	return p
+}
+
+// chainGroups lists, in profile order, the groups that usable chained nodes connect through, those
+// that more names, and the groups inside them: modes that compile no subscription groups still need
+// these.
+func chainGroups(p subscription.Profile, unsupported map[string]bool, more ...string) []subscription.Group {
 	byID := map[string]subscription.Group{}
 	for _, g := range p.Groups {
 		byID[g.ID] = g
@@ -302,6 +329,9 @@ func chainGroups(p subscription.Profile, unsupported map[string]bool) []subscrip
 			visit(n.Dialer())
 		}
 	}
+	for _, id := range more {
+		visit(id)
+	}
 	var out []subscription.Group
 	for _, g := range p.Groups {
 		if need[g.ID] {
@@ -309,6 +339,22 @@ func chainGroups(p subscription.Profile, unsupported map[string]bool) []subscrip
 		}
 	}
 	return out
+}
+
+// dropEmpty leaves out the subscription's groups without a member the core can use, adding them to
+// unsupported: global mode takes a group only to connect through it, and does not wait for these.
+func dropEmpty(groups []subscription.Group, unsupported map[string]bool) []subscription.Group {
+	for before := -1; before != len(groups); {
+		before = len(groups)
+		groups = slices.DeleteFunc(groups, func(g subscription.Group) bool {
+			if planTarget(g.ID) || slices.ContainsFunc(g.Members, func(m string) bool { return m != WARP && !unsupported[m] }) {
+				return false
+			}
+			unsupported[g.ID] = true
+			return true
+		})
+	}
+	return groups
 }
 
 var digestName = regexp.MustCompile("^[a-f0-9]{64}$")
@@ -675,18 +721,14 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 	proxies := []obj{}
 	available := map[string]bool{subscription.Direct: true, subscription.Reject: true}
 	targets := maps.Clone(available)
+	usable := Usable(p, func(n subscription.Node) bool { return incompatible(n, c) })
 	unsupported := map[string]bool{}
 	for _, node := range p.Nodes {
-		if incompatible(node, c) {
-			unsupported[node.ID] = true
-		}
+		unsupported[node.ID] = true
 	}
-	unchain(p, unsupported)
 	var nodes []string
-	for _, node := range p.Nodes {
-		if unsupported[node.ID] {
-			continue
-		}
+	for _, node := range usable.Nodes {
+		delete(unsupported, node.ID)
 		if node.ID == "" || available[node.ID] || node.Outbound == nil {
 			return nil, errors.New("invalid or duplicate node identity")
 		}
@@ -727,12 +769,20 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			}
 			usable = append(usable, member)
 		}
+		saved := i.Choices[i.Scope()][id]
+		// WARP stands beside a group's own members, not in for them: without one it is there to choose.
+		if len(members) > 1 && slices.Equal(usable, []string{WARP}) {
+			members, usable = []string{WARP}, nil
+			if planTarget(id) || saved == WARP {
+				usable = []string{noMember, WARP}
+			}
+		}
 		if len(usable) == 0 {
 			if !planTarget(id) {
 				return Issue{"group", id, "no compatible members on this device"}
 			}
 			// A plan's group without a member the core can use routes nowhere, as in Mihomo.
-			usable = []string{"COMPATIBLE"}
+			usable = []string{noMember}
 		}
 		g := obj{"type": native, "name": id}
 		for _, k := range []string{"lazy", "max-failed-times", "expected-status", "strategy", "disable-udp", "hidden", "icon"} {
@@ -757,16 +807,18 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 			}
 		}
 		if native == "select" {
-			saved := i.Choices[i.Scope()][id]
 			if saved == "" {
 				saved = stringOption(opts, "default")
 			}
 			// A choice the group no longer has starts from its first member.
 			if saved != "" && slices.Contains(members, saved) {
-				if !slices.Contains(usable, saved) {
+				if slices.Contains(usable, saved) {
+					g["default-selected"] = coreTarget(saved)
+				} else if i.Mode != "global" {
 					return Issue{"group", id, "saved member unavailable on this device"}
 				}
-				g["default-selected"] = coreTarget(saved)
+				// Global mode runs without VPN Gate and the networks: the groups it connects through
+				// start from their first member instead.
 			}
 		}
 		for j, v := range usable {
@@ -779,37 +831,44 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 		return nil
 	}
 	end := p.Final
-	compiled := p.Groups
-	if i.Mode == "global" || p.Local {
+	warp := i.WARPRoute(usable)
+	compiled, chained := usable.Groups, i.Policy
+	// Global mode and a local profile route everything through one group of the nodes and WARP;
+	// chained nodes and WARP still connect through theirs. Global mode starts on Auto.
+	single, every, auto := i.Mode == "global" || p.Local, nodes, ""
+	if single {
+		needed := []string{warp.Via}
 		end = Local
 		if i.Mode == "global" {
 			end = Global
+			if auto = GlobalAuto(usable); auto != "" {
+				needed = append(needed, auto)
+				every = slices.Concat([]string{auto}, nodes)
+			}
 		}
-		if err := addGroup(end, "selector", nodes, nil); err != nil {
-			return nil, err
+		compiled, chained = chainGroups(usable, nil, needed...), Policy{}
+		if i.Mode == "global" {
+			compiled = dropEmpty(compiled, unsupported)
 		}
-		// Chained nodes still connect through their groups.
-		compiled = chainGroups(p, unsupported)
-	} else {
-		// A region whose nodes this core cannot use has no group.
-		compiled = slices.DeleteFunc(slices.Clone(compiled), func(g subscription.Group) bool {
-			return strings.HasPrefix(g.ID, "region:") && !slices.ContainsFunc(g.Members, func(m string) bool { return !unsupported[m] })
-		})
 	}
+	if (auto != "" || warp.Ready && warp.Via == autoGroup) && !slices.ContainsFunc(compiled, func(g subscription.Group) bool { return g.ID == autoGroup }) {
+		compiled = append(compiled, subscription.Group{ID: autoGroup, Name: "Auto", Kind: "urltest", Members: nodes, Options: obj{"lazy": true, "hidden": true}})
+	}
+	warp.Offer(compiled)
 	for _, g := range compiled {
 		if available[g.ID] || g.ID == "" {
 			return nil, errors.New("duplicate group identity")
 		}
 		available[g.ID] = true
 	}
-	// A route to a group the profile no longer has goes through its Proxy group, else the default route.
-	fallback := end
-	if k := slices.IndexFunc(compiled, func(g subscription.Group) bool { return g.ID == proxyGroup || g.Name == "Proxy" }); k >= 0 {
-		fallback = compiled[k].ID
-	}
-	if i.Mode == "smart" && !p.Local {
-		withExits, more := addExits(i.Policy, config["proxies"].([]obj), groups, available, targets, fallback)
-		config["proxies"], groups = withExits, more
+	fallback := fallbackGroup(compiled, end)
+	config["proxies"], groups = addExits(chained, warp, proxies, groups, available, targets, fallback)
+	if single {
+		one := []subscription.Group{{ID: end, Kind: "selector", Members: every}}
+		warp.Offer(one)
+		if err := addGroup(end, one[0].Kind, one[0].Members, nil); err != nil {
+			return nil, err
+		}
 	}
 	for _, g := range compiled {
 		if err := addGroup(g.ID, g.Kind, g.Members, g.Options); err != nil {
@@ -822,11 +881,18 @@ func build(i Intent, p subscription.Profile, c kernel.TargetCapabilities, n Netw
 	if !targets[end] && targets[fallback] {
 		end = fallback
 	}
-	// Where a node's traffic leaves is asked through a loopback listener whose hidden selector
-	// the daemon points at the node, past the rules. Last, so that the core lists the plan's
-	// groups first.
+	// Where a node's or WARP's traffic leaves is asked through a loopback listener whose hidden
+	// selector the daemon points at it, past the rules; a new WARP device is registered through
+	// WARP's 经由. Last, so that the core lists the plan's groups first.
+	reach := slices.Clone(nodes)
+	if available[WARP] {
+		reach = append(reach, WARP)
+		if via := warp.Via; targets[via] && via != subscription.Direct && via != subscription.Reject {
+			reach = append(reach, via)
+		}
+	}
 	for _, probe := range control.ExitProbes {
-		groups = append(groups, obj{"type": "select", "name": probe.Group, "proxies": slices.Clone(nodes), "hidden": true})
+		groups = append(groups, obj{"type": "select", "name": probe.Group, "proxies": slices.Clone(reach), "hidden": true})
 		listeners = append(listeners, obj{"name": strings.TrimPrefix(probe.Group, "@"), "type": "http", "listen": "127.0.0.1", "port": probe.Port, "proxy": probe.Group})
 	}
 	config["proxy-groups"] = groups

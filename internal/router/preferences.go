@@ -181,10 +181,20 @@ func ReadPreferences(ctx context.Context) (Preferences, error) {
 	p.DNSForeign = upstreams(uci(ctx, "dns_foreign"), ForeignDNS)
 	return p, p.Validate()
 }
+
+// SavePreferences stores the settings. A latency setting or DNS list at its default is left out of
+// the file, so it follows the default.
 func SavePreferences(ctx context.Context, p Preferences) error {
 	if e := p.Validate(); e != nil {
 		return e
 	}
+	if uciBatch(ctx, preferencesScript(p)) != nil {
+		return errors.New("could not save network preferences")
+	}
+	return nil
+}
+
+func preferencesScript(p Preferences) string {
 	var b strings.Builder
 	if p.AutoUpdate != nil {
 		b.WriteString("set openweir.main.auto_update='" + bit(*p.AutoUpdate) + "'\n")
@@ -201,6 +211,9 @@ func SavePreferences(ctx context.Context, p Preferences) error {
 	for k, list := range map[string][]string{"dns_domestic": p.DNSDomestic, "dns_foreign": p.DNSForeign} {
 		if list != nil {
 			b.WriteString("delete openweir.main." + k + "\n")
+			if slices.Equal(list, builtinDNS[k]) {
+				continue
+			}
 			for _, v := range list {
 				b.WriteString("add_list openweir.main." + k + "='" + v + "'\n")
 			}
@@ -210,8 +223,13 @@ func SavePreferences(ctx context.Context, p Preferences) error {
 	if l.Method == "url" {
 		l.Method = "connect"
 	}
-	for k, v := range map[string]string{"method": l.Method, "url": l.URL, "interval": strconv.Itoa(l.Interval), "timeout": strconv.Itoa(l.Timeout), "tolerance": strconv.Itoa(l.Tolerance)} {
-		b.WriteString("set openweir.main.latency_" + k + "='" + strings.ReplaceAll(v, "'", `'\''`) + "'\n")
+	defaults := DefaultLatency().options()
+	for k, v := range l.options() {
+		if v == defaults[k] {
+			b.WriteString("delete openweir.main." + k + "\n")
+		} else {
+			b.WriteString("set openweir.main." + k + "='" + strings.ReplaceAll(v, "'", `'\''`) + "'\n")
+		}
 	}
 	for k, v := range map[string]string{"update_hours": strconv.Itoa(p.UpdateHours), "enabled": bit(p.Enabled), "method": p.Method, "dns": bit(p.DNS)} {
 		b.WriteString("set openweir.main." + k + "='" + v + "'\n")
@@ -228,10 +246,7 @@ func SavePreferences(ctx context.Context, p Preferences) error {
 		b.WriteString("add_list openweir.main.network='" + v + "'\n")
 	}
 	b.WriteString("commit openweir\n")
-	if uciBatch(ctx, b.String()) != nil {
-		return errors.New("could not save network preferences")
-	}
-	return nil
+	return b.String()
 }
 
 func bit(v bool) string {
@@ -263,6 +278,7 @@ func validUpstream(v string) bool { return len(v) <= 200 && upstreamPattern.Matc
 var (
 	DomesticDNS = []string{"https://223.5.5.5/dns-query", "https://120.53.53.53/dns-query"}
 	ForeignDNS  = []string{"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"}
+	builtinDNS  = map[string][]string{"dns_domestic": DomesticDNS, "dns_foreign": ForeignDNS}
 )
 
 func upstreams(saved string, fallback []string) []string {

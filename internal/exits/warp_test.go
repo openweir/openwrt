@@ -258,6 +258,50 @@ func TestSwitchKeepsTheDevice(t *testing.T) {
 	}
 }
 
+// Only a refusal leaves the key the device had: everything else may have come after the new one was taken.
+func TestUndecidedSwitch(t *testing.T) {
+	fake, client, _ := newCloudflare(t)
+	a, err := Register(context.Background(), client, ProtocolMASQUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := func(status int, enabling bool) func(http.ResponseWriter, map[string]any) bool {
+		return func(w http.ResponseWriter, body map[string]any) bool {
+			if _, ok := body["warp_enabled"]; ok != enabling {
+				return false
+			}
+			w.WriteHeader(status)
+			return true
+		}
+	}
+	for _, c := range []struct {
+		status    int
+		enabling  bool
+		undecided bool
+		want      error
+	}{
+		{http.StatusForbidden, false, false, ErrWarpRegistration},
+		{http.StatusTooManyRequests, false, false, ErrWarpRateLimited},
+		{http.StatusUnauthorized, false, false, ErrWarpAccount},
+		{http.StatusGatewayTimeout, false, true, ErrWarpRegistration},
+		{http.StatusOK, false, true, ErrWarpBadResponse},
+		{http.StatusTooManyRequests, true, true, ErrWarpRateLimited},
+	} {
+		fake.with(func() { fake.fail, fake.enabled = answer(c.status, c.enabling), !c.enabling })
+		if _, err := Switch(context.Background(), client, a, ProtocolWireGuard); !errors.Is(err, c.want) || err.Error() != c.want.Error() || Undecided(err) != c.undecided {
+			t.Errorf("%+v: %v, undecided %t", c, err, Undecided(err))
+		}
+	}
+	if _, err := Switch(context.Background(), &http.Client{Transport: refusing{}}, a, ProtocolWireGuard); !Undecided(err) {
+		t.Errorf("no answer: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Switch(ctx, client, a, ProtocolWireGuard); !Undecided(err) || !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: %v", err)
+	}
+}
+
 func TestRegistrationFailures(t *testing.T) {
 	fake, client, _ := newCloudflare(t)
 	for _, c := range []struct {

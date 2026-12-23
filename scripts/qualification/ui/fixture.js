@@ -106,7 +106,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 		{ id: 'rule-3', match: { ip_cidr: ['192.0.2.0/24'] }, target: '@reject', enabled: false },
 	];
 	const daily = () => { const copy = subscriptionPlan(); return { ...copy, id: 'daily', name: '日常', rules: [...customRules, ...copy.rules] }; };
-	const saved = { revision: 5, mode: 'smart', enabled: !empty, source: empty ? '' : 'p0', policy: { layout: 2, plan_id: empty ? 'default' : 'daily', ...(empty ? {} : { upgraded: true }) }, choices: {} };
+	const saved = { revision: 5, mode: 'smart', enabled: !empty, source: empty ? '' : 'p0', policy: { layout: 2, defaults: 1, plan_id: empty ? 'default' : 'daily', ...(empty ? {} : { upgraded: true }) }, choices: {} };
 	if (!empty) saved.policy.plans = [daily()];
 	if (state === 'external') saved.source = 'p3';
 	if (state === 'noaccount') saved.source = 'p4';
@@ -212,7 +212,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 	};
 	let prefs = {
 		method: 'tproxy',
-		latency: { method: 'connect', interval: 600, timeout: 3, tolerance: 0, url: 'http://www.gstatic.com/generate_204' },
+		latency: { method: 'connect', interval: 600, timeout: 3, tolerance: 50, url: 'http://www.gstatic.com/generate_204' },
 		dns: true,
 		// The helper reads the region back with the mainland switch of earlier pages.
 		region_bypass: 'off',
@@ -267,7 +267,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 		return groups.map((g) => (g.kind === 'selector' ? { ...g, members: [...new Set([...g.members, ...g.members.flatMap((m) => picks.get(m) || [])])] } : g));
 	};
 	const composed = (plan, nodes = saved.source ? allNodes : []) => {
-		if (plan.id === 'subscription') return spread(groups.map((g) => ({ id: g.id, name: g.name, kind: g.kind, members: g.members })), nodes);
+		if (plan.id === 'subscription') return controls.nodesOnly ? [] : spread(groups.map((g) => ({ id: g.id, name: g.name, kind: g.kind, members: g.members })), nodes);
 		const all = [...plan.groups];
 		if (!all.some((g) => g.id === 'local:Proxy')) all.push({ id: 'local:Proxy', name: 'Proxy', kind: 'selector', all: true, others: ['local:Auto', 'region:*', '@direct'], members: [] });
 		if (!all.some((g) => g.id === 'local:Auto')) all.push({ id: 'local:Auto', name: 'Auto', kind: 'urltest', all: true, members: [] });
@@ -306,6 +306,25 @@ export function fixture(empty = false, preparing = false, state = '') {
 			}
 			return { id: g.id, name: g.name, kind: g.kind || 'selector', members, ...(g.hidden ? { hidden: true } : {}) };
 		}), ...regions.map((c) => ({ id: 'region:' + c, name: regionName(c), kind: 'urltest', members: by[c] }))], nodes);
+	};
+	// WARP as the router offers it (router warp.go): last in every selector its own connection does not
+	// pass through. controls.warpRoute is what the router says instead.
+	const offered = (plan) => {
+		const groups = composed(plan), byId = new Map(groups.map((g) => [g.id, g])), w = saved.policy.exits?.warp;
+		let warp = { ready: false };
+		if (w?.enabled && controls.warp?.registered) {
+			const via = byId.has(w.via) || w.via === '@direct' ? w.via : 'local:Auto', reached = new Set();
+			const visit = (id) => {
+				if (reached.has(id)) return;
+				reached.add(id);
+				byId.get(id)?.members.forEach(visit);
+			};
+			visit(via);
+			warp = controls.warpRoute || { ready: true, via, blocked: groups.map((g) => g.id).filter((id) => reached.has(id)) };
+		}
+		const takes = (g) => warp.ready && g.kind === 'selector' && g.members.length && !warp.blocked?.includes(g.id);
+		return { warp, global_auto: (byId.get('local:Auto')?.members || (saved.source ? allNodes : [])).length ? 'local:Auto' : '',
+			groups: groups.map((g) => ({ ...g, members: [...g.members.filter((m) => m !== 'exit:warp'), ...(takes(g) ? ['exit:warp'] : [])] })) };
 	};
 	const methodOf = (r) => r.method === 'url' ? 'connect' : r.method || prefs.latency.method;
 	const fastest = (group, region) => {
@@ -364,6 +383,8 @@ export function fixture(empty = false, preparing = false, state = '') {
 					...(controls.repair ? { repair: controls.repair } : {}),
 					// controls.readOnly: a LuCI session without admin rights, which the router does not show the overrides.
 					...(controls.readOnly ? { saved: { ...saved, policy: { ...saved.policy, override: undefined, overrides: undefined } }, overrides_hidden: true } : {}),
+					// controls.places = { at, nodes }: what the router learned of where nodes and WARP leave.
+					...(controls.places ? { places: controls.places.at } : {}),
 					// The exit openweird looked up: through the proxy while it runs, else the router's own.
 					...(controls.exit !== null ? { exit: controls.exit || (phase() === 'running'
 						? { ip: '203.0.113.8', country: 'HK', via: 'proxy' }
@@ -412,7 +433,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 			}
 			case 'regions':
 				// The router's table is subconv's (check.mjs serves it); flags come as in production.
-				return { regions: await (await fetch('/regions.json')).json(), flags: ['https://cdn.jsdelivr.net/gh/HatScripts/circle-flags@v2.9.0/flags/', 'https://fastly.jsdelivr.net/gh/HatScripts/circle-flags@v2.9.0/flags/'] };
+				return { regions: await (await fetch('/regions.json')).json(), nodes: controls.places?.nodes, flags: ['https://cdn.jsdelivr.net/gh/HatScripts/circle-flags@v2.9.0/flags/', 'https://fastly.jsdelivr.net/gh/HatScripts/circle-flags@v2.9.0/flags/'] };
 			case 'routing': {
 				const current = currentPlan(), id = r.id || current;
 				const entryOf = (p) => {
@@ -425,7 +446,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 				for (const p of saved.policy.plans || []) if (p.id !== 'default') plans.push(entryOf(p));
 				if (!plans.some((p) => p.id === id)) throw Error('plan unavailable');
 				const plan = planOf(id);
-				return { template, current, plans, plan, groups: composed(plan),
+				return { template, current, plans, plan, ...offered(plan),
 					nodes: saved.source ? Object.fromEntries(nodes.map((n) => [n.id, n.name])) : {}, final: plan.final || 'local:Proxy',
 					pool: saved.pool || [], scope: scopeOf(id), choices: saved.choices[scopeOf(id)] || {} };
 			}
@@ -793,8 +814,9 @@ export function fixture(empty = false, preparing = false, state = '') {
 				const method = methodOf(r);
 				if (!sources.some(s => s.source === r.source)) throw Error('subscription unavailable');
 				const fallback = method === 'connect' && (r.source !== saved.source || phase() !== 'running');
+				const ids = r.args.nodes.filter((id) => id !== 'exit:warp' || (method === 'connect' && !fallback && offered(planOf(currentPlan())).warp.ready));
 				const record = (id, delay_ms) => {
-					const node = nodes.find(n => n.id === id) || (manual.some(n => n.id === id) ? { id, tcp_probe: true } : null);
+					const node = id === 'exit:warp' ? { id } : nodes.find(n => n.id === id) || (manual.some(n => n.id === id) ? { id, tcp_probe: true } : null);
 					if (!node) throw Error('Invalid fixture probe target');
 					const measured_at = Math.floor(Date.now() / 1000);
 					const result = { node: id, measured_at, ...(fallback ? { fallback: 'tcp' } : {}) };
@@ -807,7 +829,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 					pendingProbe = job({}).task;
 					tasks.set(pendingProbe, { stage: 'running' });
 					// controls.answer() lets the held batch's next node answer, as results come in one by one.
-					const waiting = [...r.args.nodes];
+					const waiting = [...ids];
 					controls.answer = () => {
 						const id = waiting.shift();
 						if (!pendingProbe || !id) return;
@@ -820,7 +842,7 @@ export function fixture(empty = false, preparing = false, state = '') {
 					};
 					return {task: pendingProbe};
 				}
-				for (const id of r.args.nodes) record(id, method === 'connect' && !fallback ? 87 : 12);
+				for (const id of ids) record(id, id === 'exit:warp' ? 240 : method === 'connect' && !fallback ? 87 : 12);
 				updateRegions();
 				return job({});
 			}
@@ -830,8 +852,16 @@ export function fixture(empty = false, preparing = false, state = '') {
 					pendingProbe = null;
 				}
 				return { cancelled: true };
-			case 'live_groups':
-				return { items: composed(planOf(currentPlan())).map((g) => ({ tag: g.id, selected: choices[g.id]?.saved || g.members[0] })) };
+			case 'live_groups': {
+				const { groups, global_auto: auto } = offered(planOf(currentPlan()));
+				const items = groups.map((g) => {
+					const pick = choices[g.id]?.saved;
+					return { tag: g.id, selected: pick && (pick !== 'exit:warp' || g.members.includes(pick)) ? pick : g.members[0] };
+				});
+				// Global mode has an Auto where the plan lacks one (router config.go build).
+				if (saved.mode === 'global' && auto && !groups.some((g) => g.id === auto)) items.push({ tag: auto, selected: allNodes[0].id });
+				return { items };
+			}
 			case 'select_region': {
 				if (r.source !== saved.source) throw Error('source has changed');
 				const node = fastest(r.group, r.region);
@@ -859,6 +889,12 @@ export function fixture(empty = false, preparing = false, state = '') {
 			case 'policy':
 				if (r.revision !== saved.revision) throw Error('configuration revision changed');
 				saved.policy = r.policy;
+				// The router's one-time move of an older release's WARP to the default 经由 (router upgrade.go).
+				if (!saved.policy.defaults) {
+					saved.policy.defaults = 1;
+					const warp = saved.policy.exits?.warp;
+					if (warp?.via && ['local:Proxy', planOf(currentPlan()).groups?.[0]?.id].includes(warp.via)) delete warp.via;
+				}
 				break;
 			case 'save_rules': {
 				if (r.revision !== saved.revision) throw Error('configuration revision changed');
@@ -901,9 +937,30 @@ export function fixture(empty = false, preparing = false, state = '') {
 				};
 			case 'exit_write':
 				controls.exitWrites = [...(controls.exitWrites || []), r.action];
+				// controls.warpFails refuses a registration, whose reason the router keeps;
+				// controls.warpCheckFails fails a check, controls.holdWarpCheck keeps one running.
 				if (r.action === 'warp_register') {
-					controls.warp = { registered: true, registered_at: '2026-12-03T08:00:00Z', short_id: '4f2c91', protocol: r.args.protocol || 'masque' };
+					const another = !controls.warp?.registered || !!r.args.again;
+					if (controls.warpFails) {
+						if (another || controls.warpLost) controls.warp = { registered: false, ...controls.warp, failure: { error: controls.warpFails, at: '2026-12-22T08:00:00Z' } };
+						const task = 'job-' + ++serial;
+						tasks.set(task, { stage: 'failed', error: controls.warpFails });
+						return { task };
+					}
+					if (another) controls.warpDevices = (controls.warpDevices || 0) + 1;
+					controls.warp = { registered: true, registered_at: '2026-12-03T08:00:00Z', short_id: controls.warpDevices > 1 ? '9b03de' : '4f2c91', protocol: r.args.protocol || 'masque' };
 					return job({ warp: controls.warp });
+				}
+				if (r.action === 'warp_check') {
+					if (phase() !== 'running') throw Error('core is not running');
+					const accepted = job({ ip: '203.0.113.77', country: 'SG', city: '新加坡', delay_ms: 186 }), done = tasks.get(accepted.task);
+					if (controls.warpCheckFails) tasks.set(accepted.task, { stage: 'failed', error: 'warp_check_failed' });
+					if (controls.holdWarpCheck) {
+						controls.holdWarpCheck = false;
+						tasks.set(accepted.task, { stage: 'running' });
+						controls.releaseWarpCheck = () => tasks.set(accepted.task, done);
+					}
+					return accepted;
 				}
 				if (r.action === 'mesh_secret') controls.meshSecrets = [...(controls.meshSecrets || []), r.args.id];
 				if (r.action === 'mesh_login') {

@@ -162,6 +162,9 @@ func serve(ctx context.Context) error {
 			}
 		}
 	}
+	if router.SettleDefaults(ctx) != nil {
+		sys.Records().Log("service", "warn", "defaults_settle_failed")
+	}
 	sources := router.Sources()
 	if list, err := sources.List(); err != nil || router.SettleAutoUpdate(ctx, list) != nil {
 		sys.Records().Log("subscription", "warn", "auto_update_settle_failed")
@@ -477,7 +480,7 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 	case "mode", "source", "policy", "save_rules", "pool":
 		return s.change(ctx, method, r)
 	case "routing":
-		return routingView(s.m.Status().Intent, r.ID)
+		return routingView(ctx, s.m.Status().Intent, r.ID)
 	case "template_check":
 		return s.runJob("routing", "routing/check", s.checkRouting)
 	case "start", "stop", "uninstall":
@@ -520,19 +523,12 @@ func (s *app) handle(ctx context.Context, method string, r request) (any, error)
 		if e != nil {
 			return nil, errors.New("source unavailable")
 		}
+		usable := selectableProfile(ctx, p)
 		if method == "select_region" {
-			id, e := s.m.ChooseRegion(status, r.Group, r.Region, selectableProfile(ctx, p), s.delays(ctx, p))
+			id, e := s.m.ChooseRegion(status, r.Group, r.Region, usable, s.delays(ctx, p))
 			return revisionTask(id), e
 		}
-		valid := false
-		if r.Group == router.Global || r.Group == router.Local && p.Local {
-			valid = slices.ContainsFunc(p.Nodes, func(n subscription.Node) bool { return n.ID == r.Node })
-		} else {
-			valid = slices.ContainsFunc(p.Groups, func(g subscription.Group) bool {
-				return g.ID == r.Group && g.Kind == "selector" && slices.Contains(g.Members, r.Node)
-			})
-		}
-		if !valid {
+		if !offered(status.Intent, p, usable, r.Group, r.Node) {
 			return nil, errors.New("unknown selectable member")
 		}
 		for _, n := range p.Nodes {
@@ -818,7 +814,7 @@ func (s *app) runJob(lane, action string, fn func(context.Context) (json.RawMess
 // already logs itself as a service event. Failures are still logged, except a test that a
 // newer one cancelled.
 func quietTask(action string, e error) bool {
-	routine := strings.HasPrefix(action, "latency/") || action == "health_check"
+	routine := strings.HasPrefix(action, "latency/") || action == "health_check" || action == "exits/warp_check"
 	return routine && (e == nil || errors.Is(e, context.Canceled)) || e == nil && strings.HasPrefix(action, "configure/")
 }
 

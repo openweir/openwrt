@@ -16,13 +16,15 @@ import (
 	"unicode"
 
 	"github.com/openweir/openwrt/internal/control"
+	"github.com/openweir/openwrt/internal/exitplace"
 	"github.com/openweir/openwrt/internal/exits"
 	"github.com/openweir/openwrt/internal/router"
+	"github.com/openweir/openwrt/internal/subscription"
 )
 
 // chainClient reaches Cloudflare and VPN Gate the way the house does: through the core's mixed port
 // while it runs, directly otherwise.
-func chainClient(running bool) *http.Client {
+var chainClient = func(running bool) *http.Client {
 	t := &http.Transport{Proxy: nil, TLSHandshakeTimeout: 15 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
 	if running {
 		t.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(router.MixedPort)})
@@ -31,10 +33,19 @@ func chainClient(running bool) *http.Client {
 }
 
 type warpView struct {
-	Registered   bool   `json:"registered"`
-	RegisteredAt string `json:"registered_at,omitempty"`
-	ShortID      string `json:"short_id,omitempty"`
-	Protocol     string `json:"protocol,omitempty"`
+	Registered   bool                `json:"registered"`
+	RegisteredAt string              `json:"registered_at,omitempty"`
+	ShortID      string              `json:"short_id,omitempty"`
+	Protocol     string              `json:"protocol,omitempty"`
+	Failure      *router.WARPFailure `json:"failure,omitempty"`
+}
+
+// warpCheck is where traffic through WARP leaves, and how long a request through it takes.
+type warpCheck struct {
+	IP      string `json:"ip"`
+	Country string `json:"country"`
+	City    string `json:"city,omitempty"`
+	Delay   uint64 `json:"delay_ms,omitempty"`
 }
 type serverView struct {
 	Name    string `json:"name"`
@@ -63,9 +74,9 @@ type supportView struct {
 func warpState() warpView {
 	a, ok := router.ReadWARP()
 	if !ok {
-		return warpView{}
+		return warpView{Failure: router.ReadWARPFailure()}
 	}
-	return warpView{Registered: true, RegisteredAt: a.RegisteredAt.Format(time.RFC3339), ShortID: a.ShortID(), Protocol: a.Protocol}
+	return warpView{Registered: true, RegisteredAt: a.RegisteredAt.Format(time.RFC3339), ShortID: a.ShortID(), Protocol: a.Protocol, Failure: router.ReadWARPFailure()}
 }
 
 func gateState(v *router.VPNGateExit) gateView {
@@ -159,6 +170,7 @@ func exitsView(i router.Intent, live []control.MeshStatus, liveOK bool) map[stri
 
 type exitArgs struct {
 	Protocol string `json:"protocol,omitempty"`
+	Again    bool   `json:"again,omitempty"` // register a new WARP device in place of the saved one
 	ID       string `json:"id,omitempty"`
 	Secret   string `json:"secret,omitempty"`
 }
@@ -191,7 +203,102 @@ func meshLogin(ctx context.Context, status router.Status, id string, login func(
 	return nil, exits.ErrMeshID
 }
 
-// exitWrite registers WARP, fetches VPN Gate's list again, signs a network in, or keeps or forgets a
+// warpVia is what WARP connects through in the running core, or "".
+func warpVia(ctx context.Context, status router.Status) string {
+	if status.Phase != "running" {
+		return ""
+	}
+	p, err := router.LoadProfile(status.Intent, router.Sources())
+	if err != nil {
+		return ""
+	}
+	return status.Intent.WARPRoute(selectableProfile(ctx, p)).Via
+}
+
+// registerWARP registers a device, or gives the saved one a key for another protocol. The saved
+// device goes only once its successor is there; why a registration failed is kept for the page.
+// It asks through via, WARP's own 经由, while the core has it: the way the house goes may lead
+// through the very device being replaced.
+func (s *app) registerWARP(ctx context.Context, running bool, via string, args exitArgs) error {
+	ctx, cancel := context.WithTimeout(ctx, exits.WarpTimeout)
+	defer cancel()
+	held, saved := router.ReadWARP()
+	var a exits.Account
+	var err error
+	asked, another := false, !saved || args.Again
+	ask := func(c *http.Client) bool {
+		asked = true
+		if another {
+			a, err = exits.Register(ctx, c, args.Protocol)
+		} else if a, err = exits.Switch(ctx, c, held, args.Protocol); exits.Undecided(err) {
+			rekey(ctx, c, held)
+		}
+		return err == nil
+	}
+	if via == subscription.Direct {
+		running = false
+	} else if via != "" {
+		s.places.borrow(ctx, via, ask)
+	}
+	if !asked {
+		ask(chainClient(running))
+	}
+	if err == nil {
+		err = router.SaveWARP(a)
+	}
+	if err != nil && another && !errors.Is(err, context.Canceled) {
+		_ = router.SaveWARPFailure(router.WARPFailure{Error: err.Error(), At: time.Now()})
+	}
+	return err
+}
+
+// rekey gives the saved device a new key for the protocol it has: the service may have taken the one
+// for another protocol although no answer came. Failing that, the page offers another registration.
+func rekey(ctx context.Context, c *http.Client, held exits.Account) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exits.WarpTimeout)
+	defer cancel()
+	a, err := exits.Switch(ctx, c, held, held.Protocol)
+	if err == nil {
+		err = router.SaveWARP(a)
+	}
+	if err != nil {
+		_ = router.SaveWARPFailure(router.WARPFailure{Error: err.Error(), At: time.Now()})
+	}
+}
+
+// warpWait bounds each request of a check: the first one also brings WARP's own connection up.
+const warpWait = 10 * time.Second
+
+// checkWARP asks where traffic through WARP leaves, and measures a request through it.
+func (s *app) checkWARP(ctx context.Context, measure func(context.Context, string, string, time.Duration) (control.Latency, error)) (warpCheck, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	var e exitplace.Exit
+	if !s.places.borrow(ctx, router.WARP, func(c *http.Client) bool {
+		var ok bool
+		e, ok = traces(ctx, c, exitplace.NodeTraces[:], warpWait, nil)
+		return ok
+	}) {
+		return warpCheck{}, exits.ErrWarpCheck
+	}
+	e.At = time.Now().Unix()
+	s.places.keep(subscription.Regions(), warpExit, e)
+	defer s.places.store.Save()
+	out := warpCheck{IP: e.IP, Country: e.Country}
+	if l, err := measure(ctx, router.WARP, router.ReadLatency(ctx).URL, warpWait); err == nil {
+		out.Delay = l.Delay
+	}
+	lang := pagesLang(ctx)
+	if exitplace.Placeable(subscription.Regions(), e.Country) && s.places.store.Read().Unnamed(e.IP, lang) {
+		s.places.ask(ctx, "single", router.WARP, http.MethodGet, exitplace.CityURL(e.IP, lang), nil, lang, oneCity)
+	}
+	if p, ok := s.places.store.Read().Places[e.IP]; ok && p.Country == e.Country {
+		out.City = p.City
+	}
+	return out, nil
+}
+
+// exitWrite registers or checks WARP, fetches VPN Gate's list again, signs a network in, or keeps or forgets a
 // network's key. What changes the configuration starts the core's refresh.
 func (s *app) exitWrite(ctx context.Context, status router.Status, r request) (any, error) {
 	var args exitArgs
@@ -206,24 +313,37 @@ func (s *app) exitWrite(ctx context.Context, status router.Status, r request) (a
 	switch r.Action {
 	case "warp_register":
 		return s.runJob("exits", "exits/warp", func(ctx context.Context) (json.RawMessage, error) {
-			ctx, cancel := context.WithTimeout(ctx, exits.WarpTimeout)
-			defer cancel()
-			client := chainClient(running)
-			a, ok := router.ReadWARP()
-			var err error
-			if ok {
-				a, err = exits.Switch(ctx, client, a, args.Protocol)
-			} else {
-				a, err = exits.Register(ctx, client, args.Protocol)
+			before, _ := router.ReadWARP()
+			err := s.registerWARP(ctx, running, warpVia(ctx, status), args)
+			if now, _ := router.ReadWARP(); now.PrivateKey != before.PrivateKey {
+				s.m.Refresh("")
 			}
 			if err != nil {
 				return nil, err
 			}
-			if err = router.SaveWARP(a); err != nil {
+			return json.Marshal(map[string]any{"warp": warpState()})
+		})
+	case "warp_check":
+		if !running {
+			return nil, errors.New("core is not running")
+		}
+		return s.runJob("warp_check", "exits/warp_check", func(ctx context.Context) (json.RawMessage, error) {
+			// WARP may have been turned on just now: the core takes the saved configuration first.
+			for range 30 {
+				if st := s.m.StatusView(); st.Phase != "running" || st.Applied == st.Intent.Revision {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(500 * time.Millisecond):
+				}
+			}
+			check, err := s.checkWARP(ctx, s.sys.Client().Measure)
+			if err != nil {
 				return nil, err
 			}
-			s.m.Refresh("")
-			return json.Marshal(map[string]any{"warp": warpState()})
+			return json.Marshal(check)
 		})
 	case "vpngate_refresh":
 		return s.runJob("exits", "exits/vpngate", func(ctx context.Context) (json.RawMessage, error) {

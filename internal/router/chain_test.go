@@ -71,7 +71,7 @@ rules:
 	}
 	i.Mode = "global"
 	proxies, groups = compile(i, p)
-	if proxies[id["Exit"]]["dialer-proxy"] != id["Front"] || groups[id["Front"]] == nil || groups[id["Main"]] != nil || !slices.Equal(groups[Global], []string{id["A"], id["B"], id["Exit"]}) {
+	if proxies[id["Exit"]]["dialer-proxy"] != id["Front"] || groups[id["Front"]] == nil || groups[id["Main"]] != nil || !slices.Equal(groups[Global], []string{autoGroup, id["A"], id["B"], id["Exit"]}) {
 		t.Fatal("global mode lost the group a chain connects through", groups)
 	}
 	// A local fallback keeps no subscription groups: a chain through one cannot run.

@@ -19,6 +19,9 @@ import (
 	"github.com/openweir/subconv/regions"
 )
 
+// warpExit stands for WARP among the nodes: it has no name to place it by, only where it leaves.
+var warpExit = subscription.Node{ID: router.WARP, Protocol: "warp"}
+
 // controlWait bounds a call to the core's controller made for a probe.
 const controlWait = 5 * time.Second
 
@@ -43,6 +46,7 @@ type placer struct {
 	pending bool                 // a subscription update waits for its pass
 	tests   int                  // latency tests running
 	moved   bool                 // a node changed region since the core was last refreshed
+	beneath bool                 // what WARP connects through may have changed since it was last probed
 }
 
 // A flight is a probe running for a key, whose answer every trigger for the key takes.
@@ -74,6 +78,9 @@ func kick(c chan struct{}) {
 // gives its answer instead. Only an exit whose country places the node is kept.
 func (p *placer) probe(ctx context.Context, n subscription.Node, timeout time.Duration) (exitplace.Exit, bool) {
 	key := exitplace.NodeKey(n)
+	if n.ID == router.WARP {
+		timeout = max(timeout, warpWait)
+	}
 	p.mu.Lock()
 	p.tried[key] = true
 	if f, ok := p.flights[key]; ok {
@@ -94,16 +101,9 @@ func (p *placer) probe(ctx context.Context, n subscription.Node, timeout time.Du
 		p.mu.Unlock()
 		close(f.done)
 	}()
-	var slot control.ExitProbe
-	select {
-	case slot = <-p.slots:
-	case <-ctx.Done():
-		return exitplace.Exit{}, false
-	}
-	defer func() { p.slots <- slot }()
 	table := subscription.Regions()
 	var e exitplace.Exit
-	if !p.via(ctx, slot, n.ID, func(c *http.Client) bool {
+	if !p.borrow(ctx, n.ID, func(c *http.Client) bool {
 		var ok bool
 		e, ok = traces(ctx, c, exitplace.NodeTraces[:], timeout, func(e exitplace.Exit) bool { return exitplace.Placeable(table, e.Country) })
 		return ok
@@ -111,19 +111,30 @@ func (p *placer) probe(ctx context.Context, n subscription.Node, timeout time.Du
 		return exitplace.Exit{}, false
 	}
 	e.At = time.Now().Unix()
-	p.keep(table, key, n.Name, e)
+	p.keep(table, n, e)
 	f.exit, f.ok = e, true
 	return e, true
 }
 
-func (p *placer) keep(t *regions.Table, key, name string, e exitplace.Exit) {
+// borrow sends do's requests through an outbound of the core by a probe listener, once one is free.
+func (p *placer) borrow(ctx context.Context, outbound string, do func(*http.Client) bool) bool {
+	select {
+	case slot := <-p.slots:
+		defer func() { p.slots <- slot }()
+		return p.via(ctx, slot, outbound, do)
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (p *placer) keep(t *regions.Table, n subscription.Node, e exitplace.Exit) {
 	var moved, shown bool
 	p.store.Edit(func(c *exitplace.Cache) bool {
 		var kept bool
-		kept, moved, shown = c.Keep(t, key, name, e)
+		kept, moved, shown = c.Keep(t, exitplace.NodeKey(n), n.Name, e)
 		return kept
 	})
-	if moved {
+	if moved && n.ID != router.WARP { // no region group holds WARP
 		p.mu.Lock()
 		p.moved = true
 		p.mu.Unlock()
@@ -158,29 +169,22 @@ feed:
 	wg.Wait()
 }
 
-// ask sends ip-api.com one request of a kind through node, unless an answer of the kind said to
+// ask sends ip-api.com one request of a kind through an outbound, unless an answer of the kind said to
 // wait, and keeps the cities it names in lang. It reports whether another request of the kind
 // may follow.
-func (p *placer) ask(ctx context.Context, kind string, node subscription.Node, method, u string, body []byte, lang string, parse func([]byte) []exitplace.City) bool {
+func (p *placer) ask(ctx context.Context, kind, outbound, method, u string, body []byte, lang string, parse func([]byte) []exitplace.City) bool {
 	p.mu.Lock()
 	quiet := time.Now().Before(p.quiet[kind])
 	p.mu.Unlock()
 	if quiet || ctx.Err() != nil {
 		return false
 	}
-	var slot control.ExitProbe
-	select {
-	case slot = <-p.slots:
-	case <-ctx.Done():
-		return false
-	}
-	defer func() { p.slots <- slot }()
 	var status int
 	var header http.Header
 	var data []byte
 	var sent bool
-	// The listener only reaches nodes: whichever carried the request, it did not go directly.
-	p.via(ctx, slot, node.ID, func(c *http.Client) bool {
+	// The listener only reaches nodes and WARP: whichever carried the request, it did not go directly.
+	p.borrow(ctx, outbound, func(c *http.Client) bool {
 		status, header, data, sent = send(ctx, c, method, u, body, cityTimeout, maxCities)
 		return sent
 	})
@@ -240,11 +244,39 @@ func (p *placer) testing(delta int) {
 // pass may have waited for the core.
 func (p *placer) coreLoaded() {
 	kick(p.wake)
-	kick(p.use)
+	p.switched()
 }
 
 // switched follows a choice the core applied. It runs with the manager locked.
-func (p *placer) switched() { kick(p.use) }
+func (p *placer) switched() {
+	p.mu.Lock()
+	p.beneath = true
+	p.mu.Unlock()
+	kick(p.use)
+}
+
+// due lists the nodes in use to probe: those whose exits were not seen within exitplace.Recent, and
+// WARP whenever what it connects through may have changed, as it leaves near that.
+func (p *placer) due(nodes []subscription.Node, now time.Time) []subscription.Node {
+	table, cache := subscription.Regions(), p.store.Read()
+	seen := map[string]bool{}
+	var out []subscription.Node
+	for _, n := range nodes {
+		key := exitplace.NodeKey(n)
+		recent := cache.Seen(table, key, now, exitplace.Recent)
+		if n.ID == router.WARP {
+			p.mu.Lock()
+			recent = recent && !p.beneath
+			p.beneath = false
+			p.mu.Unlock()
+		}
+		if !seen[key] && !recent {
+			out = append(out, n)
+		}
+		seen[key] = true
+	}
+	return out
+}
 
 // through sends do's requests through node by a probe listener of the core: its selector holds
 // node while they run, and a reload of the core that reset it voids them.
@@ -376,14 +408,14 @@ func (s *app) nameCities(ctx context.Context, profile subscription.Profile) {
 		return
 	}
 	for chunk := range slices.Chunk(ips, exitplace.BatchSize) {
-		if !s.places.ask(ctx, "batch", nodes[0], http.MethodPost, exitplace.BatchURL(lang), exitplace.BatchBody(chunk), lang, exitplace.ParseBatch) {
+		if !s.places.ask(ctx, "batch", nodes[0].ID, http.MethodPost, exitplace.BatchURL(lang), exitplace.BatchBody(chunk), lang, exitplace.ParseBatch) {
 			return
 		}
 	}
 }
 
-// inUse lists the nodes in use, the route of everything the rules leave first: in global mode
-// the node GLOBAL resolves to, otherwise every selector's.
+// inUse lists the nodes in use, WARP among them while a group is on it, the route of everything
+// the rules leave first: in global mode the one GLOBAL resolves to, otherwise every selector's.
 func (s *app) inUse(ctx context.Context) []subscription.Node {
 	st := s.m.Status()
 	if st.Phase != "running" {
@@ -396,6 +428,9 @@ func (s *app) inUse(ctx context.Context) []subscription.Node {
 	nodes := map[string]subscription.Node{}
 	for _, n := range profile.Nodes {
 		nodes[n.ID] = n
+	}
+	if st.Intent.WARPRoute(selectableProfile(ctx, profile)).Ready {
+		nodes[router.WARP] = warpExit
 	}
 	call, end := context.WithTimeout(ctx, controlWait)
 	groups, err := s.sys.Client().Groups(call)
@@ -419,6 +454,11 @@ func (s *app) inUse(ctx context.Context) []subscription.Node {
 			starts = append(starts, g.Tag)
 		}
 	}
+	return routeEnds(nodes, selected, starts)
+}
+
+// routeEnds lists the nodes that the routes from starts end at, by the member each group selected.
+func routeEnds(nodes map[string]subscription.Node, selected map[string]string, starts []string) []subscription.Node {
 	var out []subscription.Node
 	seen := map[string]bool{}
 	for _, tag := range starts {
@@ -437,8 +477,8 @@ func (s *app) inUse(ctx context.Context) []subscription.Node {
 	return out
 }
 
-// followUse probes the nodes in use whenever the core loads or applies a choice, but those
-// whose exits were seen within exitplace.Recent, and names the cities of their exits.
+// followUse probes the nodes in use that are due whenever the core loads or applies a choice, and
+// names the cities of their exits.
 func (s *app) followUse(ctx context.Context) {
 	p := s.places
 	for {
@@ -451,25 +491,15 @@ func (s *app) followUse(ctx context.Context) {
 		if len(nodes) == 0 {
 			continue
 		}
-		table, cache, now := subscription.Regions(), p.store.Read(), time.Now()
-		seen := map[string]bool{}
-		var queue []subscription.Node
+		p.each(ctx, p.due(nodes, time.Now()), probeTimeout(router.ReadLatency(ctx)))
+		table, lang := subscription.Regions(), pagesLang(ctx)
 		for _, n := range nodes {
-			key := exitplace.NodeKey(n)
-			if !seen[key] && !cache.Seen(table, key, now, exitplace.Recent) {
-				queue = append(queue, n)
-			}
-			seen[key] = true
-		}
-		p.each(ctx, queue, probeTimeout(router.ReadLatency(ctx)))
-		lang := pagesLang(ctx)
-		for _, n := range nodes {
-			cache = p.store.Read()
+			cache := p.store.Read()
 			e, ok := cache.Exits[exitplace.NodeKey(n)]
 			if !ok || !exitplace.Placeable(table, e.Country) || !cache.Unnamed(e.IP, lang) {
 				continue
 			}
-			if !p.ask(ctx, "single", n, http.MethodGet, exitplace.CityURL(e.IP, lang), nil, lang, oneCity) {
+			if !p.ask(ctx, "single", n.ID, http.MethodGet, exitplace.CityURL(e.IP, lang), nil, lang, oneCity) {
 				break
 			}
 		}
@@ -499,14 +529,17 @@ func (s *app) pruneExits() {
 	}); err != nil {
 		return
 	}
+	if _, ok := router.ReadWARP(); ok {
+		keys[exitplace.NodeKey(warpExit)] = true
+	}
 	if s.places.store.Edit(func(c *exitplace.Cache) bool { return c.Prune(keys) }) {
 		_ = s.places.store.Save()
 		s.places.revision.Add(1)
 	}
 }
 
-// exitSpots is where the pages show each node of the ready subscriptions whose exit the router
-// knows, by node ID.
+// exitSpots is where the pages show WARP and each node of the ready subscriptions whose exit the
+// router knows, by node ID.
 func (s *app) exitSpots() map[string]*exitplace.Spot {
 	out := map[string]*exitplace.Spot{}
 	if s.places == nil {
@@ -519,6 +552,9 @@ func (s *app) exitSpots() map[string]*exitplace.Spot {
 		}
 	}); err != nil {
 		return map[string]*exitplace.Spot{}
+	}
+	if spot := cache.Spot(table, exitplace.NodeKey(warpExit)); spot != nil {
+		out[router.WARP] = spot
 	}
 	return out
 }

@@ -10,10 +10,12 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/openweir/openwrt/internal/control"
+	"github.com/openweir/openwrt/internal/exits"
 	"github.com/openweir/openwrt/internal/router"
 	"github.com/openweir/openwrt/internal/subscription"
 )
@@ -351,5 +353,135 @@ func TestConnectSplitsImportedNodesByCoreMembership(t *testing.T) {
 	running = false
 	if r := measure("loaded"); r.Fallback != "tcp" || r.Latency == nil || calls != 1 {
 		t.Fatal(r, calls)
+	}
+}
+
+// WARP has no server of its own to dial: without the running core it is not measured, nor recorded.
+func TestWARPIsMeasuredThroughTheRunningCoreOnly(t *testing.T) {
+	node := "node:0123456789abcdef0123456789abcdef"
+	ids, err := probeIDs(json.RawMessage(`{"nodes":["` + node + `","exit:warp"]}`))
+	if err != nil || !slices.Equal(ids, []string{node, router.WARP}) {
+		t.Fatal(ids, err)
+	}
+	for _, bad := range []string{`{"nodes":["exit:warp","exit:warp"]}`, `{"nodes":["exit:vpngate"]}`, `{"nodes":["local:Proxy"]}`} {
+		if _, err = probeIDs(json.RawMessage(bad)); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	targets, err := probeTargets(subscription.Profile{Nodes: []subscription.Node{{ID: node}}}, ids)
+	if err != nil || targets[router.WARP].ID != router.WARP {
+		t.Fatal(targets, err)
+	}
+	if got := measured(ids, true); !slices.Equal(got, ids) {
+		t.Fatal(got)
+	}
+	if got := measured(ids, false); !slices.Equal(got, []string{node}) || len(ids) != 2 || ids[1] != router.WARP {
+		t.Fatal(got, ids)
+	}
+	running := true
+	connect := func(_ context.Context, id, _ string, _ time.Duration) (control.Latency, error) {
+		if id != router.WARP {
+			t.Fatal(id)
+		}
+		return control.Latency{Measured: 123, Delay: 186}, nil
+	}
+	measure := func() probeResult {
+		return measureImported(t.Context(), warpExit, "connect", "target", time.Second, connect, subscription.CoreFeatures{}, map[string]bool{router.WARP: true}, func() bool { return running })
+	}
+	if r := measure(); r.Latency == nil || r.Latency.Delay != 186 || r.Fallback != "" {
+		t.Fatal(r)
+	}
+	running = false
+	if r := measure(); r.Latency != nil || r.Fallback != "" || r.Error == "" {
+		t.Fatal(r)
+	}
+
+	store := subscription.OpenStore(t.TempDir())
+	if err = store.Configure(subscription.Source{ID: "first", Name: "first", Kind: "file"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = (subscription.Fetcher{}).Refresh(t.Context(), store, "first", []byte("http://127.0.0.1:1#first"), subscription.Policy{}); err != nil {
+		t.Fatal(err)
+	}
+	s := &app{m: router.New(router.Disk{Path: filepath.Join(t.TempDir(), "intent.json")}, nil, router.DefaultTiming), sys: router.NewSystem()}
+	if _, err = selectInitialSource(s.m, store, "first"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "latencies.json")
+	if err = s.tests.open(path, store); err != nil {
+		t.Fatal(err)
+	}
+	results := func(set *probeSet) map[string]probeResult {
+		t.Helper()
+		got, err := set.snapshot(subscription.Profile{}, "connect")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if err = s.testSource(t.Context(), "first", "connect", router.DefaultLatency(), []string{router.WARP}); err != nil || len(results(&s.tests)) != 0 {
+		t.Fatal("a stopped core measured WARP", results(&s.tests), err)
+	}
+	if err = s.tests.run(t.Context(), "connect", []string{router.WARP}, func(context.Context, string) probeResult {
+		return probeResult{Latency: &control.Latency{Delay: 186, Measured: 123}}
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	restarted := new(app)
+	if err = restarted.tests.open(path, store); err != nil {
+		t.Fatal(err)
+	}
+	if got := results(&restarted.tests); got[router.WARP].Latency == nil || got[router.WARP].Latency.Delay != 186 {
+		t.Fatal(got)
+	}
+}
+
+// A choice is checked against what the pages offer: WARP by the profile the core has, a node it
+// cannot use by its own message.
+func TestOfferedMembers(t *testing.T) {
+	old := router.ExitsDir
+	router.ExitsDir = t.TempDir()
+	t.Cleanup(func() { router.ExitsDir = old })
+	if err := router.SaveWARP(exits.Account{Protocol: exits.ProtocolMASQUE, PrivateKey: "YQ==", PeerPublicKey: "peer", AddressV4: "192.0.2.1", Endpoint: "192.0.2.2:443"}); err != nil {
+		t.Fatal(err)
+	}
+	p := subscription.Profile{Source: "alpha", Final: "group:main",
+		Nodes: []subscription.Node{{ID: "node:hk", Outbound: map[string]any{}}, {ID: "node:jp", Protocol: "nowhere", Outbound: map[string]any{"dialer-proxy": "group:front"}}},
+		Groups: []subscription.Group{
+			{ID: "group:main", Kind: "selector", Members: []string{"node:hk", "node:jp"}},
+			{ID: "group:front", Kind: "selector", Members: []string{"node:hk"}},
+			{ID: "group:auto", Kind: "urltest", Members: []string{"node:hk"}},
+		}}
+	i := router.Intent{Source: "alpha", Mode: "smart", Policy: router.Policy{PlanID: router.SubscriptionPlan, Exits: &router.Exits{WARP: &router.WARPExit{Enabled: true}}}}
+	i.WARPRoute(p).Offer(p.Groups)
+	usable := router.Usable(p, func(n subscription.Node) bool { return n.Protocol == "nowhere" })
+	if slices.Contains(p.Groups[1].Members, router.WARP) {
+		t.Fatal("the group WARP passes through offers it", p.Groups[1])
+	}
+	for _, c := range []struct {
+		group, member string
+		want          bool
+	}{
+		{"group:main", router.WARP, true},
+		{"group:front", router.WARP, true},
+		{"group:auto", router.WARP, false},
+		{"group:main", "node:jp", true},
+		{"group:main", "group:front", false},
+		{"group:gone", "node:hk", false},
+		{router.Global, router.WARP, true},
+		{router.Global, "local:Auto", true},
+		{router.Global, "node:hk", true},
+		{router.Global, "", false},
+		{router.Local, "node:hk", false},
+	} {
+		if got := offered(i, p, usable, c.group, c.member); got != c.want {
+			t.Fatal(c)
+		}
+	}
+	i.Policy.Exits.WARP.Enabled = false
+	for _, group := range []string{"group:main", router.Global} {
+		if offered(i, p, usable, group, router.WARP) {
+			t.Fatal(group, "offers WARP while it is off")
+		}
 	}
 }

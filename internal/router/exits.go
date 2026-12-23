@@ -35,12 +35,16 @@ func ReadWARP() (exits.Account, bool) {
 	return a, true
 }
 
+// SaveWARP keeps a registered device, and forgets why an earlier registration failed.
 func SaveWARP(a exits.Account) error {
 	b, err := json.Marshal(a)
 	if err != nil {
 		return err
 	}
-	return Atomic(filepath.Join(ExitsDir, "warp.json"), b, 0600)
+	if err = Atomic(filepath.Join(ExitsDir, "warp.json"), b, 0600); err == nil {
+		_ = os.Remove(warpFailurePath())
+	}
+	return err
 }
 
 func ReadVPNGate() (VPNGateCache, bool) {
@@ -103,7 +107,7 @@ func VPNGateServers(v *VPNGateExit) []exits.Server {
 // addExits adds the router's exits and networks to a configuration: their outbounds, VPN Gate's group,
 // and their names as rule targets. An exit without its device or list, or a network without its key,
 // is left out; rules to it wait.
-func addExits(policy Policy, proxies []obj, groups []obj, available, targets map[string]bool, fallback string) ([]obj, []obj) {
+func addExits(policy Policy, warp WARPRoute, proxies []obj, groups []obj, available, targets map[string]bool, fallback string) ([]obj, []obj) {
 	dialer := func(via string) string {
 		if via == "" {
 			return ""
@@ -116,15 +120,13 @@ func addExits(policy Policy, proxies []obj, groups []obj, available, targets map
 		}
 		return coreTarget(via)
 	}
-	if x := policy.Exits; x != nil {
-		if w := x.WARP; w != nil && w.Enabled {
-			if a, ok := ReadWARP(); ok {
-				if o := exits.Outbound(a, "exit:warp", dialer(w.Via)); o != nil {
-					proxies = append(proxies, obj(o))
-					available["exit:warp"], targets["exit:warp"] = true, true
-				}
-			}
+	if a, ok := ReadWARP(); ok && warp.Ready {
+		if o := exits.Outbound(a, WARP, dialer(warp.Via)); o != nil {
+			proxies = append(proxies, obj(o))
+			available[WARP], targets[WARP] = true, true
 		}
+	}
+	if x := policy.Exits; x != nil {
 		if v := x.VPNGate; v != nil && v.Enabled {
 			if servers := VPNGateServers(v); len(servers) > 0 {
 				var names []string

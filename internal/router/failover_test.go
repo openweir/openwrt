@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,41 @@ func TestFailoverUsesReachablePeerOfPureSelector(t *testing.T) {
 		t.Fatal("replaced subscription automation")
 	}
 
-	f := &trialNodes{latency: map[string]uint64{b: 32, c: 14}}
+	// WARP beside the nodes neither ends failover nor is what it picks, and is left when chosen.
+	warp := g
+	warp.Members = []string{a, WARP}
+	if eligibleGroup(warp, "global") {
+		t.Fatal("no other node to pick")
+	}
+	warp.Members = []string{a, b, WARP}
+	if !eligibleGroup(warp, "global") {
+		t.Fatal("WARP ended failover")
+	}
+	f := &trialNodes{latency: map[string]uint64{b: 32, WARP: 1}}
+	if _, next := probeFailover(t.Context(), f, warp, nodeFailure{member: a, misses: 1}, DefaultLatency()); next != b || slices.Contains(f.probes, WARP) {
+		t.Fatal("failover tried WARP", next, f.probes)
+	}
+	warp.Selected = WARP
+	if eligibleGroup(warp, "global") {
+		t.Fatal("failover replaced WARP")
+	}
+	// Global mode's Auto neither ends failover among the nodes nor needs it.
+	auto := g
+	auto.Members = []string{autoGroup, a, b, WARP}
+	f = &trialNodes{latency: map[string]uint64{b: 32, autoGroup: 1, WARP: 1}}
+	if _, next := probeFailover(t.Context(), f, auto, nodeFailure{member: a, misses: 1}, DefaultLatency()); !eligibleGroup(auto, "global") || next != b {
+		t.Fatal(next)
+	}
+	auto.Selected = autoGroup
+	if eligibleGroup(auto, "global") {
+		t.Fatal("failover replaced Auto")
+	}
+	auto.Tag, auto.Selected = "group:main", a
+	if eligibleGroup(auto, "smart") {
+		t.Fatal("changed a mixed group")
+	}
+
+	f = &trialNodes{latency: map[string]uint64{b: 32, c: 14}}
 	ctx := context.Background()
 	one, next := probeFailover(ctx, f, g, nodeFailure{}, DefaultLatency())
 	if next != "" || one.misses != 1 || len(f.probes) != 1 {

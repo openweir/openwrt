@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"github.com/openweir/openwrt/internal/control"
+	"github.com/openweir/openwrt/internal/exits"
 	"github.com/openweir/openwrt/internal/kernel"
 	"github.com/openweir/openwrt/internal/subscription"
 	"go.yaml.in/yaml/v3"
@@ -215,6 +217,37 @@ func TestMihomoChecksManagedModes(t *testing.T) {
 			}
 			if out, e := exec.Command(bin, "-t", "-d", dir, "-f", file).CombinedOutput(); e != nil {
 				t.Fatalf("%s %s: %s", method, bypass, out)
+			}
+		}
+	}
+	// WARP in the plan's groups and in global mode, by the template's plan and the subscription's own.
+	registeredWARP(t)
+	key := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))
+	if e := SaveWARP(exits.Account{Protocol: exits.ProtocolWireGuard, PrivateKey: key, PeerPublicKey: key, AddressV4: "192.0.2.1", Endpoint: "192.0.2.2:2408"}); e != nil {
+		t.Fatal(e)
+	}
+	// One group of the plan "mine" has no member of its own, and WARP chosen in it.
+	i.Policy.Plans = []Plan{{ID: "mine", Groups: []LocalGroup{{ID: "local:gate", Name: "Gate", Others: []string{"exit:vpngate"}}}}}
+	i.Choices = map[string]map[string]string{"plan:mine": {"local:gate": WARP}}
+	for _, mode := range []string{"smart", "global"} {
+		for _, plan := range []string{DefaultPlan, SubscriptionPlan, "mine"} {
+			for _, via := range []string{"", proxyGroup, subscription.Direct} {
+				v := withWARP(i, via)
+				v.Mode, v.Policy.PlanID = mode, plan
+				b, e := Compile(v, compose(v, p, nil, subscription.Routing{}), kernel.TargetCapabilities{Control: kernel.Controller, TProxy: true, TUN: true}, Network{DNS: true, Method: "tproxy"}, strings.Repeat("C", 32))
+				if e != nil {
+					t.Fatal(mode, plan, via, e)
+				}
+				if !strings.Contains(string(b), WARP) {
+					t.Fatal(mode, plan, via, "has no WARP")
+				}
+				file := filepath.Join(dir, "warp.yaml")
+				if e = os.WriteFile(file, b, 0600); e != nil {
+					t.Fatal(e)
+				}
+				if out, e := exec.Command(bin, "-t", "-d", dir, "-f", file).CombinedOutput(); e != nil {
+					t.Fatalf("WARP %s %s through %q: %s", mode, plan, via, out)
+				}
 			}
 		}
 	}

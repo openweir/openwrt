@@ -92,7 +92,7 @@ type groupView struct {
 // routingView is what the rules page shows of a plan (the plan in use unless id names another):
 // the plans, the plan as an edit starts from, its groups with the pool's nodes in them by name,
 // and the template's plan for a new one.
-func routingView(i router.Intent, id string) (any, error) {
+func routingView(ctx context.Context, i router.Intent, id string) (any, error) {
 	r, _ := subscription.ReadRouting()
 	store := router.Sources()
 	current := i.CurrentPlan().ID
@@ -122,6 +122,9 @@ func routingView(i router.Intent, id string) (any, error) {
 	if id == router.SubscriptionPlan {
 		plan = router.SubscriptionCopy(primary)
 	}
+	usable := selectableProfile(ctx, composed)
+	warp := view.WARPRoute(usable)
+	warp.Offer(composed.Groups)
 	var groups []groupView
 	for _, g := range composed.Groups {
 		groups = append(groups, groupView{g.ID, g.Name, g.Kind, g.Hidden, g.Members})
@@ -132,7 +135,7 @@ func routingView(i router.Intent, id string) (any, error) {
 	}
 	return map[string]any{
 		"template": map[string]any{"version": r.Version, "generated": r.Generated},
-		"current":  current, "plans": plans, "plan": plan, "groups": groups, "nodes": nodes, "final": composed.Final,
+		"current":  current, "plans": plans, "plan": plan, "groups": groups, "nodes": nodes, "final": composed.Final, "warp": warp, "global_auto": router.GlobalAuto(usable),
 		"pool": i.Pool, "scope": view.Scope(), "choices": i.Choices[view.Scope()],
 	}, nil
 }

@@ -16,7 +16,13 @@ type LatencySettings struct {
 }
 
 func DefaultLatency() LatencySettings {
-	return LatencySettings{"connect", 600, 3, 0, "http://www.gstatic.com/generate_204"}
+	return LatencySettings{"connect", 600, 3, 50, "http://www.gstatic.com/generate_204"}
+}
+
+// options are the settings by the UCI options that keep them.
+func (l LatencySettings) options() map[string]string {
+	return map[string]string{"latency_method": l.Method, "latency_url": l.URL, "latency_interval": strconv.Itoa(l.Interval),
+		"latency_timeout": strconv.Itoa(l.Timeout), "latency_tolerance": strconv.Itoa(l.Tolerance)}
 }
 
 func ReadLatency(ctx context.Context) LatencySettings {

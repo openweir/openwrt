@@ -24,13 +24,20 @@ type nodeFailure struct {
 	misses, offset int
 }
 
+// failoverNodes are the members a lost node may give way to: WARP is only ever chosen by hand, and
+// global mode's Auto picks among the same nodes by itself.
+func failoverNodes(g control.Group) []string {
+	return slices.DeleteFunc(slices.Clone(g.Members), func(id string) bool { return id == WARP || g.Tag == Global && id == autoGroup })
+}
+
 func eligibleGroup(g control.Group, mode string) bool {
-	if !g.Selectable || g.Type != "selector" || len(g.Members) < 2 || !slices.Contains(g.Members, g.Selected) || (g.Tag == Global) != (mode == "global") {
+	nodes := failoverNodes(g)
+	if !g.Selectable || g.Type != "selector" || len(nodes) < 2 || !slices.Contains(nodes, g.Selected) || (g.Tag == Global) != (mode == "global") {
 		return false
 	}
 	// The compiler uses source-scoped node IDs. Excluding nested groups preserves the
 	// subscription's routing decisions.
-	for _, id := range g.Members {
+	for _, id := range nodes {
 		if len(id) != 37 || !strings.HasPrefix(id, "node:") {
 			return false
 		}
@@ -122,7 +129,7 @@ func probeFailover(ctx context.Context, c failoverControl, g control.Group, prev
 	if e != nil {
 		return previous, ""
 	}
-	candidates := slices.DeleteFunc(slices.Clone(g.Members), func(n string) bool { return n == g.Selected })
+	candidates := slices.DeleteFunc(failoverNodes(g), func(n string) bool { return n == g.Selected })
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := history[candidates[i]], history[candidates[j]]
 		return a.Measured > 0 && (b.Measured == 0 || a.Delay < b.Delay)

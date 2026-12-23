@@ -118,6 +118,9 @@
 .ow .ow-group.ow-global > .ow-choice.ow-node-row:not(:first-child)::before {
 	content: '';
 }
+.ow .ow-group.ow-global > .ow-choice:first-child::before {
+	content: none;
+}
 .ow .ow-global > .ow-choice,
 .ow button.ow-group-head {
 	padding-left: 12px;
@@ -177,6 +180,20 @@
 }
 .ow .ow-choice:disabled {
 	opacity: 0.5;
+}
+.ow .ow-choice.ow-unavailable {
+	grid-template-columns: 20px minmax(0, 1fr);
+	opacity: 1;
+}
+.ow .ow-choice.ow-unavailable > :first-child,
+.ow .ow-choice.ow-unavailable > .ow-choice-text > strong {
+	opacity: 0.5;
+}
+.ow .ow-choice.ow-unavailable > :is(.ow-latency, .ow-choice-check) {
+	display: none;
+}
+.ow .ow-choice.ow-unavailable > .ow-choice-text > small {
+	white-space: normal;
 }
 .ow .ow-region-row {
 	position: relative;

@@ -2195,7 +2195,7 @@ async function checkPlans(browser, base) {
 // 设置 › 组网 and 链式出口: the router's networks and exits, shared by every plan, among the other
 // settings as the apps order them. A row opens its item, 启用 first: without a network of its kind the
 // row's dialog is the form, and 启用 adds the network once the form is complete; 删除网络 empties it
-// again. Rules of every plan can go to the networks and to the exits that are on.
+// again. Rules of every plan can go to the networks and to VPN Gate while it is on.
 async function checkNetworks(browser, base) {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 	const errors = [];
@@ -2349,7 +2349,7 @@ async function checkNetworks(browser, base) {
 		await warp.getByText('已注册', { exact: true }).waitFor();
 		await page.waitForFunction(() => window.model.saved.policy.exits?.warp?.enabled === true);
 		assert.ok((await writes()).includes('warp_register'));
-		await page.screenshot({ path: path.join(output, 'exit-warp-1280.png') });
+		assert.equal((await policy()).exits.warp.via, undefined, 'the default 经由 is not stored');
 		await warp.getByRole('button', { name: '完成' }).click();
 		await value('WARP', '已就绪').waitFor();
 		// VPN Gate: its public list, the servers in use.
@@ -2363,28 +2363,285 @@ async function checkNetworks(browser, base) {
 		await value('VPN Gate', '未启用').waitFor();
 		await page.screenshot({ path: path.join(output, 'settings-networks-1280.png'), fullPage: true });
 		assert.equal(await overflows(page), false);
-		// Every plan's rules can go to the networks and to the exits that are on.
+		// Every plan's rules can go to the networks; WARP is chosen in the groups, and VPN Gate is off.
 		await go(page, '规则');
 		await page.getByRole('group', { name: '规则或策略组' }).getByRole('button', { name: /^规则/ }).click();
 		await page.locator('.ow-page-head').getByRole('button', { name: '新建规则' }).click();
 		const adding = page.getByRole('region', { name: '新建规则' });
 		await adding.locator('.ow-target-group > h3').first().waitFor();
-		assert.deepEqual(await adding.locator('.ow-target-group > h3').allTextContents(), ['策略组', '地区', '组网', '链式出口']);
+		assert.deepEqual(await adding.locator('.ow-target-group > h3').allTextContents(), ['策略组', '地区', '组网']);
 		const under = (head) => adding.locator('.ow-target-group').filter({ has: page.locator('h3', { hasText: new RegExp('^' + head + '$') }) }).locator('.ow-target-text > span').allTextContents();
 		assert.deepEqual(await under('组网'), ['Tailscale', 'ZeroTier', '家里']);
-		assert.deepEqual(await under('链式出口'), ['WARP 出口'], 'VPN Gate is off');
 		await adding.getByRole('button', { name: '取消', exact: true }).click();
 		// The same in the dark.
 		await page.emulateMedia({ colorScheme: 'dark' });
 		await go(page, '设置');
 		await page.screenshot({ path: path.join(output, 'settings-networks-dark-1280.png'), fullPage: true });
-		for (const [name, file] of [['Tailscale', 'network-tailscale'], ['ZeroTier', 'network-zerotier'], ['WARP', 'exit-warp']]) {
+		for (const [name, file] of [['Tailscale', 'network-tailscale'], ['ZeroTier', 'network-zerotier']]) {
 			const dialog = await open(name);
 			await page.screenshot({ path: path.join(output, file + '-dark-1280.png') });
 			await shut(dialog);
 		}
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
+}
+// WARP, on and registered, stands after the nodes of every manual group and of global mode, and of nothing
+// that picks by itself; a group its own connection passes through shows it greyed with the reason.
+async function checkWARP(browser, base) {
+	for (const width of [1280, 390]) {
+		const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: 'light' });
+		const errors = [];
+		page.on('pageerror', (e) => errors.push(e.message));
+		const shot = (name) => page.screenshot({ path: path.join(output, name + '-' + width + '.png') });
+		const model = (change, value) => page.evaluate(([f, v]) => new Function('m', 'v', f)(window.model, v), [change, value]);
+		const reload = async (hash) => {
+			await page.evaluate((to) => { location.hash = to; }, hash === '#overview' ? '#settings' : '#overview');
+			await page.locator('.ow-main[aria-busy=false]').waitFor();
+			await page.evaluate((to) => { location.hash = to; }, hash);
+			await page.locator('.ow-main[aria-busy=false]').waitFor();
+		};
+		const group = (name) => page.locator('.ow-panel section.ow-group[aria-label="' + name + '"]');
+		const open = async (name) => {
+			const head = group(name).locator('.ow-group-head');
+			if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+			await group(name).locator('.ow-choice').nth(1).waitFor();
+		};
+		const row = (name) => group(name).locator('.ow-choice:not(.ow-group-head)').filter({ hasText: 'WARP 出口' });
+		const textOf = async (row) => [await row.locator('strong').textContent(), await row.locator('small').textContent()];
+		const warp = page.getByRole('dialog', { name: 'WARP' });
+		const openDialog = async () => {
+			await page.locator('button.ow-kv-link').filter({ has: page.locator('.ow-label > span', { hasText: /^WARP$/ }) }).click();
+			await warp.getByRole('switch', { name: '启用' }).waitFor();
+		};
+		const value = (text) => page.locator('button.ow-kv-link').filter({ has: page.locator('.ow-label > span', { hasText: /^WARP$/ }) }).locator('.ow-kv-value').filter({ hasText: new RegExp('^' + text + '$') });
+		try {
+			await page.goto(base + '/#overview');
+			await group('Proxy').waitFor();
+			await open('Proxy');
+			assert.equal(await page.locator('.ow-panel').getByText('WARP 出口').count(), 0, 'no row while WARP is off');
+			await model('m.controls.warp = { registered: true, registered_at: "2026-12-03T08:00:00Z", short_id: "4f2c91" }; m.saved.policy.exits = { warp: { enabled: true } }; m.saved.revision++;');
+			await reload('#overview');
+			for (const name of ['Proxy', '流媒体', 'Domestic']) {
+				await open(name);
+				await row(name).locator('small').filter({ hasText: /^经由 自动选择$/ }).waitFor();
+				assert.equal(await group(name).getByText('WARP 出口', { exact: true }).count(), 1, 'once in ' + name);
+				const names = await group(name).locator('.ow-choice strong').allTextContents();
+				assert.deepEqual(names.slice(names.indexOf('WARP 出口') + 1).filter((x) => x !== '直连' && x !== '拦截'), [], 'after the nodes in ' + name);
+			}
+			await open('Auto');
+			assert.equal(await group('Auto').getByText('WARP 出口').count(), 0, 'a group that picks by itself does not take it');
+			// Chosen, it is the group's end, and the home names it.
+			await row('流媒体').click();
+			await page.waitForFunction(() => window.model.choices['local:watch']?.applied === 'exit:warp');
+			await group('流媒体').locator('.ow-choice[aria-pressed="true"]').filter({ hasText: 'WARP 出口' }).waitFor();
+			assert.equal(await group('流媒体').locator('.ow-group-head small').textContent(), '手选 · WARP 出口');
+			// The latency test takes it in, and the group on it shows it.
+			await page.getByRole('button', { name: '测速', exact: true }).click();
+			await row('流媒体').locator('.ow-latency').filter({ hasText: /^240 ms$/ }).waitFor();
+			await group('流媒体').locator('.ow-group-head .ow-latency').filter({ hasText: /^240 ms$/ }).waitFor();
+			await row('流媒体').scrollIntoViewIfNeeded();
+			await shot('warp-chosen');
+			await reload('#overview');
+			await page.locator('.ow-map-line').filter({ hasText: /^WARP 出口 · 出口 IP/ }).waitFor();
+			// The map marks where WARP leaves once the router knows it.
+			const tag = page.locator('.ow-map-tag:not([hidden])').filter({ hasText: /^WARP 出口 · 240 ms$/ });
+			assert.equal(await tag.count(), 0);
+			await model('m.controls.places = { at: 1, nodes: { "exit:warp": { country: "JP", city: "Tokyo", lat: 35.69, lon: 139.69 } } };');
+			await tag.waitFor();
+			assert.ok(await page.locator('.ow-map .ow-map-hit').evaluateAll((els) => els.some((el) => el.dataset.label === '日本 · 当前出口')), 'the mark stands where WARP leaves');
+			await shot('warp-map');
+			await model('m.controls.places = { at: 2, nodes: {} };');
+			await tag.waitFor({ state: 'detached' });
+			// The groups its connection passes through say why it cannot be chosen there.
+			await model('m.saved.policy.exits.warp.via = "local:Proxy"; m.saved.revision++;');
+			await reload('#overview');
+			await open('Proxy');
+			assert.deepEqual(await textOf(row('Proxy')), ['WARP 出口', 'WARP 经由这个策略组连接，不能在这里选']);
+			assert.ok(await row('Proxy').isDisabled());
+			assert.equal(await row('Proxy').locator('small').evaluate((el) => el.scrollWidth <= el.clientWidth), true, 'the reason shows whole');
+			await open('流媒体');
+			await row('流媒体').locator('small').filter({ hasText: /^经由 Proxy$/ }).waitFor();
+			await row('Proxy').scrollIntoViewIfNeeded();
+			await shot('warp-greyed');
+			// Without a node to go through it is greyed everywhere.
+			await model('delete m.saved.policy.exits.warp.via; m.controls.warpRoute = { ready: false, via: "local:Auto", error: "warp_no_node" }; m.saved.revision++;');
+			await reload('#overview');
+			await open('流媒体');
+			assert.deepEqual(await textOf(row('流媒体')), ['WARP 出口', 'WARP 经由的策略组里没有可用节点']);
+			assert.equal(await group('流媒体').locator('.ow-group-head small').textContent(), '手选 · 香港 01', 'the group is on its first member');
+			// Turned off, it leaves the groups; the choice waits for it.
+			await model('delete m.controls.warpRoute; m.saved.policy.exits.warp.enabled = false; m.saved.revision++;');
+			await reload('#overview');
+			await open('流媒体');
+			assert.equal(await page.locator('.ow-panel').getByText('WARP 出口').count(), 0);
+			assert.equal(await group('流媒体').locator('.ow-group-head small').textContent(), '手选 · 香港 01');
+			await page.locator('.ow-map-line').filter({ hasText: /^香港 01 · 出口 IP/ }).waitFor();
+			await model('m.saved.policy.exits.warp.enabled = true; m.saved.revision++;');
+			await reload('#overview');
+			await group('流媒体').locator('.ow-group-head small').filter({ hasText: /^手选 · WARP 出口$/ }).waitFor();
+			// Global mode starts on Auto, first; WARP is last, after the nodes.
+			await page.getByRole('group', { name: '代理模式' }).getByRole('button', { name: '全局', exact: true }).click();
+			const all = page.locator('.ow-panel .ow-group.ow-global');
+			await all.waitFor();
+			assert.deepEqual(await all.locator('.ow-choice strong').allTextContents(), ['Auto', '香港 01', '日本 02', '美国 03', '新加坡 01', 'WARP 出口']);
+			assert.deepEqual(await all.locator('.ow-choice[aria-pressed="true"] strong').allTextContents(), ['Auto']);
+			// The subscription's own plan has no Auto: the router adds one.
+			await model('m.plan = m.saved.policy.plan_id; m.saved.policy.plan_id = "subscription"; m.saved.revision++;');
+			await reload('#overview');
+			await all.waitFor();
+			assert.deepEqual(await all.locator('.ow-choice strong').allTextContents(), ['自动选择', '香港 01', '日本 02', '美国 03', '新加坡 01', 'WARP 出口']);
+			assert.deepEqual(await textOf(all.locator('.ow-choice[aria-pressed="true"]')), ['自动选择', '香港 01']);
+			await page.locator('.ow-map-line').filter({ hasText: /^香港 01 · 出口 IP/ }).waitFor();
+			await shot('warp-global-own');
+			await model('m.saved.policy.plan_id = m.plan; m.saved.revision++;');
+			await reload('#overview');
+			await all.getByText('Auto', { exact: true }).waitFor();
+			await all.locator('.ow-choice').last().click();
+			await page.waitForFunction(() => window.model.choices['@global']?.applied === 'exit:warp');
+			await all.locator('.ow-choice[aria-pressed="true"]').filter({ hasText: 'WARP 出口' }).waitFor();
+			await shot('warp-global');
+			const search = page.getByRole('searchbox', { name: '搜索国家、城市或节点' });
+			await search.fill('warp');
+			await page.waitForFunction(() => document.querySelectorAll('.ow-panel .ow-global .ow-choice').length === 1);
+			await search.fill('');
+			// Its dialog names who uses it: 全局 alone in global mode.
+			const users = warp.locator('.ow-field').filter({ has: page.locator(':scope > span', { hasText: /^正在使用$/ }) }).locator('.ow-list');
+			await reload('#settings');
+			await openDialog();
+			assert.deepEqual(await users.locator('.ow-label > span').allTextContents(), ['全局']);
+			await users.getByRole('button', { name: '全局' }).click();
+			await all.waitFor();
+			await page.getByRole('group', { name: '代理模式' }).getByRole('button', { name: '智能', exact: true }).click();
+			await group('流媒体').waitFor();
+			await reload('#settings');
+			await openDialog();
+			assert.deepEqual(await users.locator('.ow-label > span').allTextContents(), ['流媒体']);
+			const via = warp.getByRole('combobox', { name: '经由' });
+			assert.equal(await via.inputValue(), '');
+			assert.deepEqual((await via.locator('option').allTextContents()).slice(0, 4), ['自动选择', '流媒体', 'Domestic', 'Proxy']);
+			assert.equal((await via.locator('option').allTextContents()).includes('Auto'), false, 'Auto is there once, as the default');
+			// 检测连接: where traffic through WARP leaves, and how long it takes.
+			const check = warp.getByRole('button', { name: /^检测连接/ });
+			assert.deepEqual(await warp.locator('.ow-field > span:first-child, .ow-switch-row strong, .ow-option strong, .ow-kv .ow-label > span:first-child').allTextContents(),
+				['启用', '经由', '协议', '已注册', '检测连接', '正在使用', '流媒体'], 'in the order of every OpenWeir app');
+			await model('m.controls.holdWarpCheck = true;');
+			await check.click();
+			await check.getByText('正在检测…', { exact: true }).waitFor();
+			await model('m.controls.releaseWarpCheck();');
+			await check.getByText('203.0.113.77', { exact: true }).waitFor();
+			await check.getByText('186 ms', { exact: true }).waitFor();
+			assert.equal(await check.locator('small').textContent(), '新加坡');
+			await shot('exit-warp');
+			await model('m.controls.warpCheckFails = true;');
+			await check.click();
+			await check.getByText('连不上，换一个经由的策略组或协议再试', { exact: true }).waitFor();
+			// 重新注册 replaces the device once the new one is there; refused, the reason stays with a way
+			// to try again, and the device too.
+			await model('m.controls.warpFails = "warp_rate_limited";');
+			await choose(page, warp.getByRole('button', { name: 'WARP 账户的操作' }), '重新注册');
+			const refused = warp.locator('.ow-banner').filter({ hasText: '注册未成功：Cloudflare 限制了注册频率' });
+			await refused.waitFor();
+			await warp.getByText(/设备 4f2c91/).waitFor();
+			await shot('exit-warp-failed');
+			await warp.getByRole('button', { name: '完成' }).click();
+			await openDialog();
+			await refused.waitFor();
+			await model('delete m.controls.warpFails; m.controls.warpDevices = 1;');
+			await refused.getByRole('button', { name: '重试' }).click();
+			await refused.waitFor({ state: 'detached' });
+			await warp.getByText(/设备 9b03de/).waitFor();
+			// A change of protocol that got no answer offers to register again, until one goes through.
+			const protocol = warp.getByRole('combobox', { name: '协议' }), lost = warp.locator('.ow-banner').filter({ hasText: '注册未成功：连不上 Cloudflare' });
+			const chosen = await protocol.inputValue();
+			await model('m.controls.warpFails = "warp_unreachable"; m.controls.warpLost = true;');
+			await protocol.selectOption('wireguard');
+			await lost.waitFor();
+			assert.equal(await protocol.inputValue(), chosen);
+			await model('delete m.controls.warpFails; delete m.controls.warpLost;');
+			await protocol.selectOption('wireguard');
+			await lost.waitFor({ state: 'detached' });
+			await warp.getByText(/设备 9b03de/).waitFor();
+			await page.waitForFunction(() => window.model.saved.policy.exits.warp.protocol === 'wireguard');
+			await protocol.selectOption(chosen);
+			await page.waitForFunction((x) => window.model.saved.policy.exits.warp.protocol === x, chosen);
+			// A group chosen as 经由 is stored, 自动选择 is not.
+			await via.selectOption({ label: 'Domestic' });
+			await page.waitForFunction(() => window.model.saved.policy.exits.warp.via === 'local:Domestic');
+			await via.selectOption({ label: '自动选择' });
+			await page.waitForFunction(() => window.model.saved.policy.exits.warp.via === undefined);
+			await page.emulateMedia({ colorScheme: 'dark' });
+			await shot('exit-warp-dark');
+			await page.emulateMedia({ colorScheme: 'light' });
+			// A group of the list opens where the pages show it.
+			await users.getByRole('button', { name: '流媒体' }).click();
+			await page.getByRole('region', { name: '流媒体' }).first().waitFor();
+			assert.equal(await page.evaluate(() => decodeURIComponent(location.hash)), '#rules/group:local:watch');
+			// Nothing goes through it in direct mode.
+			await model('m.saved.mode = "direct"; m.saved.revision++;');
+			await reload('#settings');
+			await openDialog();
+			await users.getByText('在策略组或全局模式里选 WARP 后显示在这里', { exact: true }).waitFor();
+			await model('m.saved.mode = "smart"; m.saved.revision++;');
+			// Nodes without groups have 默认代理 alone, which the list names while stopped too.
+			await model('m.controls.nodesOnly = true; m.plan = m.saved.policy.plan_id; m.saved.policy.plan_id = "subscription"; m.choices["@default"] = { saved: "exit:warp", state: "saved" }; m.saved.enabled = false; m.saved.revision++;');
+			await reload('#settings');
+			await openDialog();
+			await users.getByRole('button', { name: '默认代理' }).waitFor();
+			await model('delete m.controls.nodesOnly; delete m.choices["@default"]; m.saved.policy.plan_id = m.plan; m.saved.enabled = true; m.saved.revision++;');
+			// Nothing uses it once it is off, and the account and a stopped router say what is missing.
+			await model('m.saved.policy.exits.warp.enabled = false; m.controls.warp = undefined; m.saved.enabled = false; m.saved.revision++;');
+			await reload('#settings');
+			await openDialog();
+			await users.getByText('在策略组或全局模式里选 WARP 后显示在这里', { exact: true }).waitFor();
+			await warp.getByText('还没有注册', { exact: true }).waitFor();
+			assert.equal(await check.isVisible(), false, 'nothing to check before a registration');
+			await model('m.controls.warpFails = "warp_unreachable";');
+			await warp.getByRole('switch', { name: '启用' }).click();
+			await warp.locator('.ow-banner').filter({ hasText: '注册未成功：连不上 Cloudflare' }).waitFor();
+			assert.equal(await warp.getByRole('switch', { name: '启用' }).getAttribute('aria-checked'), 'false');
+			assert.equal(await page.evaluate(() => window.model.saved.policy.exits.warp.enabled), false, 'WARP stays off without a device');
+			await model('delete m.controls.warpFails;');
+			await warp.getByRole('switch', { name: '启用' }).click();
+			await check.getByText('代理运行时才能检测', { exact: true }).waitFor();
+			assert.ok(await check.isDisabled());
+			await warp.getByRole('button', { name: '完成' }).click();
+			await value('已就绪').waitFor();
+			// The subscription's own plan offers its groups under the ids the router knows.
+			await model('m.saved.policy.plan_id = "subscription"; m.saved.revision++;');
+			await reload('#settings');
+			await openDialog();
+			assert.deepEqual(await via.locator('option').evaluateAll((els) => els.map((el) => el.value)), ['', 'group:watch', 'group:domestic']);
+			await warp.getByRole('button', { name: '完成' }).click();
+			await warp.waitFor({ state: 'detached' });
+			// A rule that goes to WARP keeps its name and can go elsewhere; a new one does not offer it.
+			await model('m.saved.policy.plan_id = "daily"; m.saved.policy.plans[0].rules[0].target = "exit:warp"; m.saved.policy.plans[0].groups[1].others = ["@direct", "exit:warp"]; m.saved.revision++;');
+			await reload('#rules/rule:1');
+			const heads = page.locator('.ow-target-group > h3');
+			await heads.first().waitFor();
+			assert.deepEqual(await heads.allTextContents(), ['策略组', '地区', '链式出口']);
+			assert.ok(await page.getByRole('radio', { name: 'WARP 出口', exact: true }).isChecked());
+			await page.getByRole('radio', { name: /^直连/ }).check();
+			await page.waitForFunction(() => window.model.saved.policy.plans[0].rules[0].target === '@direct');
+			await reload('#rules/new');
+			await heads.first().waitFor();
+			assert.deepEqual(await heads.allTextContents(), ['策略组', '地区']);
+			await model('m.saved.policy.plans[0].rules[0].target = "exit:warp"; m.saved.policy.exits.warp.enabled = false; m.saved.revision++;');
+			await reload('#rules/rule:1');
+			assert.ok(await page.getByRole('radio', { name: '不可用 · WARP 出口' }).isChecked());
+			// The group editor offers it no more, and drops one that was ticked.
+			await model('m.saved.policy.exits.warp.enabled = true; m.saved.revision++;');
+			await reload('#rules/group:local:Domestic');
+			await page.getByRole('button', { name: '编辑策略组' }).click();
+			const editor = page.getByRole('dialog', { name: '编辑策略组' });
+			await editor.locator('[data-member="@direct"]').waitFor();
+			assert.equal(await editor.locator('[data-member="exit:warp"]').count(), 0);
+			await editor.getByRole('button', { name: '保存', exact: true }).click();
+			await editor.waitFor({ state: 'detached' });
+			assert.deepEqual(await page.evaluate(() => window.model.saved.policy.plans[0].groups[1].others), ['@direct']);
+			assert.equal(await overflows(page), false);
+			assert.deepEqual(errors, []);
+		} finally { await page.close(); }
+	}
 }
 // A core that reports its networks: each row and dialog follows it, as on the other clients. Online
 // shows the address and the devices, a ZeroTier node waiting for approval its ID to copy, a Tailscale
@@ -2729,7 +2986,9 @@ async function checkBackup(browser, base) {
 		// A backup merges: what the router lacks is added, the newer change wins.
 		backup.subscriptions.push({ id: 'src-old', kind: 'external', name: '新订阅', url: 'https://sub.example.org/new' });
 		// One from before the networks and exits were the router's own keeps them in its plan.
-		backup.policy.plans = [{ id: 'plan-b', name: '备份方案', mesh: [{ id: 'mold', name: '办公室', kind: 'zerotier', network: '8056c2e21c000001' }], exits: { warp: { enabled: true } } }];
+		backup.policy.plan_id = 'plan-b';
+		backup.policy.plans = [{ id: 'plan-b', name: '备份方案', groups: [{ id: 'local:front', name: '前置', kind: 'selector', all: true, members: [] }], mesh: [{ id: 'mold', name: '办公室', kind: 'zerotier', network: '8056c2e21c000001' }], exits: { warp: { enabled: true, via: 'local:front' } } }];
+		delete backup.policy.defaults;
 		// A backup from before 订阅自动更新 was one switch: off, as each subscription's own was.
 		delete backup.settings.auto_update;
 		for (const x of backup.subscriptions) x.manual = true;
@@ -2752,7 +3011,15 @@ async function checkBackup(browser, base) {
 		assert.ok((merged.plans || []).some((x) => x.id === 'plan-b'), 'a plan the router lacked is added');
 		assert.deepEqual([merged.mesh?.map((m) => m.id), merged.exits?.warp?.enabled, merged.plans.some((x) => 'mesh' in x || 'exits' in x)], [['mold'], true, false],
 			'its networks and exits join the router\'s own');
+		assert.deepEqual([merged.exits.warp.via, merged.defaults], [undefined, 1], 'an older release\'s WARP moves to the default 经由');
 		assert.equal((await page.evaluate(() => window.model.rpc('network_preferences'))).auto_update, false, 'an older backup keeps its subscriptions still');
+		// On 订阅自带, 经由 was saved with the first group of its copy.
+		backup.policy.plan_id = 'subscription';
+		const [third] = await Promise.all([page.waitForEvent('filechooser'), restoreRow.getByRole('button', { name: '恢复…' }).click()]);
+		await third.setFiles({ name: 'openweir-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+		await restoring.getByRole('button', { name: '恢复', exact: true }).click();
+		await restoring.waitFor({ state: 'detached' });
+		assert.equal(await page.evaluate(() => window.model.saved.policy.exits.warp.via), undefined);
 		assert.deepEqual(errors, []);
 	} finally { await page.close(); }
 }
@@ -3573,6 +3840,8 @@ try {
 	await checkPlans(browser, base);
 	await checkNetworks(browser, base);
 	await checkNetworkStates(browser, base);
+	await checkWARP(browser, base);
+	console.log('390 and 1280 WARP last in the manual groups and in global mode, greyed with the reason where it connects through, chosen, kept while off, its dialog with who uses it, a check and a failed registration, and the rules that go to it passed');
 	await checkCombine(browser, base);
 	await checkUnreadableList(browser, base);
 	await checkReadOnly(browser, base);

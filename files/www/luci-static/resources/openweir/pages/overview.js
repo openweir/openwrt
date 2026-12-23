@@ -3,7 +3,7 @@ import { exitPlace, places, region, regionOf } from '../regions.js';
 import { clear, dragged, framing, inView, placeTags, projector, worldMap } from '../map.js';
 import { installLatest, kernelSummary, watchKernel } from './versions.js';
 import { onboarding } from './sources.js';
-import { groupPanel, emptyPanel, router } from './proxy.js';
+import { WARP, groupPanel, emptyPanel, router } from './proxy.js';
 import { focusKeys } from './settings.js';
 import { firewallDetails, conflictRow, storageRow } from './environment.js';
 import { t } from '../i18n.js';
@@ -90,10 +90,12 @@ export async function overview(ui) {
 	const byId = new Map([...cat.nodes, ...cat.groups].map((x) => [x.id, x]));
 	const entry = intent.mode === 'global' ? '@global' : intent.mode === 'smart' ? cat.groups.find((g) => !g.hidden)?.id : '';
 	const entryName = entry === '@global' ? t('全局') : entry ? ui.name(entry) : '';
+	const tail = () => (entry && router(cat, net, running)(entry).at(-1)) || '';
 	function exitNode() {
-		const end = entry ? router(cat, net, running)(entry).at(-1) : '';
-		return end?.startsWith('node:') ? end : '';
+		const id = tail();
+		return id.startsWith('node:') || id === WARP ? id : '';
 	}
+	const nameOf = (id) => (id === WARP ? ui.name(id) : byId.get(id)?.name);
 	let nodeId = exitNode();
 	let preparing = false;
 	let look = powerLook(ui.status);
@@ -159,18 +161,18 @@ export async function overview(ui) {
 	let traffic = null;
 	const ip = (via) => (exit?.via === via && exit.ip) || '—';
 	function lines(now) {
-		const node = byId.get(nodeId);
+		const exitName = nameOf(nodeId);
 		const words = running && ui.status.running_since ? uptime(now - ui.status.running_since) : '';
 		switch (state()) {
 			case 'running': {
 				const rates = traffic?.available ? '↓ ' + bytes(traffic.down_bytes_per_second) + '/s ↑ ' + bytes(traffic.up_bytes_per_second) + '/s' : '';
 				const said = dotted(words, rates).join('');
-				return [dotted(node?.name || entryName, t('出口 IP {ip}', { ip: ip('proxy') })), said, said];
+				return [dotted(exitName || entryName, t('出口 IP {ip}', { ip: ip('proxy') })), said, said];
 			}
 			case 'connecting':
 				return [phase === 'starting' && confirmEnd
 					? t('已接管流量，确认中 {n} 秒', { n: Math.max(1, Math.ceil((confirmEnd - now) / 1000)) })
-					: dotted(t('正在启动代理服务'), node?.name)];
+					: dotted(t('正在启动代理服务'), exitName)];
 			case 'off':
 				return [dotted(t('本机 IP {ip}', { ip: ip('direct') }), exit?.via === 'direct' && (exit.city || region(exit.country)?.name), t('全屋流量直连'))];
 			case 'empty':
@@ -314,7 +316,7 @@ export async function overview(ui) {
 		const list = [];
 		for (const head of heads) {
 			const chain = follow(head), end = chain.at(-1);
-			const place = end?.startsWith('node:') ? spotOf(end) : null;
+			const place = end?.startsWith('node:') || end === WARP ? spotOf(end) : null;
 			if (place?.lon == null) continue;
 			let out = list.find((x) => x.place.code === place.code);
 			if (!out) list.push((out = { place, node: end, viaRegion: false }));
@@ -329,11 +331,10 @@ export async function overview(ui) {
 		return all.length ? all : place ? [{ place, node: '', viaRegion: false }] : [];
 	}
 	function words(out) {
-		const node = byId.get(out.node);
-		const sample = node ? net.speeds[node.id] : null;
+		const name = nameOf(out.node), sample = net.speeds[out.node];
 		const ms = sample?.latency?.delay_ms;
 		const delay = ms != null ? ms + ' ms' : sample?.error && sample.error !== 'not_applicable' ? t('超时') : '';
-		return { name: out.viaRegion || !node ? out.place.name : nodeLabel(node.name), delay, tone: delay && latencyTone(sample) };
+		return { name: out.viaRegion || !name ? out.place.name : nodeLabel(name), delay, tone: delay && latencyTone(sample) };
 	}
 	function cards() {
 		const frame = map.getBoundingClientRect();

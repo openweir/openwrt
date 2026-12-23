@@ -86,7 +86,7 @@ func TestDefaultPlanRoutesByTheTemplate(t *testing.T) {
 	if !slices.Equal(proxy[:4], []string{autoGroup, "region:HK", "region:JP", "DIRECT"}) || len(proxy) != 7 {
 		t.Fatal("Proxy offers", proxy)
 	}
-	if groups[groupID("Disney Plus")] == nil || groups[autoGroup]["type"] != "url-test" || groups[autoGroup]["tolerance"] != 0 {
+	if groups[groupID("Disney Plus")] == nil || groups[autoGroup]["type"] != "url-test" || groups[autoGroup]["tolerance"] != 50 {
 		t.Fatal(groups[autoGroup])
 	}
 	rules := toStrings(c["rules"])

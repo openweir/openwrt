@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -182,16 +183,32 @@ func Switch(ctx context.Context, client *http.Client, a Account, protocol string
 		"tunnel_type": key.tunnel,
 	})
 	if err != nil {
-		return Account{}, err
+		var answer *Error
+		if errors.As(err, &answer) && answer.refused {
+			return Account{}, err
+		}
+		return Account{}, undecided{err}
 	}
 	if d.ID == "" {
 		d.ID = a.ID
 	}
 	if d.ID != a.ID {
-		return Account{}, failure(ErrWarpBadResponse, "another device id")
+		return Account{}, undecided{failure(ErrWarpBadResponse, "another device id")}
 	}
-	return warpFinish(ctx, client, d, a.Token, key, a.RegisteredAt)
+	switched, err := warpFinish(ctx, client, d, a.Token, key, a.RegisteredAt)
+	if err != nil {
+		return Account{}, undecided{err}
+	}
+	return switched, nil
 }
+
+// undecided is why a Switch failed when the service may have taken the new key all the same.
+type undecided struct{ error }
+
+func (u undecided) Unwrap() error { return u.error }
+
+// Undecided reports a failed Switch after which the service may hold another key than the account.
+func Undecided(err error) bool { return errors.As(err, new(undecided)) }
 
 func warpFinish(ctx context.Context, client *http.Client, d *warpDevice, token string, key *warpKey, registered time.Time) (Account, error) {
 	if !d.WarpEnabled {
@@ -365,13 +382,15 @@ func warpCall(parent context.Context, client *http.Client, method, url, token st
 		return nil, failure(ErrWarpUnreachable, err.Error())
 	}
 	detail := fmt.Sprintf("%d %s", response.StatusCode, quote(text))
-	switch status := response.StatusCode; {
-	case status == http.StatusTooManyRequests || bytes.Contains(text, []byte("error code: 1015")):
-		return nil, failure(ErrWarpRateLimited, detail)
-	case token != "" && (status == http.StatusUnauthorized || status == http.StatusNotFound):
-		return nil, failure(ErrWarpAccount, detail)
-	case status < 200 || status > 299:
-		return nil, failure(ErrWarpRegistration, detail)
+	if status := response.StatusCode; status < 200 || status > 299 {
+		code := ErrWarpRegistration
+		switch {
+		case status == http.StatusTooManyRequests || bytes.Contains(text, []byte("error code: 1015")):
+			code = ErrWarpRateLimited
+		case token != "" && (status == http.StatusUnauthorized || status == http.StatusNotFound):
+			code = ErrWarpAccount
+		}
+		return nil, &Error{Code: code, Detail: detail, refused: status < 500}
 	}
 	var d warpDevice
 	if err := json.Unmarshal(text, &d); err != nil {

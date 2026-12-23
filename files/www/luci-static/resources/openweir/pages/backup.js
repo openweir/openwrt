@@ -5,7 +5,7 @@ import { write, sourceURL, importSource, importLater, ids } from './sources.js';
 const FORMAT = 'openweir-backup';
 const VERSION = 1;
 const settingKeys = ['dns', 'dns_domestic', 'dns_foreign', 'region_bypass', 'fail_open', 'sort_by_latency', 'auto_update', 'update_hours', 'enabled'];
-const policyKeys = ['default_direct', 'auto_failover', 'record_connections', 'devices', 'exits', 'mesh', 'plan_id', 'plans', 'layout', 'override', 'overrides'];
+const policyKeys = ['default_direct', 'auto_failover', 'record_connections', 'devices', 'exits', 'mesh', 'plan_id', 'plans', 'layout', 'defaults', 'override', 'overrides'];
 const legacyKeys = ['routing', 'plan_name', 'rules', 'groups', 'hidden_regions'];
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
 const legacy = (p) => !(p?.layout >= 2);
@@ -231,6 +231,14 @@ function mergePolicy(now, theirs, newer) {
 	const exits = { ...(now.exits || {}) };
 	for (const [k, x] of Object.entries(theirs.exits || {})) if (x && (!exits[k] || newer)) exits[k] = x;
 	if (Object.keys(exits).length) out.exits = exits;
+	// An older release's WARP goes through the router's one-time move to the default 经由. The router
+	// knows only its own plan in use: the first group of the backup's is what 经由 was saved with there,
+	// which a copy of 订阅自带 shares with it.
+	if (exits.warp && exits.warp === theirs.exits?.warp && !theirs.defaults) {
+		const inUse = (theirs.plans || []).filter((x) => x.id === theirs.plan_id || theirs.plan_id === 'subscription');
+		if (exits.warp.via && inUse.some((x) => x.groups?.[0]?.id === exits.warp.via)) exits.warp = { ...exits.warp, via: undefined };
+		delete out.defaults;
+	}
 	if (theirs.override && (!now.override || newer)) out.override = theirs.override;
 	const overrides = { ...(now.overrides || {}) };
 	for (const [k, v] of Object.entries(theirs.overrides || {})) if (!overrides[k] || newer) overrides[k] = v;

@@ -396,12 +396,14 @@ func (m *Manager) publish(ctx context.Context, i Intent, actual map[string]strin
 					// A group the subscription no longer has: its selection reset.
 					continue
 				}
+				// WARP chosen in a group it has left stays saved, for when it is back; so does a
+				// choice in a group left without a member of its own.
 				r := GroupResult{Saved: node, State: "saved", Revision: i.Revision}
 				if ok {
 					r.Applied = seen
 					if seen == node {
 						r.State = "applied"
-					} else {
+					} else if node != WARP && seen != noMember {
 						r.State = "pending"
 						r.Error = "core returned another member"
 						pending = true

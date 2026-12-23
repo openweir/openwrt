@@ -270,6 +270,9 @@ export const knownNames = {
 	'@direct': t('直连'),
 	'@reject': t('拦截'),
 	'@default': t('默认代理'),
+	'exit:warp': t('WARP 出口'),
+	'exit:vpngate': t('VPN Gate 出口'),
+	'local:Auto': t('自动选择'),
 };
 export const mainlandSets = {
 	'openweir-dns-cn': { label: t('大陆域名'), tag: '@openweir-geosite-cn' },
@@ -347,6 +350,7 @@ const diagnosticText = {
     kernel_bootstrap_queue_failed: t('首次内核准备未能加入任务队列'),
     rule_provider_cleanup_failed: t('清理未使用的规则集失败'),
     auto_update_settle_failed: t('未能沿用原来的订阅自动更新设置，请到设置里确认'),
+    defaults_settle_failed: t('未能整理原来保存的默认设置，下次启动时再试'),
     confirmation_required: t('订阅有变更待确认，请到订阅页查看并确认'),
     update_blocked: t('订阅的新版本无法使用，可到订阅页查看原因'),
     initial_subscription_select_failed: t('无法选择初始订阅'),
@@ -519,6 +523,7 @@ const taskText = {
     providers: t('读取服务商列表'),
     'repair/restart': t('重启代理'),
     'exits/warp': t('注册 WARP'),
+    'exits/warp_check': t('检测 WARP 连接'),
     'exits/vpngate': t('读取 VPN Gate 列表'),
     'routing/check': t('检查分流模板更新'),
 };
@@ -667,6 +672,8 @@ const errorText = {
     'warp_registration_failed': t('Cloudflare 拒绝了注册'),
     'warp_bad_response': t('Cloudflare 的回答无法识别'),
     'warp_not_enabled': t('Cloudflare 没有为这台设备开启 WARP'),
+    'warp_check_failed': t('连不上，换一个经由的策略组或协议再试'),
+    'warp_no_node': t('WARP 经由的策略组里没有可用节点'),
     'vpngate_unreachable': t('连不上 VPN Gate，请检查经由的节点'),
     'vpngate_list_invalid': t('VPN Gate 返回的不是服务器列表'),
     'mesh_kind_unknown': t('不支持这种组网类型'),

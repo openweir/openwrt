@@ -1,7 +1,8 @@
-import { h, fill, field, select, icon, regionFlag } from '../dom.js';
+import { h, fill, field, select, icon, regionFlag, latencyTone, diagnosticMessage } from '../dom.js';
 import { region } from '../regions.js';
 import { t, tc } from '../i18n.js';
-import { loadView, newID } from './plans.js';
+import { SUBSCRIPTION, loadView, newID } from './plans.js';
+import { AUTO, WARP, router } from './proxy.js';
 
 // 设置 › 组网 and 链式出口: the router's networks and exits, shared by every plan. A row for each kind
 // of network and for each exit, its state on the right, opens its settings.
@@ -54,8 +55,10 @@ export function exitRows(ui, exits) {
 // has is kept; where the plan in use lacks it, the router goes through Proxy.
 async function ways(u) {
 	const v = await loadView(u).catch(() => null);
-	const list = v ? [...(v.plan.groups || []).map((g) => [g.id, g.name]), ...(v.groups || []).filter((g) => g.id.startsWith('region:')).map((g) => [g.id, v.name(g.id)])] : [];
-	return { list, name: (id) => list.find(([x]) => x === id)?.[1] || v?.name(id) || id, with: (id) => (id && !list.some(([x]) => x === id) ? [...list, [id, v?.name(id) || id]] : list) };
+	// The subscription's own plan is read as a copy: the router knows its groups by the subscription's ids.
+	const groups = v?.id === SUBSCRIPTION ? v.groups.filter((g) => !g.hidden && !g.id.startsWith('region:')) : v?.plan.groups || [];
+	const list = [...groups.map((g) => [g.id, g.name]), ...(v?.groups || []).filter((g) => g.id.startsWith('region:')).map((g) => [g.id, v.name(g.id)])];
+	return { view: v, list, name: (id) => list.find(([x]) => x === id)?.[1] || v?.name(id) || id, with: (id) => (id && !list.some(([x]) => x === id) ? [...list, [id, v?.name(id) || id]] : list) };
 }
 function toggle(u, on, flip) {
 	const b = u.button('', async () => {
@@ -86,44 +89,130 @@ function settingsDialog(u, title, body, options) {
 	return d;
 }
 
+// The groups whose traffic leaves through WARP now, straight or through another group: 全局 alone in
+// global mode.
+async function warpUsers(u, v) {
+	if (!v?.warp?.ready || u.status.intent?.mode === 'direct') return [];
+	const running = u.status.phase === 'running';
+	const [picks, live] = await Promise.all([u.rpc('groups').catch(() => ({})), running ? u.rpc('live_groups').catch(() => ({})) : {}]);
+	const nodes = Object.keys(v.nodes || {}).map((id) => ({ id }));
+	const groups = v.groups.length ? v.groups : [{ id: '@default', kind: 'selector', members: [...nodes.map((n) => n.id), WARP] }];
+	const cat = { groups, nodes, warp: v.warp, auto: v.global_auto };
+	const chain = router(cat, { picks, live: new Map((live.items || []).map((g) => [g.tag, g.selected])) }, running);
+	const heads = u.status.intent?.mode === 'global' ? ['@global'] : groups.filter((g) => !g.hidden).map((g) => g.id);
+	return heads.filter((id) => chain(id).at(-1) === WARP);
+}
+function openGroup(u, id) {
+	u.memory.plan = undefined;
+	return id.startsWith('local:') ? u.go('rules', 'group:' + id) : u.go('overview', id === '@global' ? '' : id);
+}
 export async function warpDialog(u) {
 	const [exits, via] = await Promise.all([u.rpc('exits').catch(() => ({})), ways(u)]);
+	const running = u.status.phase === 'running';
 	const warp = { ...(u.status.intent?.policy?.exits?.warp || {}) };
 	const save = async (change) => {
 		await saveExit(u, 'warp', change);
 		Object.assign(warp, change);
 		d.changed = true;
+		await look();
 	};
 	const on = toggle(u, warp.enabled, async (next) => {
-		if (next && !exits.warp?.registered) await register();
-		await save({ enabled: next, via: warp.via || via.list[0]?.[0], protocol: warp.protocol || 'masque' });
+		if (next && !exits.warp?.registered && !(await register())) return false;
+		await save({ enabled: next, protocol: warp.protocol || 'masque' });
 	});
-	const viaPick = select(t('经由'), via.with(warp.via), warp.via || via.list[0]?.[0] || '', (x) => save({ via: x }));
+	const viaPick = select(t('经由'), [['', t('自动选择')], ...via.with(warp.via).filter(([id]) => id !== AUTO)], warp.via === AUTO ? '' : warp.via, (x) => save({ via: x || undefined }));
+	const viaField = field(t('经由'), viaPick), viaError = h('small', { class: 'ow-field-error', role: 'status', hidden: true });
+	viaField.append(viaError);
 	const protoPick = select(t('协议'), protocols, warp.protocol || 'masque', async (x) => {
-		if (exits.warp?.registered) await u.run('exit_write', { action: 'warp_register', args: { protocol: x } });
-		await save({ protocol: x });
+		try {
+			if (exits.warp?.registered) {
+				const r = await u.run('exit_write', { action: 'warp_register', args: { protocol: x } });
+				exits.warp = r?.warp || exits.warp;
+				drawAccount();
+			}
+			await save({ protocol: x });
+		} catch (e) {
+			protoPick.value = warp.protocol || 'masque';
+			if (e.name === 'AbortError') return;
+			u.report(protoPick, e);
+			exits.warp = (await u.rpc('exits').catch(() => null))?.warp || exits.warp;
+			drawAccount();
+		}
 	});
-	const account = h('div');
-	const register = async () => {
-		const r = await u.run('exit_write', { action: 'warp_register', args: { protocol: protoPick.value } });
-		exits.warp = r?.warp || exits.warp;
+	const account = h('div', { class: 'ow-stack' });
+	const register = async (again) => {
+		try {
+			const r = await u.run('exit_write', { action: 'warp_register', args: { protocol: protoPick.value, again } });
+			exits.warp = r?.warp || exits.warp;
+		} catch (e) {
+			const now = e.name === 'AbortError' ? null : await u.rpc('exits').catch(() => null);
+			if (!now?.warp?.failure) throw e;
+			exits.warp = now.warp;
+			drawAccount();
+			return false;
+		}
 		d.changed = true;
+		u.memory.warp = exits.warp?.registered_at;
 		drawAccount();
+		return true;
 	};
 	function drawAccount() {
-		const a = exits.warp;
-		const again = u.menu(t('WARP 账户的操作'), [[t('重新注册'), register]]);
-		account.replaceChildren(a?.registered
+		const a = exits.warp, focused = account.contains(document.activeElement);
+		const again = u.menu(t('WARP 账户的操作'), [[t('重新注册'), () => register(true)]]);
+		fill(account, a?.registered
 			? h('div', { class: 'ow-option' }, h('span', {}, h('strong', {}, t('已注册')), h('small', {}, [a.registered_at && t('{date} 注册', { date: String(a.registered_at).slice(5, 10) }), a.short_id && t('设备 {id}', { id: a.short_id })].filter(Boolean).join(' · '))), again)
-			: h('div', { class: 'ow-option' }, h('span', {}, h('strong', {}, t('还没有注册'))), u.button(t('注册'), register, 'ow-sm')));
+			: h('div', { class: 'ow-option' }, h('span', {}, h('strong', {}, t('还没有注册'))), u.button(t('注册'), () => register(), 'ow-sm')),
+		a?.failure && h('div', { class: 'ow-banner ow-sm', 'data-tone': 'error', role: 'alert' },
+			h('span', { class: 'ow-banner-text' }, t('注册未成功：{reason}', { reason: diagnosticMessage(a.failure.error) })), u.button(t('重试'), () => register(true), 'ow-sm')));
+		if (focused) (account.querySelector('.ow-banner button') || account.querySelector('button')).focus();
 	}
 	drawAccount();
+	const users = h('div', { class: 'ow-list ow-kv-list ow-server-list ow-user-list' });
+	let shown;
+	const drawUsers = (v, ids) => {
+		if (shown === (shown = ids.join('\n'))) return;
+		const name = (id) => (id.startsWith('@') ? u.name(id) : v.name(id));
+		fill(users, ...(ids.length ? ids.map((id) => row(u, name(id), '', '', 'warp-user:' + id, () => openGroup(u, id))) : [h('p', { class: 'ow-muted' }, t('在策略组或全局模式里选 WARP 后显示在这里'))]));
+	};
+	const place = h('small', { role: 'status' }), result = h('span', { class: 'ow-kv-value' });
+	const check = u.button('', async () => {
+		result.replaceChildren();
+		place.className = '';
+		place.textContent = t('正在检测…');
+		try {
+			const r = await u.run('exit_write', { action: 'warp_check', args: {} });
+			const country = region(r.country)?.name || r.country;
+			place.textContent = [country, r.city !== country && r.city].filter(Boolean).join(' · ');
+			fill(result, h('span', { class: 'ow-mono' }, r.ip), r.delay_ms && h('span', { class: 'ow-latency', 'data-tone': latencyTone({ latency: r }) }, r.delay_ms + ' ms'));
+		} catch (e) {
+			if (e.name === 'AbortError') throw e;
+			place.className = 'ow-field-error';
+			place.textContent = diagnosticMessage(e.message);
+		}
+	}, 'ow-kv ow-kv-link');
+	check.append(h('span', { class: 'ow-label' }, h('span', {}, t('检测连接')), place), result, icon('refresh', 14, 2));
+	check.disabled = !running;
+	if (!running) place.textContent = t('代理运行时才能检测');
+	const checks = h('div', { class: 'ow-list ow-kv-list ow-server-list' }, check);
+	async function look(v) {
+		v ||= await loadView(u).catch(() => null);
+		const ids = await warpUsers(u, v);
+		drawUsers(v, ids);
+		viaError.textContent = v?.warp?.error ? diagnosticMessage(v.warp.error) : '';
+		viaError.hidden = !viaError.textContent;
+		checks.hidden = !warp.enabled || !exits.warp?.registered;
+	}
+	await look(via.view);
 	const d = settingsDialog(u, 'WARP', h('div', { class: 'ow-stack' },
 		switchRow(on),
-		field(t('经由'), viaPick),
+		viaField,
 		field(t('协议'), protoPick),
 		account,
+		checks,
+		h('div', { class: 'ow-field' }, h('span', {}, t('正在使用')), users),
 		u.foot(u.button(t('完成'), () => d.close(), 'ow-primary'))));
+	const watch = setInterval(() => document.hidden || look(), 5000);
+	d.addEventListener('close', () => clearInterval(watch), { once: true });
 }
 
 export async function vpnGateDialog(u) {

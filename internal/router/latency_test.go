@@ -12,7 +12,7 @@ func TestLatencySettings(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	l := ReadLatency(t.Context())
-	if l != (LatencySettings{"connect", 600, 3, 0, "http://www.gstatic.com/generate_204"}) || l.Validate() != nil {
+	if l != (LatencySettings{"connect", 600, 3, 50, "http://www.gstatic.com/generate_204"}) || l.Validate() != nil {
 		t.Fatal(l)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "uci"), []byte("#!/bin/sh\ncase $3 in *.latency_method) echo url;; *.latency_timeout) echo 7;; esac\n"), 0755); err != nil {
