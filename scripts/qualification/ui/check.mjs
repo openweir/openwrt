@@ -614,7 +614,7 @@ async function checkEnglish(browser, base) {
 		const errors = [];
 		page.on('pageerror', (e) => errors.push(e.message));
 		try {
-			for (const route of ['overview', 'rules', 'rules/groups', 'connections', 'logs', 'subscriptions', 'subscriptions/account:p0', 'devices', 'settings']) {
+			for (const route of ['overview', 'rules', 'rules/groups', 'connections', 'logs', 'subscriptions', 'subscriptions/account:p0', 'devices', 'settings', 'privacy']) {
 				await page.goto(base + '/?lang=en#' + route);
 				await page.locator('.ow-main[aria-busy=false]').waitFor();
 				// A provider's mark without its logo is the first letter of its name.
@@ -1117,7 +1117,7 @@ async function checkRealStates(browser, base) {
 		for (const state of ['noplan', 'external', 'noaccount', 'stopped']) {
 			const page = await browser.newPage({ viewport: { width, height } });
 			await page.goto(base + '/?light&theme=bootstrap&state=' + state + '#overview');
-			for (const hash of ['overview', 'rules', 'rules/groups', 'connections', 'logs', 'subscriptions', 'subscriptions/account:p0', 'devices', 'settings']) {
+			for (const hash of ['overview', 'rules', 'rules/groups', 'connections', 'logs', 'subscriptions', 'subscriptions/account:p0', 'devices', 'settings', 'privacy']) {
 				await page.evaluate((h) => (location.hash = h), hash);
 				await page.locator('.ow-main[aria-busy=false]').waitFor();
 				await page.waitForTimeout(250);
@@ -1153,6 +1153,34 @@ async function checkInPlace(browser, base) {
 		await node.click();
 		await phone.waitForTimeout(3500);
 		assert.ok(Math.abs(await phone.evaluate(() => scrollY) - at) < 40, 'a node picked keeps the phone where it was');
+		// VPN 与隐私 opens at its top from low on 设置, which the rail keeps as the page in use.
+		await go(phone, '设置');
+		const inspect = phone.locator('.ow-kv').filter({ hasText: 'VPN 与隐私' }).getByRole('button', { name: '查看', exact: true });
+		await inspect.scrollIntoViewIfNeeded();
+		assert.ok(await phone.evaluate(() => scrollY) > 300, '设置 scrolled down to VPN 与隐私');
+		await inspect.click();
+		await phone.getByRole('heading', { level: 1, name: 'VPN 与隐私', exact: true }).waitFor();
+		await phone.locator('.ow-main[aria-busy=false]').waitFor();
+		assert.equal(await phone.evaluate(() => scrollY), 0, 'another page opens at its top');
+		assert.equal(await rail(phone).getByRole('link', { name: '设置', exact: true }).getAttribute('aria-current'), 'page', '设置 stays the page in use on VPN 与隐私');
+		// Its switch shows what 设置 saved, saves too, and keeps the phone where it was.
+		const recording = phone.getByRole('switch', { name: '记录连接' });
+		assert.equal(await recording.getAttribute('aria-checked'), 'false', 'VPN 与隐私 shows the switch as 设置 left it');
+		await recording.scrollIntoViewIfNeeded();
+		const low = await phone.evaluate(() => scrollY);
+		assert.ok(low > 300, 'VPN 与隐私 scrolled down to its switch');
+		for (const on of [true, false]) {
+			const text = await phone.locator('.ow-settings').elementHandle();
+			await recording.click();
+			await phone.waitForFunction((el) => !el.isConnected, text);
+			await phone.waitForTimeout(200);
+			assert.equal(await recording.getAttribute('aria-checked'), String(on));
+			assert.equal(await phone.evaluate(() => window.model.saved.policy.record_connections), on, 'the switch on VPN 与隐私 saves');
+			assert.ok(Math.abs(await phone.evaluate(() => scrollY) - low) < 40, 'the switch keeps the phone where it was');
+		}
+		await phone.locator('.ow-back-link').click();
+		await phone.getByRole('heading', { level: 1, name: '设置', exact: true }).waitFor();
+		assert.equal(await phone.evaluate(() => location.hash), '#settings', 'VPN 与隐私 goes back to 设置');
 	} finally { await phone.close(); }
 	const viewport = { width: 1280, height: 900 };
 	const page = await browser.newPage({ viewport, colorScheme: 'light' });
@@ -3832,7 +3860,7 @@ try {
 	await checkSteadiness(browser, base);
 	console.log('1280×900 the map drawn once, whole regions without sort or group menus, menus that go with their rows, quick changes kept, refused choices put back, filters kept and the DNS order passed');
 	await checkInPlace(browser, base);
-	console.log('390 and 1280 scroll and focus kept through redraws, node picks and device traffic in place, current revisions, dialog errors, ages, menus and steps by keyboard passed');
+	console.log('390 and 1280 scroll and focus kept through redraws, node picks and device traffic in place, VPN 与隐私 opened at its top with a switch that saves, current revisions, dialog errors, ages, menus and steps by keyboard passed');
 	await checkRegions(browser, base);
 	await checkAccounts(browser, base);
 	await checkSubscriptions(browser, base);

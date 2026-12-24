@@ -8,6 +8,7 @@ import { rules } from './pages/rules.js';
 import { devices } from './pages/devices.js';
 import { records } from './pages/records.js';
 import { settings } from './pages/settings.js';
+import { privacy } from './pages/privacy.js';
 
 const views = {
 	overview: [t('首页'), overview, 'shield'],
@@ -17,9 +18,10 @@ const views = {
 	connections: [t('活动'), records, 'pulse'],
 	logs: [t('活动'), records, 'pulse'],
 	settings: [t('设置'), settings, 'gear'],
+	privacy: [t('VPN 与隐私'), privacy, 'gear'],
 };
 const railPages = ['overview', 'rules', 'connections', 'subscriptions', 'devices', 'settings'];
-const activity = new Set(['connections', 'logs']);
+const under = { logs: 'connections', privacy: 'settings' };
 const aliases = {
 	home: 'overview',
 	proxy: 'overview',
@@ -617,13 +619,13 @@ export function mount(root, invoke) {
 		const controller = new AbortController();
 		scope = controller;
 		const { page, detail } = route();
+		const tab = under[page] || page;
 		paintScheme();
 		for (const a of items.querySelectorAll('a')) {
-			const here = a.dataset.page === page || (a.dataset.page === 'connections' && activity.has(page));
-			if (here) a.setAttribute('aria-current', 'page');
+			if (a.dataset.page === tab) a.setAttribute('aria-current', 'page');
 			else a.removeAttribute('aria-current');
 		}
-		if (activity.has(page)) items.querySelector('a[data-page="connections"]').href = '#' + page;
+		if (tab === 'connections') items.querySelector('a[data-page="connections"]').href = '#' + page;
 		const pill = items.querySelector('a[aria-current]');
 		if (pill && drawn !== page && items.scrollWidth > items.clientWidth) {
 			const r = pill.getBoundingClientRect(), row = items.getBoundingClientRect();
@@ -643,7 +645,7 @@ export function mount(root, invoke) {
 			const [status, sourceList] = await Promise.all([
 				rpc('status'),
 				rpc('subscription_read', { action: 'list', args: {} }).catch((e) => {
-					if (!activity.has(page) && page !== 'settings') throw e;
+					if (tab !== 'connections' && tab !== 'settings') throw e;
 					return { failed: e };
 				}),
 			]);
@@ -778,6 +780,7 @@ export function mount(root, invoke) {
 			retell();
 			pane.classList.toggle('ow-flush', page === 'overview');
 			main.replaceChildren(content);
+			if (drawn && moving) for (let el = pane; el; el = el.parentElement) el.scrollTop = 0;
 			drawn = page;
 			drawnDetail = detail;
 			refocus(content, focusKey);

@@ -23,6 +23,15 @@ const onward = (ui, text, fn) => {
 	b.append(icon('right', 12, 2.4));
 	return b;
 };
+async function savePolicy(ui, changes) {
+	await ui.savePolicy((now) => ({ ...now, ...changes }));
+	await ui.refresh();
+}
+export function recordingRow(ui) {
+	const row = kv(t('记录连接'), null,
+		toggle(ui, t('记录连接'), ui.status.intent.policy?.record_connections !== false, (v) => savePolicy(ui, { record_connections: v })));
+	return [row, ui.feedback(row)];
+}
 export async function settings(ui) {
 	const intent = ui.status.intent,
 		running = ui.status.phase === 'running';
@@ -40,10 +49,6 @@ export async function settings(ui) {
 		await ui.run('save_network', { args: changes });
 		await ui.refresh();
 	};
-	const savePolicy = async (changes) => {
-		await ui.savePolicy((now) => ({ ...now, ...changes }));
-		await ui.refresh();
-	};
 	const lined = (row, key) => [row, ui.feedback(row, key)];
 	const group = (title, ...rows) => h('section', { class: 'ow-set-group', 'aria-label': title }, h('h2', {}, title), h('div', { class: 'ow-list' }, ...rows.flat()));
 	const regionRow = kv(t('区域绕过'), t('全局模式下不生效'),
@@ -51,7 +56,7 @@ export async function settings(ui) {
 			prefs.region_bypass || 'off', (v) => saveP({ region_bypass: v }), { size: 'sm' }), 'region'));
 	const proxyGroup = group(t('代理'),
 		lined(kv(t('新设备默认'), null, focusKeys(segment(ui, t('新设备默认'), [['proxy', t('代理')], ['direct', t('直连')]],
-			policy.default_direct ? 'direct' : 'proxy', (v) => savePolicy({ default_direct: v === 'direct' }), { size: 'sm' }), 'default'))),
+			policy.default_direct ? 'direct' : 'proxy', (v) => savePolicy(ui, { default_direct: v === 'direct' }), { size: 'sm' }), 'default'))),
 		lined(regionRow),
 		lined(kv(t('开机启动'), null, toggle(ui, t('开机启动'), prefs.enabled, (v) => saveP({ enabled: v })))),
 	);
@@ -71,11 +76,11 @@ export async function settings(ui) {
 	const faultGroup = group(t('故障与恢复'),
 		lined(kv(failOpenLabel, failOpen ? null : h('small', { id: 'ow-fail-open-help' }, t('内核故障时代理流量中断')), fallback)),
 		lined(kv(t('节点失联时自动切换'), null,
-			toggle(ui, t('节点失联时自动切换'), policy.auto_failover !== false, (v) => savePolicy({ auto_failover: v })))),
-		lined(kv(t('记录连接'), null,
-			toggle(ui, t('记录连接'), policy.record_connections !== false, (v) => savePolicy({ record_connections: v })))),
+			toggle(ui, t('节点失联时自动切换'), policy.auto_failover !== false, (v) => savePolicy(ui, { auto_failover: v })))),
+		recordingRow(ui),
 		kv(t('日志'), null, onward(ui, t('查看日志'), () => ui.go('logs'))),
 		lined(kv(t('诊断信息'), null, exporter), 'diagnostics'),
+		kv(t('VPN 与隐私'), null, onward(ui, t('查看'), () => ui.go('privacy'))),
 	);
 	const updateGroup = group(tc('section', '更新'),
 		lined(kv(t('订阅自动更新'), prefs.auto_update === true ? updateInterval(ui, prefs.update_hours > 0 ? prefs.update_hours : 6, saveP) : null,

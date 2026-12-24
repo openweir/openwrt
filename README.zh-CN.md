@@ -74,7 +74,7 @@ apk add --no-network --allow-untrusted ./luci-app-openweir-*.apk  # 25.12+
 
 **首页会访问哪些地址？** 为了显示出口 IP、所在地区和城市，会请求 Cloudflare 的 trace，最多两分钟一次，而且只在打开 OpenWeir 页面时。已连接时经代理请求 `http://cp.cloudflare.com/cdn-cgi/trace`（失败再请求 `http://openweir.org/cdn-cgi/trace`），Cloudflare 看到的是当前节点的出口 IP。未连接时直连请求 `https://1.1.1.1/cdn-cgi/trace`、`https://1.0.0.1/…`、`https://[2606:4700:4700::1111]/…`、`https://[2606:4700:4700::1001]/…`、`https://openweir.org/…` 和 `https://www.openweir.org/…`，每隔四分之一秒多发一个，先答的为准，Cloudflare 看到的是路由器自己的 IP；同时直连 `http://ip-api.com/json/` 查路由器自己所在的城市，这是 ip-api.com 唯一一次看到这个 IP。地图在本地绘制，地区的国旗从 jsDelivr 加载。
 
-**节点按什么分地区？** 先看节点流量实际从哪里出去，否则看节点名称。路由器经节点本身请求 `http://cp.cloudflare.com/cdn-cgi/trace`（失败再请求 `http://openweir.org/cdn-cgi/trace`），Cloudflare 只看到这个节点的出口 IP：名称看不出地区的节点在测速有结果后、订阅更新后各查一次，连接或切换时查正在使用的节点。这些出口 IP 所在的城市向 `http://ip-api.com`（`/batch` 和 `/json/`）查询，一律经节点发出，从不直连，ip-api.com 看到的是出口 IP，而不是路由器的。节点列表不会发往任何地方，也不会下载 GeoIP 数据库；查到的结果只留在路由器上，节点删除后一并删除，一周后再查一次。
+**节点按什么分地区？** 先看节点流量实际从哪里出去，否则看节点名称。不论 OpenWeir 页面是否打开都会查询。路由器经节点本身请求 `http://cp.cloudflare.com/cdn-cgi/trace`（失败再请求 `http://openweir.org/cdn-cgi/trace`），Cloudflare 只看到这个节点的出口 IP：名称看不出地区的节点在测速有结果后、订阅更新后各查一次，代理启动、重新载入配置或切换节点时查正在使用的节点。这些出口 IP 所在的城市向 `http://ip-api.com` 查询，一律经节点发出，从不直连，ip-api.com 看到的是出口 IP，而不是路由器的：正在使用的节点经它自己请求 `/json/`；订阅更新后经一个正在使用的节点请求 `/batch`，一次请求最多带 100 个节点的出口 IP。节点的其他信息不会发给这两个服务，这些查询也不下载 GeoIP 数据库；查到的结果只留在路由器上，节点删除后一并删除，一周后再查一次。
 
 **下载从哪里来？** 放在 GitHub 上的内容（内核、地理数据、大陆列表、分流模板和它的地区表、服务商列表、插件更新）按 OpenWeir 各端共用的地址表下载：仓库文件先走 jsDelivr 和它的镜像，再走 GitHub；发行文件先走 GitHub，再走 gh-proxy.com。哪个地址最快就先用哪个，失败了换下一个。每次下载都先校验再使用：核对固定的 SHA-256、发行版摘要或分流模板清单里的哈希；大陆列表则检查内容是否完整可用。
 
