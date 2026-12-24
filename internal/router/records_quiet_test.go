@@ -145,3 +145,40 @@ func TestFailedDialAfterClockCorrection(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A start follows its own policy from the core's first line, not the one the last run had.
+func TestFailedDialsDuringAStartFollowItsPolicy(t *testing.T) {
+	const dial = `level=warning msg="[TCP] dial @global (match RuleSet/geosite-cn) 192.168.1.23:51234 --> www.example.com:443 error: dial tcp 203.0.113.9:443: i/o timeout"` + "\n"
+	for _, on := range []bool{false, true} {
+		s := NewSystem()
+		before := !on
+		s.startMonitor(Intent{Policy: Policy{RecordConnections: &before}}, Network{}, "")
+		s.endMonitor()
+		if _, err := s.coreOutput(Intent{Policy: Policy{RecordConnections: &on}}).Write([]byte(dial)); err != nil {
+			t.Fatal(err)
+		}
+		if conns := s.records.Connections(0, 10); (len(conns) == 1) != on {
+			t.Fatalf("recording %v: %v", on, conns)
+		}
+	}
+}
+
+// Recording connections is no part of the core's configuration, so a reload that keeps the
+// configuration still turns it off and on.
+func TestRecordingSwitchReachesTheRunningMonitor(t *testing.T) {
+	s := NewSystem()
+	s.records.Record(true)
+	s.records.Observe(control.Connection{ID: "open", Destination: "x:443", Created: 1})
+	last := &applied{recording: true}
+	s.applied = last
+	defer s.endMonitor()
+	for _, on := range []bool{false, true} {
+		s.keep(last, "routing", Intent{Policy: Policy{RecordConnections: &on}}, Network{}, control.Client{})
+		if s.records.recording != on || last.recording != on || last.routing != "routing" {
+			t.Fatalf("recording=%v applied=%+v, want %v", s.records.recording, last, on)
+		}
+	}
+	if conns := s.records.Connections(0, 10); len(conns) != 1 || conns[0].Closed == 0 {
+		t.Fatal("the connection the stopped monitor followed stayed open", conns)
+	}
+}

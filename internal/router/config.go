@@ -92,6 +92,8 @@ type Policy struct {
 	legacy *legacyPolicy // an older release's plans, until upgradeIntent moves them
 }
 
+func (p Policy) recording() bool { return p.RecordConnections == nil || *p.RecordConnections }
+
 const (
 	planLayout     = 2
 	policyDefaults = 1

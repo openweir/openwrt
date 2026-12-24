@@ -26,6 +26,7 @@ type applied struct {
 	routing        string   // what decides each connection's route; see routingKey
 	config         [32]byte // digest of the configuration the core is running
 	mesh           string   // the networks it runs; see meshKey
+	recording      bool     // connection records are on; see Policy.recording
 }
 
 // routingKey covers the choices that decide where a connection goes: the mode, the
@@ -104,7 +105,7 @@ func (s *System) remember(i Intent, n Network, p subscription.Profile, tag strin
 		s.applied = nil
 		return
 	}
-	s.applied = &applied{networkKey(i, n), guard, tag, routing, sha256.Sum256(config), meshKey(i)}
+	s.applied = &applied{networkKey(i, n), guard, tag, routing, sha256.Sum256(config), meshKey(i), i.Policy.recording()}
 }
 
 // Reload swaps the core configuration in place when the listeners, firewall
@@ -162,11 +163,7 @@ func (s *System) Reload(ctx context.Context, i Intent) error {
 	if digest == last.config {
 		// The core runs this configuration already, so the choices behind it are the routes in
 		// effect: keep the key current, or a later change of nodes alone would close everything.
-		s.mu.Lock()
-		if s.applied == last {
-			s.applied.routing = routing
-		}
-		s.mu.Unlock()
+		s.keep(last, routing, i, n, client)
 		return nil
 	}
 	// The geodata the configuration names, checked only for one the core does not run yet.
@@ -192,9 +189,26 @@ func (s *System) Reload(ctx context.Context, i Intent) error {
 	if s.applied != nil {
 		s.applied.config = digest
 		s.applied.routing = routing
+		s.applied.recording = i.Policy.recording()
 	}
 	s.mu.Unlock()
 	return nil
+}
+
+// keep notes the choices behind a configuration the core already runs. Recording connections is
+// not part of it, so its switch reaches the monitor here.
+func (s *System) keep(last *applied, routing string, i Intent, n Network, client control.Client) {
+	recording := i.Policy.recording()
+	s.mu.Lock()
+	changed := s.applied == last && last.recording != recording
+	if s.applied == last {
+		last.routing, last.recording = routing, recording
+	}
+	s.mu.Unlock()
+	if changed {
+		s.records.endGeneration()
+		s.restartMonitor(i, n, client)
+	}
 }
 
 // restartMonitor replaces the device watcher and connection recorder so they

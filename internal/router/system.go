@@ -394,8 +394,7 @@ func (s *System) Start(ctx context.Context, i Intent) (err error) {
 	}
 	cmd := coreCommand(launch, work, gid)
 	// No raw node config or free-form core error can enter diagnostics.
-	coreLog := &logSink{r: s.records}
-	s.records.endGeneration()
+	coreLog := s.coreOutput(i)
 	cmd.Stderr = coreLog
 	cmd.Stdout = coreLog
 	if e = ctx.Err(); e != nil {
@@ -537,6 +536,14 @@ func coreCommand(launch kernel.Launch, work string, gid int) *exec.Cmd {
 	return cmd
 }
 
+// coreOutput readies the records for a new core running i and returns where it writes. The core
+// logs failed dials as soon as it runs, long before startMonitor.
+func (s *System) coreOutput(i Intent) *logSink {
+	s.records.endGeneration()
+	s.records.Record(i.Policy.recording())
+	return &logSink{r: s.records}
+}
+
 func (s *System) startMonitor(i Intent, n Network, key string) {
 	stream, end := context.WithCancel(context.Background())
 	audit := s.newAudit()
@@ -558,7 +565,7 @@ func (s *System) startMonitor(i Intent, n Network, key string) {
 	if macs := policyMACs(i); len(macs) > 0 {
 		go s.watchDevices(stream, macs, n)
 	}
-	recording := i.Policy.RecordConnections == nil || *i.Policy.RecordConnections
+	recording := i.Policy.recording()
 	s.records.Record(recording)
 	if !recording {
 		return
