@@ -86,10 +86,11 @@ func copyNotices(root, dir, dest string) (bool, error) {
 		for _, e := range entries {
 			lower := strings.ToLower(e.Name())
 			if !e.Type().IsRegular() || strings.HasSuffix(lower, ".go") || !(strings.HasPrefix(lower, "license") || strings.HasPrefix(lower, "copying") ||
-				strings.HasPrefix(lower, "notice") || strings.HasPrefix(lower, "patents")) {
+				strings.HasPrefix(lower, "notice") || strings.HasPrefix(lower, "patents") || strings.HasPrefix(lower, "attrib")) {
 				continue
 			}
-			found = true
+			// Attributions cover the code a module took over, not the module itself.
+			found = found || !strings.HasPrefix(lower, "attrib")
 			if err := os.MkdirAll(filepath.Join(dest, rel), 0o755); err != nil {
 				return false, err
 			}

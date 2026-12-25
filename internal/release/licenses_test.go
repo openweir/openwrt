@@ -8,7 +8,7 @@ import (
 
 func TestCopyNoticesOfEmbeddedCode(t *testing.T) {
 	root, dest := t.TempDir(), t.TempDir()
-	for _, name := range []string{"LICENSE", "zstd/zstd.go", "zstd/internal/xxhash/LICENSE.txt",
+	for _, name := range []string{"LICENSE", "ATTRIB", "zstd/zstd.go", "zstd/internal/xxhash/LICENSE.txt",
 		"zstd/internal/xxhash/notice.go", "s2/LICENSE"} {
 		file := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
@@ -23,7 +23,7 @@ func TestCopyNoticesOfEmbeddedCode(t *testing.T) {
 		t.Fatalf("found %v, error %v", found, err)
 	}
 	for name, want := range map[string]bool{
-		"LICENSE": true, "zstd/internal/xxhash/LICENSE.txt": true,
+		"LICENSE": true, "ATTRIB": true, "zstd/internal/xxhash/LICENSE.txt": true,
 		"zstd/internal/xxhash/notice.go": false, "s2/LICENSE": false,
 	} {
 		if _, err := os.Stat(filepath.Join(dest, name)); (err == nil) != want {
