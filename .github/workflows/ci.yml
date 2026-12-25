@@ -257,7 +257,9 @@ jobs:
         run: |
           . packaging/openwrt/retry.sh
           retry npm install --prefix "$RUNNER_TEMP/ui" --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
-          retry bounded 150 "$RUNNER_TEMP/ui/node_modules/.bin/playwright" install --with-deps chromium
+          playwright=$RUNNER_TEMP/ui/node_modules/.bin/playwright
+          retry sudo env "PATH=$PATH" timeout -k 30 150 "$playwright" install-deps chromium
+          retry bounded 150 "$playwright" install chromium
           OPENWEIR_PLAYWRIGHT="$RUNNER_TEMP/ui/node_modules/playwright/index.mjs" OPENWEIR_UI_OUTPUT="$RUNNER_TEMP/ui-check" \
             node scripts/qualification/ui/check.mjs
 
@@ -425,8 +427,9 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           . packaging/openwrt/retry.sh
-          apt_install() { bounded 120 sudo apt-get update -qq && bounded 120 sudo apt-get install -y --no-install-recommends qemu-user-static; }
-          retry apt_install
+          fetch() { sudo timeout -k 30 120 apt-get update -qq && sudo timeout -k 30 180 apt-get install -y --download-only --no-install-recommends qemu-user-static; }
+          retry fetch
+          sudo apt-get install -y --no-install-recommends qemu-user-static
           sudo systemctl restart systemd-binfmt || :
           arches='aarch64 arm mips mipsel riscv64 loongarch64'
           # The host runs i386 itself, so Ubuntu leaves it unregistered; the package ships the entry.
