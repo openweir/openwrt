@@ -257,7 +257,7 @@ jobs:
         run: |
           . packaging/openwrt/retry.sh
           retry npm install --prefix "$RUNNER_TEMP/ui" --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
-          retry "$RUNNER_TEMP/ui/node_modules/.bin/playwright" install --with-deps chromium
+          retry bounded 150 "$RUNNER_TEMP/ui/node_modules/.bin/playwright" install --with-deps chromium
           OPENWEIR_PLAYWRIGHT="$RUNNER_TEMP/ui/node_modules/playwright/index.mjs" OPENWEIR_UI_OUTPUT="$RUNNER_TEMP/ui-check" \
             node scripts/qualification/ui/check.mjs
 
@@ -425,7 +425,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           . packaging/openwrt/retry.sh
-          apt_install() { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qemu-user-static; }
+          apt_install() { bounded 120 sudo apt-get update -qq && bounded 120 sudo apt-get install -y --no-install-recommends qemu-user-static; }
           retry apt_install
           sudo systemctl restart systemd-binfmt || :
           arches='aarch64 arm mips mipsel riscv64 loongarch64'
