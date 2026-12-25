@@ -12,10 +12,11 @@ import (
 )
 
 // InstallLicenses copies the notices of the Go runtime and of every module linked into
-// ./cmd/openweird (run from the module root) into output.
+// ./cmd/openweird (run from the module root) into output, with those of the code a linked package
+// embeds from elsewhere.
 func InstallLicenses(output string) error {
 	list, err := exec.Command("go", "list", "-mod=readonly", "-deps", "-f",
-		"{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}", "./cmd/openweird").Output()
+		"{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}\t{{$.Dir}}{{end}}{{end}}", "./cmd/openweird").Output()
 	if err != nil {
 		return fmt.Errorf("go list: %w", err)
 	}
@@ -26,33 +27,14 @@ func InstallLicenses(output string) error {
 			continue
 		}
 		fields := strings.Split(rows.Text(), "\t")
-		if len(fields) != 3 {
+		if len(fields) != 4 {
 			return fmt.Errorf("unexpected go list row: %q", rows.Text())
 		}
-		name, version, dir := fields[0], fields[1], fields[2]
-		if _, seen := modules[name]; seen {
-			continue
-		}
+		name, version, root, dir := fields[0], fields[1], fields[2], fields[3]
 		modules[name] = version
-		dest := filepath.Join(output, "modules", name)
-		if err := os.MkdirAll(dest, 0o755); err != nil {
-			return err
-		}
-		entries, err := os.ReadDir(dir)
+		found, err := copyNotices(root, dir, filepath.Join(output, "modules", name))
 		if err != nil {
 			return err
-		}
-		found := false
-		for _, e := range entries {
-			lower := strings.ToLower(e.Name())
-			if !e.Type().IsRegular() || !(strings.HasPrefix(lower, "license") || strings.HasPrefix(lower, "copying") ||
-				strings.HasPrefix(lower, "notice") || strings.HasPrefix(lower, "patents")) {
-				continue
-			}
-			found = true
-			if err := copyOver(filepath.Join(dir, e.Name()), filepath.Join(dest, e.Name())); err != nil {
-				return err
-			}
 		}
 		if !found {
 			return fmt.Errorf("no license notice for %s", name)
@@ -86,6 +68,39 @@ func InstallLicenses(output string) error {
 		}
 	}
 	return nil
+}
+
+// copyNotices copies the notices in a package's directory and in those above it, up to the module's
+// root, into the same places under dest. It reports whether the root has any.
+func copyNotices(root, dir, dest string) (bool, error) {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil {
+		return false, err
+	}
+	for ; ; rel = filepath.Dir(rel) {
+		entries, err := os.ReadDir(filepath.Join(root, rel))
+		if err != nil {
+			return false, err
+		}
+		found := false
+		for _, e := range entries {
+			lower := strings.ToLower(e.Name())
+			if !e.Type().IsRegular() || strings.HasSuffix(lower, ".go") || !(strings.HasPrefix(lower, "license") || strings.HasPrefix(lower, "copying") ||
+				strings.HasPrefix(lower, "notice") || strings.HasPrefix(lower, "patents")) {
+				continue
+			}
+			found = true
+			if err := os.MkdirAll(filepath.Join(dest, rel), 0o755); err != nil {
+				return false, err
+			}
+			if err := copyOver(filepath.Join(root, rel, e.Name()), filepath.Join(dest, rel, e.Name())); err != nil {
+				return false, err
+			}
+		}
+		if rel == "." {
+			return found, nil
+		}
+	}
 }
 
 func copyOver(src, dst string) error {
