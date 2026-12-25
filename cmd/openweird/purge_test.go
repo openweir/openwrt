@@ -14,8 +14,11 @@ func TestPurgeDeletesWhatOpenWeirKeeps(t *testing.T) {
 	for _, want := range []string{
 		"/etc/openweir/kernel", "/etc/openweir/mihomo-kernel", "/tmp/openweir/kernel", "/tmp/openweir/mihomo-kernel",
 		"/etc/openweir/sources", "/etc/openweir/private", "/etc/openweir/rulesets", "/etc/openweir/cnlists",
+		// The WARP device, and the mesh networks' keys and identities.
+		"/etc/openweir/exits", "/etc/openweir/mesh",
 		// The routing template cache, geodata (up to 64 MiB a file) and the user's imported files.
-		"/etc/openweir/template", "/etc/openweir/geodata", "/etc/openweir/imports",
+		"/etc/openweir/template", "/etc/openweir/routing.json", "/etc/openweir/regions.json",
+		"/etc/openweir/geodata", "/etc/openweir/imports",
 	} {
 		if !slices.Contains(paths, want) {
 			t.Error("purge keeps", want)

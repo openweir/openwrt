@@ -880,11 +880,12 @@ func uninstall(ctx context.Context) error {
 }
 
 // purgePaths lists what `openweird purge` deletes once the network is direct again: the
-// kernels, subscriptions and accounts, private state, rule sets, CN lists, the routing
-// template cache, geodata and the files the user imported.
+// kernels, subscriptions and accounts, private state, the WARP device, the mesh networks' keys
+// and identities, rule sets, CN lists, the routing template cache with its index and region table,
+// geodata and the files the user imported.
 func purgePaths() []string {
-	return []string{router.Root + "/kernel", "/tmp/openweir/kernel", router.Root + "/mihomo-kernel", router.Root + "/sources", router.Root + "/private", router.Root + "/rulesets", cnlist.Dir, "/tmp/openweir/mihomo-kernel",
-		subscription.TemplateDir, router.GeodataDir, subscription.ImportDir}
+	return []string{router.Root + "/kernel", "/tmp/openweir/kernel", router.Root + "/mihomo-kernel", router.Root + "/sources", router.Root + "/private", router.ExitsDir, router.MeshDir, router.Root + "/rulesets", cnlist.Dir, "/tmp/openweir/mihomo-kernel",
+		subscription.TemplateDir, subscription.RoutingIndex, subscription.RegionsFile, router.GeodataDir, subscription.ImportDir}
 }
 
 func runDaemon() {
