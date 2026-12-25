@@ -1035,7 +1035,7 @@ async function checkSteadiness(browser, base) {
 		await dns.getByRole('button', { name: '保存' }).click();
 		await dns.waitFor({ state: 'detached' });
 		assert.deepEqual(await page.evaluate(() => window.model.controls.network), { dns_domestic: saving });
-		// A plan that ran out says so, and points to renewing instead of a retry that must fail.
+		// A plan that ran out says so, and offers 更新 for once it is renewed.
 		await page.evaluate(() => {
 			const s = window.model.sources[0];
 			Object.assign(s, { last_failure: 'update_failed', plan: { ...s.plan, status: 'expired', expireAt: '2026-11-01T00:00:00Z' } });
@@ -1045,7 +1045,7 @@ async function checkSteadiness(browser, base) {
 		const plan = sourceRow(page, '标准套餐');
 		await rowLine(plan).filter({ hasText: '套餐已到期，续费后再更新' }).waitFor();
 		await rowMore(plan).click();
-		assert.deepEqual((await page.getByRole('menu').getByRole('menuitem').allTextContents()).slice(0, 2), ['测速', '续费'], 'an expired plan offers 续费 in place of 更新');
+		assert.deepEqual((await page.getByRole('menu').getByRole('menuitem').allTextContents()).slice(0, 2), ['测速', '更新'], 'an expired plan can be updated once it is renewed');
 		await page.keyboard.press('Escape');
 		await page.locator('.ow-kv-card').first().locator('.ow-plan-name').getByText('已到期，续费后恢复', { exact: true }).waitFor();
 		await go(page, '首页');
@@ -1726,10 +1726,8 @@ async function checkAccounts(browser, base) {
 		assert.equal(await value('下次重置').textContent(), '2026-12-28');
 		assert.equal(await value('到期').textContent(), '2030-12-19');
 		assert.equal(await value('设备').textContent(), '2 / 3 台在线');
-		assert.equal(await account.getByRole('link', { name: '续费' }).getAttribute('href'), 'https://platform.invalid/subscription?id=1');
-		assert.equal(await account.getByRole('link', { name: '更换套餐' }).getAttribute('href'), 'https://platform.invalid/plans');
-		assert.equal(await account.getByRole('link', { name: '密码与两步验证' }).getAttribute('href'), 'https://platform.invalid/settings/security');
-		assert.equal(await account.getByRole('link', { name: '登录设备' }).getAttribute('href'), 'https://platform.invalid/settings/devices');
+		// The provider's site: the user center and the account's security, nothing else.
+		assert.deepEqual(await account.getByRole('link').evaluateAll((links) => links.map((a) => a.href)), ['https://platform.invalid/', 'https://platform.invalid/settings/security']);
 		await account.getByRole('heading', { name: '此账户的订阅（1）' }).waitFor();
 		await sourceRow(page, '标准套餐').waitFor();
 		// 自动续费 is the one thing the page changes on the provider.

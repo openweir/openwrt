@@ -101,13 +101,6 @@
 	width: 180px;
 	height: 6px;
 }
-.ow .ow-kv-actions {
-	flex-wrap: wrap;
-	justify-content: flex-start;
-	gap: 10px;
-	min-height: 0;
-	padding: 12px 0;
-}
 .ow .ow-signin {
 	display: flex;
 	flex-direction: column;

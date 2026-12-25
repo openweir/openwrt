@@ -849,13 +849,11 @@ export async function rowKit(u, sources) {
     };
     const runUpdate = (s) => s.kind === 'file' ? reimport(u, s.source) : s.login_required ? u.go('subscriptions', 'login:' + s.source) : update(s).catch(() => {});
     const items = (s, details, tested = () => redrawNodes(s)) => {
-        const renewal = planExpired(s) && /^https:\/\//.test(s.origin || '') ? s.origin : '';
         const isCurrent = current === s.source;
         const importing = !!u.memory.importing?.has(s.source);
         return [
             [t('测速'), () => testSource(u, s).then(tested), { disabled: importing || !s.ready }],
-            renewal ? [[t('续费'), icon('external', 12)], () => window.open(renewal + '/subscription?id=' + (s.plan?.id || ''), '_blank', 'noopener')]
-                : s.pasted ? [t('导入更多节点…'), () => nodesDialog(u, s)]
+            s.pasted ? [t('导入更多节点…'), () => nodesDialog(u, s)]
                 : s.kind === 'file' && !handAdded(s) ? [t('重新导入…'), () => reimport(u, s.source)]
                 : s.login_required ? [t('重新登录…'), () => u.go('subscriptions', 'login:' + s.source)]
                 : canRefresh(s) && [t('更新'), () => runUpdate(s), { disabled: importing }],

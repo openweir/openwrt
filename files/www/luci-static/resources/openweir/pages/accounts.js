@@ -113,7 +113,7 @@ export function accountPage(u, kit, plans) {
 			h('div', { class: 'ow-account-body' },
 				h('div', { class: 'ow-stack ow-account-col' },
 					h('h3', { class: 'ow-account-label' }, t('当前订阅')),
-					currentCard(u, shown, a.origin, a.signedOut && relogin, a.synced)),
+					currentCard(u, shown, a.signedOut && relogin, a.synced)),
 				h('div', { class: 'ow-stack ow-account-col' },
 					h('h3', { class: 'ow-account-label' }, t('此账户的订阅（{n}）', { n: plans.length })),
 					h('div', { class: 'ow-sub-cards' }, ...plans.map(kit.sourceRow)),
@@ -163,7 +163,7 @@ export function signInCard(u, slot, { first = false, start = null, hide = [] } =
 }
 export const signInAgain = (s) => ({ origin: s.origin, name: s.name?.split(' · ')[0] || hostOf(s.origin), logo: siteLogo(s.origin) });
 
-function currentCard(u, s, origin, relogin, synced) {
+function currentCard(u, s, relogin, synced) {
 	const p = s?.plan || {};
 	const usage = s?.usage || p;
 	const used = (Number(usage.upload) || 0) + (Number(usage.download) || 0);
@@ -201,18 +201,15 @@ function currentCard(u, s, origin, relogin, synced) {
 		toggle.setAttribute('aria-label', t('自动续费'));
 		rows.push(row(t('自动续费'), toggle, t('到期前从服务商账户余额续费')));
 	}
-	if (!relogin && s) {
-		const link = (text, path) => h('a', { class: 'ow-button ow-sm', href: origin + path, target: '_blank', rel: 'noopener' }, text, icon('external', 12));
-		rows.push(h('div', { class: 'ow-kv ow-kv-actions' }, link(t('续费'), '/subscription?id=' + (p.id || '')), link(t('更换套餐'), '/plans')));
-	}
 	return h('div', { class: 'ow-card ow-kv-card' }, ...rows);
 }
 
 function securityCard(u, site, plans) {
-	const link = (text, path) => h('a', { class: 'ow-button ow-sm', href: plans[0].origin + path, target: '_blank', rel: 'noopener' }, text, icon('external', 12));
+	const page = (name, path) => h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, name)),
+		h('a', { class: 'ow-button ow-sm', href: plans[0].origin + path, target: '_blank', rel: 'noopener', 'aria-label': t('打开') + ' ' + name }, t('打开'), icon('external', 12)));
 	return h('div', { class: 'ow-card ow-kv-card' },
-		h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('用户中心'))), link(t('打开'), '/')),
-		h('div', { class: 'ow-kv ow-kv-actions' }, link(t('密码与两步验证'), '/settings/security'), link(t('登录设备'), '/settings/devices')),
+		page(t('用户中心'), '/'),
+		page(t('密码与两步验证'), '/settings/security'),
 		h('div', { class: 'ow-kv' }, h('span', { class: 'ow-label' }, h('span', {}, t('退出登录')), h('small', {}, t('这个账户的 {n} 份订阅从路由器上移除', { n: plans.length }))),
 			u.button(t('退出登录…'), () => logout(u, site, plans), 'ow-sm ow-danger-outline')));
 }

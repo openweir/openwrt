@@ -270,10 +270,7 @@ export function login(u, d, mount, { head, done = null, extra = null, start = nu
 				p.total > 0 ? t('已用 {used} / {total}', { used: bytes(used), total: bytes(p.total) }) : null,
 				p.expireAt ? (p.usable ? t('{date} 到期', { date: day(p.expireAt) }) : day(p.expireAt)) : t('长期有效'),
 			].filter(Boolean).join(' · ');
-			if (!p.usable) {
-				const renew = u.h('a', { class: 'ow-button ow-sm', href: origin + '/subscription?id=' + p.id, target: '_blank', rel: 'noopener' }, t('续费'), icon('external', 12));
-				return u.h('div', { class: 'ow-option ow-plan-option is-off' }, u.h('span', {}, u.h('strong', {}, p.planName || t('套餐')), u.h('small', {}, facts)), renew);
-			}
+			if (!p.usable) return u.h('div', { class: 'ow-option ow-plan-option is-off' }, u.h('span', {}, u.h('strong', {}, p.planName || t('套餐')), u.h('small', {}, facts)));
 			const radio = input(u, { type: 'radio', name, value: String(i) });
 			radio.checked = i === picked;
 			radio.addEventListener('change', () => (picked = i));
